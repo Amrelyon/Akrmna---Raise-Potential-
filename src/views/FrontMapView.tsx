@@ -537,13 +537,15 @@ export const FrontMapView: React.FC = () => {
   };
 
   return (
-    <div className="relative w-full h-[calc(100vh-58px)] min-h-[540px] flex flex-col">
+    <div className="relative w-full h-[calc(100dvh-11.5rem)] md:h-[calc(100dvh-8.5rem)] lg:h-[calc(100dvh-60px)] min-h-[380px] flex flex-col">
       {/* Re-pin banner */}
       {repinTarget && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 ak-gold-container px-4 py-2 rounded-lg shadow-lg flex items-center gap-3 text-xs font-semibold">
-          <Crosshair className="w-4 h-4 animate-spin" />
-          <span>Click anywhere on the map to relocate "{repinTarget.title}"</span>
-          <button type="button" onClick={() => setRepinTarget(null)} className="underline cursor-pointer">
+        <div className="absolute top-3 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 ak-gold-container px-3 sm:px-4 py-2 rounded-lg shadow-lg flex items-center justify-between sm:justify-center gap-2 sm:gap-3 text-xs font-semibold">
+          <span className="inline-flex items-center gap-2 min-w-0 truncate">
+            <Crosshair className="w-4 h-4 animate-spin shrink-0" />
+            <span className="truncate">Tap map to relocate &ldquo;{repinTarget.title}&rdquo;</span>
+          </span>
+          <button type="button" onClick={() => setRepinTarget(null)} className="underline cursor-pointer shrink-0">
             Cancel
           </button>
         </div>
@@ -557,7 +559,7 @@ export const FrontMapView: React.FC = () => {
         const colorMeta = MAP_PIN_COLORS[hoveredPin.kind];
 
         return (
-          <div className="pointer-events-none absolute top-3 left-3 z-20 w-80 ak-gold-container rounded-xl p-3 shadow-2xl space-y-2">
+          <div className="hidden md:block pointer-events-none absolute top-3 left-3 z-20 w-80 max-w-[calc(100vw-1.5rem)] ak-gold-container rounded-xl p-3 shadow-2xl space-y-2">
             <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wide">
               <span style={{ color: hoveredPin.kind === 'emergency' ? '#DC2626' : colorMeta?.color }}>
                 {colorMeta?.label || hoveredPin.kind}
@@ -719,25 +721,29 @@ export const FrontMapView: React.FC = () => {
         </APIProvider>
 
         {/* Floating Pin & Emergency Controls (Bottom Left) */}
-        <div className="absolute bottom-4 left-4 z-20 flex flex-wrap items-center gap-2">
+        <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-20 flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={locateAndPin}
-            className="ak-gold-btn px-3.5 py-2.5 rounded-xl shadow-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="ak-gold-btn px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl shadow-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> {isSignedIn ? 'Pin to Map (Right-Click Map Anywhere)' : 'Sign in to Pin on Map'}
+            <Plus className="w-4 h-4 shrink-0" />
+            <span className="sm:hidden">{isSignedIn ? 'Pin to Map' : 'Sign in to Pin'}</span>
+            <span className="hidden sm:inline">
+              {isSignedIn ? 'Pin to Map (Right-Click Map Anywhere)' : 'Sign in to Pin on Map'}
+            </span>
           </button>
           <button
             type="button"
             onClick={() => void triggerEmergencySos()}
-            className="bg-red-600 hover:bg-red-700 text-white px-3.5 py-2.5 rounded-xl shadow-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="bg-red-600 hover:bg-red-700 text-white px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl shadow-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <AlertTriangle className="w-4 h-4" /> Emergency SOS
+            <AlertTriangle className="w-4 h-4 shrink-0" /> Emergency SOS
           </button>
         </div>
 
         {/* Right-Sided Collapsible Floating Map Filters */}
-        <div className="absolute top-3 right-3 z-20 flex items-start gap-1.5">
+        <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-1.5 max-w-[calc(100vw-1.5rem)]">
           <button
             type="button"
             onClick={() => setFiltersOpen((o) => !o)}
@@ -750,7 +756,7 @@ export const FrontMapView: React.FC = () => {
           </button>
 
           {filtersOpen && (
-            <div className="w-64 sm:w-72 max-h-[72vh] overflow-y-auto ak-surface border rounded-xl shadow-2xl p-3.5 space-y-3 text-xs">
+            <div className="w-[min(20rem,calc(100vw-1.5rem))] max-h-[60dvh] overflow-y-auto ak-surface border rounded-xl shadow-2xl p-3.5 space-y-3 text-xs">
               <div className="flex items-center justify-between border-b border-[var(--ak-border)] pb-2">
                 <span className="font-semibold flex items-center gap-1.5">
                   <MapPinIcon className="w-3.5 h-3.5 text-[#B89246]" /> Map Filters

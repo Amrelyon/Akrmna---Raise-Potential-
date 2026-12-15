@@ -522,7 +522,7 @@ export const ScheduleMasteryView: React.FC = () => {
                 type="text"
                 value={editingBlock.text}
                 onChange={(e) => setEditingBlock((eb) => (eb ? { ...eb, text: e.target.value } : null))}
-                className="flex-1 min-w-[240px] px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 text-sm"
+                className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 text-sm"
               />
               <button type="button" onClick={saveBlockEdit} className="px-4 py-2 rounded-lg ak-gold-btn text-xs cursor-pointer">
                 Save Block

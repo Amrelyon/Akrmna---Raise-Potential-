@@ -133,9 +133,9 @@ const AkrmnaWorkspace: React.FC = () => {
         </div>
       )}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 right-6 z-50 max-w-sm">
+        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-6 left-3 right-3 sm:left-auto sm:right-6 z-50 sm:max-w-sm pointer-events-none">
           <div
-            className={`px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-sm font-medium ${
+            className={`pointer-events-auto px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-sm font-medium ${
               toast.kind === 'error'
                 ? 'bg-red-950 text-red-100 border-red-500'
                 : toast.kind === 'success'

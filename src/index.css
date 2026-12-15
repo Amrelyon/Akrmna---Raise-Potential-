@@ -61,6 +61,11 @@ html.theme-dark-red {
   --ak-sidebar: #1f0c0f;
 }
 
+html {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
 body {
   background-color: var(--ak-canvas);
   color: var(--ak-text);
@@ -68,7 +73,10 @@ body {
   margin: 0;
   top: 0 !important;
   position: static !important;
-  overflow-x: hidden;
+  overflow-x: clip;
+  max-width: 100%;
+  overscroll-behavior-x: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .font-cinzel {

@@ -376,7 +376,7 @@ export const HealthView: React.FC = () => {
       {tab === 'guides' && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 min-w-[240px]">
+            <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[220px]">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
               <input
                 type="text"
