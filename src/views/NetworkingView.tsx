@@ -1,0 +1,1488 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  Edit3,
+  HeartHandshake,
+  MessageCircle,
+  Plus,
+  RotateCcw,
+  Send,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  Undo2,
+  XCircle,
+} from 'lucide-react';
+import { useAkrmna } from '../context/AkrmnaContext';
+import { UserBadge } from '../components/UserBadge';
+import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
+import { ParticipationControls } from '../components/ParticipationControls';
+import { ServiceLogMatcher } from '../components/ServiceLogMatcher';
+import {
+  applyConfirmationVote,
+  computeAvailabilityMatch,
+  parseThreeWords,
+  resolveAppreciationConfirmation,
+} from '../lib/serviceMatcher';
+import type { AreaScope, InterestPost, InterestResponse, MediaAttachment, RecognitionRecord } from '../types/akrmna';
+
+type NetTab = 'feed' | 'received' | 'sent' | 'recognitions';
+
+export const NetworkingView: React.FC = () => {
+  const {
+    currentUser,
+    isAdminUser,
+    interestPosts,
+    setInterestPosts,
+    interestResponses,
+    setInterestResponses,
+    recognitions,
+    setRecognitions,
+    users,
+    associations,
+    doctorProfiles,
+    marketplaceListings,
+    mapPins,
+    peaceCandidates,
+    notifyTaggedUsers,
+    addOrUpdateMapPin,
+    submitReport,
+    syncRecordToFirestore,
+    deleteRecordFromFirestore,
+    showToast,
+    globalSearch,
+  } = useAkrmna();
+
+  const [tab, setTab] = useState<NetTab>('feed');
+  const [catFilter, setCatFilter] = useState<'all' | InterestPost['interestCategory']>('all');
+  const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'week' | 'month' | 'custom'>('all');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | InterestResponse['status']>('all');
+
+  // Create Interest Post
+  const [showCreate, setShowCreate] = useState(false);
+  const [form, setForm] = useState({
+    interestCategory: 'Business' as InterestPost['interestCategory'],
+    iAm: '',
+    lookingFor: '',
+    scope: 'City' as InterestPost['scope'],
+    paymentType: 'One Time Payment' as InterestPost['paymentType'],
+    optionalPrice: 50,
+    optionalPaymentMethod: 'Akrmna Bank Karam',
+    downPayment: 20,
+    installmentAmount: 10,
+    installmentPeriod: '3 Months',
+    installmentTerms: 'Milestone verified',
+    startingPrice: 50,
+    auctionEndDate: '2027-01-15',
+    obligation: '',
+    videoUrl: '',
+    imageUrl: '',
+    documentUrl: '',
+    linkUrl: '',
+    pinToMap: true,
+  });
+  const [quizDrafts, setQuizDrafts] = useState<{ question: string; options: string; correctIndex: number }[]>([]);
+
+  // Respond Modal
+  const [respondingPost, setRespondingPost] = useState<InterestPost | null>(null);
+  const [respNote, setRespNote] = useState('');
+  const [respOffer, setRespOffer] = useState<number>(0);
+  const [respPayMethod, setRespPayMethod] = useState('Akrmna Bank Karam');
+  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+
+  // Negotiation chat input, sender edits, receiver notes, outcomes
+  const [negChatInputs, setNegChatInputs] = useState<Record<string, string>>({});
+  const [negChatMedia, setNegChatMedia] = useState<Record<string, MediaAttachment>>({});
+  const [showNegMedia, setShowNegMedia] = useState<Record<string, boolean>>({});
+  const [editingRespId, setEditingRespId] = useState<string | null>(null);
+  const [editSenderFields, setEditSenderFields] = useState({ note: '', price: 0, method: '' });
+  const [receiverNoteDrafts, setReceiverNoteDrafts] = useState<Record<string, string>>({});
+  const [outcomeDrafts, setOutcomeDrafts] = useState<Record<string, string>>({});
+
+  // Recognition & Service Log Matcher form
+  const firstOtherMember = users.find((u) => u.uid !== currentUser.uid) || users[0];
+  const [recTargetUin, setRecTargetUin] = useState(firstOtherMember?.uin || '');
+  const [recSentiment, setRecSentiment] = useState<'good' | 'bad'>('good');
+  const [recServiceWords, setRecServiceWords] = useState('City Health Care');
+  const [recAreaScope, setRecAreaScope] = useState<AreaScope>('City');
+  const [recExtraSynonyms, setRecExtraSynonyms] = useState<string[]>([]);
+  const [recNoNeed, setRecNoNeed] = useState(false);
+  const [recWorkHours, setRecWorkHours] = useState(4);
+  const [recAppreciation, setRecAppreciation] = useState(6);
+  const [recAvailability, setRecAvailability] = useState(3);
+  const [recPersonUid, setRecPersonUid] = useState(firstOtherMember?.uid || '');
+  const [recEntityId, setRecEntityId] = useState(associations[0]?.id || '');
+  const [recFamilyGroup, setRecFamilyGroup] = useState(currentUser.familyGroup || '');
+  const [recDoctorUid, setRecDoctorUid] = useState(doctorProfiles[0]?.doctorUid || '');
+  const [recComment, setRecComment] = useState('');
+  const [recMedia, setRecMedia] = useState<MediaAttachment>({});
+  const [replyInputs, setReplyInputs] = useState<Record<string, string>>({});
+  const [replyMediaInputs, setReplyMediaInputs] = useState<Record<string, MediaAttachment>>({});
+  const [showReplyMedia, setShowReplyMedia] = useState<Record<string, boolean>>({});
+
+  const filteredPosts = useMemo(() => {
+    const now = Date.now();
+    return interestPosts.filter((p) => {
+      if (catFilter !== 'all' && p.interestCategory !== catFilter) return false;
+      if (dateFilter !== 'all') {
+        const createdMs = new Date(p.createdAt).getTime();
+        const diffDays = (now - createdMs) / 86400000;
+        if (dateFilter === 'today' && diffDays > 1) return false;
+        if (dateFilter === 'week' && diffDays > 7) return false;
+        if (dateFilter === 'month' && diffDays > 30) return false;
+        if (dateFilter === 'custom') {
+          if (customFrom && createdMs < new Date(customFrom).getTime()) return false;
+          if (customTo && createdMs > new Date(customTo).getTime() + 86400000) return false;
+        }
+      }
+      if (globalSearch.trim()) {
+        const hay = `${p.iAm} ${p.lookingFor} ${p.ownerName} ${p.obligation || ''}`.toLowerCase();
+        if (!hay.includes(globalSearch.toLowerCase())) return false;
+      }
+      return true;
+    });
+  }, [interestPosts, catFilter, dateFilter, customFrom, customTo, globalSearch]);
+
+  const receivedList = useMemo(
+    () =>
+      interestResponses.filter(
+        (r) =>
+          r.receiverUid === currentUser.uid &&
+          !r.deletedByReceiver &&
+          (statusFilter === 'all' || r.status === statusFilter)
+      ),
+    [interestResponses, currentUser.uid, statusFilter]
+  );
+
+  const sentList = useMemo(
+    () =>
+      interestResponses.filter(
+        (r) =>
+          r.senderUid === currentUser.uid &&
+          !r.deletedBySender &&
+          (statusFilter === 'all' || r.status === statusFilter)
+      ),
+    [interestResponses, currentUser.uid, statusFilter]
+  );
+
+  const handleCreatePost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.iAm.trim() || !form.lookingFor.trim()) return;
+    const validQuizzes = quizDrafts
+      .filter((q) => q.question.trim())
+      .map((q) => ({
+        question: q.question.trim(),
+        options: q.options.split(',').map((s) => s.trim()).filter(Boolean),
+        correctIndex: q.correctIndex,
+      }));
+    const postId = `int-${Date.now()}`;
+    const post: InterestPost = {
+      id: postId,
+      ownerUid: currentUser.uid,
+      ownerUin: currentUser.uin,
+      ownerName: currentUser.displayName,
+      ownerAvatar: currentUser.avatarUrl,
+      interestCategory: form.interestCategory,
+      iAm: form.iAm.trim(),
+      lookingFor: form.lookingFor.trim(),
+      scope: form.scope,
+      country: currentUser.country,
+      city: currentUser.city,
+      district: currentUser.district,
+      paymentType: form.paymentType,
+      optionalPrice: form.paymentType === 'Free' ? 0 : form.paymentType === 'Auction' ? Number(form.startingPrice) : Number(form.optionalPrice),
+      optionalPaymentMethod: form.optionalPaymentMethod.trim() || undefined,
+      installmentDetails:
+        form.paymentType === 'Installments'
+          ? {
+              downPayment: Number(form.downPayment),
+              installmentAmount: Number(form.installmentAmount),
+              period: form.installmentPeriod,
+              terms: form.installmentTerms,
+            }
+          : undefined,
+      auctionDetails:
+        form.paymentType === 'Auction'
+          ? { startingPrice: Number(form.startingPrice), endDate: form.auctionEndDate }
+          : undefined,
+      obligation: form.obligation.trim() || undefined,
+      media:
+        form.videoUrl || form.imageUrl || form.documentUrl || form.linkUrl
+          ? {
+              videoUrl: form.videoUrl.trim() || undefined,
+              imageUrl: form.imageUrl.trim() || undefined,
+              documentUrl: form.documentUrl.trim() || undefined,
+              linkUrl: form.linkUrl.trim() || undefined,
+            }
+          : undefined,
+      editLog: [],
+      quizQuestions: validQuizzes.length > 0 ? validQuizzes : undefined,
+      createdAt: new Date().toISOString(),
+      isMock: false,
+    };
+    setInterestPosts((prev) => [post, ...prev]);
+    void syncRecordToFirestore('interest_post', post.id, post.lookingFor, post, false, currentUser.uid);
+
+    if (form.pinToMap) {
+      await addOrUpdateMapPin({
+        id: `pin-${postId}`,
+        ownerUid: currentUser.uid,
+        ownerUin: currentUser.uin,
+        ownerName: currentUser.displayName,
+        ownerAvatar: currentUser.avatarUrl,
+        kind: 'interest',
+        category: 'Business',
+        title: `${form.interestCategory}: ${form.lookingFor.slice(0, 60)}`,
+        description: `I'm: ${form.iAm}`,
+        lat: 21.57 + (Math.random() - 0.5) * 0.06,
+        lng: 39.18 + (Math.random() - 0.5) * 0.06,
+        scope: form.scope === 'Individual' ? 'District' : form.scope,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        priceKaram: post.optionalPrice,
+        media: post.media,
+        expiresAt: new Date(Date.now() + 180 * 86400000).toISOString(),
+        createdAt: post.createdAt,
+        isMock: false,
+      });
+    }
+
+    setShowCreate(false);
+    setQuizDrafts([]);
+    setForm((f) => ({ ...f, iAm: '', lookingFor: '', obligation: '', videoUrl: '', imageUrl: '', documentUrl: '', linkUrl: '' }));
+    showToast('Interest post published to Community Feed & Front Map.', 'success');
+  };
+
+  const handleSubmitResponse = () => {
+    if (!respondingPost || !respNote.trim()) return;
+    const now = new Date().toISOString();
+    const quizSummary = respondingPost.quizQuestions?.length
+      ? ` | Quiz answers: ${respondingPost.quizQuestions.map((_, i) => `Q${i + 1}=#${(quizAnswers[i] ?? 0) + 1}`).join(', ')}`
+      : '';
+    const res: InterestResponse = {
+      id: `ir-${Date.now()}`,
+      interestNumber: `INT-${Math.floor(1000 + Math.random() * 8999)}`,
+      postId: respondingPost.id,
+      postSummary: respondingPost.lookingFor,
+      senderUid: currentUser.uid,
+      senderUin: currentUser.uin,
+      senderName: currentUser.displayName,
+      receiverUid: respondingPost.ownerUid,
+      receiverUin: respondingPost.ownerUin,
+      receiverName: respondingPost.ownerName,
+      senderNote: `${respNote.trim()}${quizSummary}`,
+      priceOffer: respOffer || respondingPost.optionalPrice,
+      paymentMethod: respPayMethod || respondingPost.optionalPaymentMethod,
+      status: 'Waiting',
+      negotiationMessages: [],
+      historyLog: [{ status: 'Waiting', note: 'Interest sent by responder', timestamp: now }],
+      createdAt: now,
+      updatedAt: now,
+      isMock: false,
+    };
+    setInterestResponses((prev) => [res, ...prev]);
+    void syncRecordToFirestore('interest_response', res.id, res.postSummary, res, false, currentUser.uid);
+    setRespondingPost(null);
+    setRespNote('');
+    setQuizAnswers({});
+    showToast(`Sent interest ${res.interestNumber} to ${respondingPost.ownerName}.`, 'success');
+  };
+
+  const updateResponseStatus = (id: string, status: InterestResponse['status'], note: string) => {
+    const now = new Date().toISOString();
+    setInterestResponses((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const updated: InterestResponse = {
+          ...r,
+          status,
+          updatedAt: now,
+          historyLog: [...r.historyLog, { status, note, timestamp: now }],
+        };
+        void syncRecordToFirestore('interest_response', updated.id, updated.postSummary, updated, Boolean(updated.isMock), updated.senderUid);
+        return updated;
+      })
+    );
+    showToast(`Updated interest status to ${status}.`, 'info');
+  };
+
+  const sendNegotiationMsg = (id: string) => {
+    const text = (negChatInputs[id] || '').trim();
+    const media = negChatMedia[id];
+    const hasMedia = media && (media.videoUrl || media.imageUrl || media.documentUrl || media.linkUrl);
+    if (!text && !hasMedia) return;
+    const now = new Date().toISOString();
+    setInterestResponses((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const updated: InterestResponse = {
+          ...r,
+          status: 'Negotiating',
+          updatedAt: now,
+          negotiationMessages: [
+            ...r.negotiationMessages,
+            {
+              id: `nm-${Date.now()}`,
+              senderUid: currentUser.uid,
+              senderName: currentUser.displayName,
+              text,
+              media: hasMedia ? media : undefined,
+              editLog: [],
+              createdAt: now,
+            },
+          ],
+        };
+        void syncRecordToFirestore('interest_response', updated.id, updated.postSummary, updated, Boolean(updated.isMock), updated.senderUid);
+        return updated;
+      })
+    );
+    setNegChatInputs((prev) => ({ ...prev, [id]: '' }));
+    setNegChatMedia((prev) => ({ ...prev, [id]: {} }));
+    setShowNegMedia((prev) => ({ ...prev, [id]: false }));
+  };
+
+  const handleAddRecognition = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseThreeWords(recServiceWords);
+    if (!parsed.isValid || !parsed.hasValidScope || !parsed.hasValidIndustry) {
+      showToast('Use 3 words: <Scope: Global/Country/City/District/House> <One-Word Industry> <Action>.', 'error');
+      return;
+    }
+    const target = users.find((u) => u.uin.toUpperCase() === recTargetUin.trim().toUpperCase());
+    if (!target || !recComment.trim()) {
+      showToast('Provide a valid target UIN and comment.', 'error');
+      return;
+    }
+    const availMatch = computeAvailabilityMatch({
+      serviceWordsRaw: recServiceWords,
+      areaScope: recAreaScope,
+      location: {
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        house: currentUser.familyGroup,
+      },
+      allPeopleServe: recNoNeed,
+      extraSynonyms: recExtraSynonyms,
+      users,
+      marketplaceListings,
+      associations,
+      doctorProfiles,
+      mapPins,
+    });
+    const finalAvail = availMatch.computedScore;
+    setRecAvailability(finalAvail);
+
+    const confirmRes = resolveAppreciationConfirmation({
+      appreciationScore: recAppreciation,
+      areaScope: availMatch.areaScope,
+      currentUser,
+      users,
+      associations,
+      doctorProfiles,
+      peaceCandidates,
+      selectedPersonUid: recPersonUid || target.uid,
+      selectedEntityId: recEntityId,
+      selectedFamilyGroup: recFamilyGroup,
+      selectedDoctorUid: recDoctorUid,
+    });
+
+    const clampedHours = Math.min(12, Math.max(0.5, recWorkHours));
+    const karamVal =
+      recSentiment === 'good'
+        ? Number(((clampedHours * recAppreciation) / Math.max(1, finalAvail)).toFixed(2))
+        : 0;
+    const hasMedia = recMedia.videoUrl || recMedia.imageUrl || recMedia.documentUrl || recMedia.linkUrl;
+    const newRec: RecognitionRecord = {
+      id: `rec-${Date.now()}`,
+      fromUid: currentUser.uid,
+      fromUin: currentUser.uin,
+      fromName: currentUser.displayName,
+      toUid: target.uid,
+      toUin: target.uin,
+      toName: target.displayName,
+      sentiment: recSentiment,
+      appreciationScore: recAppreciation,
+      availabilityScore: finalAvail,
+      workHours: clampedHours,
+      karamGenerated: karamVal,
+      serviceWords: parsed.normalized,
+      serviceIndustry: parsed.industryWord || undefined,
+      serviceAction: parsed.actionWord || undefined,
+      areaScope: availMatch.areaScope,
+      matchedProviderCount: availMatch.scopeCount,
+      matchedMeaningTerms: availMatch.matchedMeaningTerms,
+      confirmationTargetType: confirmRes.targetType,
+      confirmationRuleLabel: confirmRes.ruleLabel,
+      taggedConfirmationIds: confirmRes.targetUids,
+      taggedConfirmationLabels: confirmRes.targetLabels,
+      notifiedUids: confirmRes.notifyUids,
+      confirmedByUids: [],
+      deniedByUids: [],
+      requiresMajority: confirmRes.majorityRequired,
+      noConfirmationNeeded: confirmRes.noConfirmationNeeded,
+      confirmationStatus: confirmRes.noConfirmationNeeded
+        ? 'Help Requested (No Confirmation Needed)'
+        : 'Pending Confirmation',
+      comment: recComment.trim(),
+      media: hasMedia ? recMedia : undefined,
+      editLog: [],
+      createdAt: new Date().toISOString(),
+      isMock: false,
+    };
+    setRecognitions((prev) => [newRec, ...prev]);
+    void syncRecordToFirestore('recognition_record', newRec.id, `Service Log: ${newRec.toName}`, newRec, false, currentUser.uid);
+    if (confirmRes.notifyUids.length > 0) {
+      notifyTaggedUsers(
+        confirmRes.notifyUids,
+        `Service Log (${parsed.normalized})`,
+        `${confirmRes.ruleLabel} · ${karamVal} Karam`
+      );
+    }
+    setRecComment('');
+    setRecMedia({});
+    showToast(`Published authenticated ${recSentiment} recognition (${karamVal} K impact) for ${target.displayName}.`, 'success');
+  };
+
+  const renderResponseCard = (r: InterestResponse, isReceiver: boolean) => {
+    const isEditingThis = editingRespId === r.id;
+    return (
+      <div key={r.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="font-mono-num text-xs font-bold text-[#C5A059]">{r.interestNumber}</span>
+            <span className="mx-2 opacity-40">·</span>
+            <span className="text-xs font-semibold">{r.status}</span>
+            <h3 className="font-bold text-base mt-0.5">{r.postSummary}</h3>
+          </div>
+          <div className="flex items-center gap-2">
+            {r.priceOffer !== undefined && r.priceOffer > 0 && (
+              <span className="font-mono-num font-bold text-sm">
+                {r.priceOffer} K {r.paymentMethod ? `(${r.paymentMethod})` : ''}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setInterestResponses((prev) =>
+                  prev.map((x) => {
+                    if (x.id !== r.id) return x;
+                    const updated: InterestResponse = {
+                      ...x,
+                      ...(isReceiver ? { deletedByReceiver: true } : { deletedBySender: true }),
+                    };
+                    void syncRecordToFirestore('interest_response', updated.id, updated.postSummary, updated, Boolean(updated.isMock), updated.senderUid);
+                    return updated;
+                  })
+                );
+                showToast(`Removed ${r.interestNumber} from your notifications.`, 'info');
+              }}
+              className="p-1.5 rounded-lg border border-[var(--ak-border)] text-red-500 cursor-pointer"
+              title="Delete notification"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <p className="text-xs opacity-75">
+          From <strong>{r.senderName} ({r.senderUin})</strong> → To <strong>{r.receiverName} ({r.receiverUin})</strong>
+        </p>
+
+        {isEditingThis ? (
+          <div className="ak-gold-container-soft rounded-xl p-3 space-y-2 text-xs">
+            <textarea
+              rows={2}
+              value={editSenderFields.note}
+              onChange={(e) => setEditSenderFields((f) => ({ ...f, note: e.target.value }))}
+              className="w-full px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610]"
+            />
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="number"
+                value={editSenderFields.price}
+                onChange={(e) => setEditSenderFields((f) => ({ ...f, price: Number(e.target.value) }))}
+                placeholder="Offer (K)"
+                className="w-28 px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610] font-mono-num"
+              />
+              <input
+                type="text"
+                value={editSenderFields.method}
+                onChange={(e) => setEditSenderFields((f) => ({ ...f, method: e.target.value }))}
+                placeholder="Payment Method"
+                className="flex-1 px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const now = new Date().toISOString();
+                  setInterestResponses((prev) =>
+                    prev.map((x) => {
+                      if (x.id !== r.id) return x;
+                      const updated: InterestResponse = {
+                        ...x,
+                        senderNote: editSenderFields.note,
+                        priceOffer: editSenderFields.price,
+                        paymentMethod: editSenderFields.method,
+                        updatedAt: now,
+                        historyLog: [
+                          ...x.historyLog,
+                          { status: x.status, note: `Sender edited details (${editSenderFields.price} K)`, timestamp: now },
+                        ],
+                      };
+                      void syncRecordToFirestore('interest_response', updated.id, updated.postSummary, updated, Boolean(updated.isMock), updated.senderUid);
+                      return updated;
+                    })
+                  );
+                  setEditingRespId(null);
+                  showToast('Updated your interest submission.', 'success');
+                }}
+                className="ak-gold-btn px-3 py-1.5 rounded cursor-pointer"
+              >
+                Save Edits
+              </button>
+              <button type="button" onClick={() => setEditingRespId(null)} className="px-2.5 py-1.5 rounded border border-[#C5A059] cursor-pointer">
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm">{r.senderNote}</p>
+        )}
+
+        {r.receiverNote && (
+          <p className="text-xs px-3 py-2 rounded-lg bg-black/5 dark:bg-white/5">
+            <strong>Receiver Note:</strong> {r.receiverNote}
+          </p>
+        )}
+        {r.negotiationOutcome && (
+          <p className="text-xs px-3 py-2 rounded-lg border border-emerald-500/60 text-emerald-700 dark:text-emerald-300 font-semibold">
+            Agreed Negotiation Outcome: {r.negotiationOutcome}
+          </p>
+        )}
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap gap-2 text-xs">
+          {isReceiver ? (
+            <>
+              <button type="button" onClick={() => updateResponseStatus(r.id, 'Accepted', 'Accepted by receiver')} className="ak-gold-btn px-3 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Accept
+              </button>
+              <button type="button" onClick={() => updateResponseStatus(r.id, 'Negotiating', 'Moved to negotiation')} className="px-3 py-1.5 rounded-lg border border-[#C5A059] flex items-center gap-1 cursor-pointer">
+                <MessageCircle className="w-3.5 h-3.5" /> Negotiate
+              </button>
+              <button type="button" onClick={() => updateResponseStatus(r.id, 'Waiting', 'Returned to Waiting')} className="px-3 py-1.5 rounded-lg border border-[var(--ak-border)] flex items-center gap-1 cursor-pointer">
+                <RotateCcw className="w-3.5 h-3.5" /> Return to Waiting
+              </button>
+              <button type="button" onClick={() => updateResponseStatus(r.id, 'Rejected', 'Declined by receiver')} className="px-3 py-1.5 rounded-lg border border-red-400 text-red-500 flex items-center gap-1 cursor-pointer">
+                <XCircle className="w-3.5 h-3.5" /> Reject
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRespId(r.id);
+                  setEditSenderFields({ note: r.senderNote, price: r.priceOffer || 0, method: r.paymentMethod || '' });
+                }}
+                className="px-3 py-1.5 rounded-lg border border-[#C5A059] flex items-center gap-1 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" /> Edit Interest
+              </button>
+              {r.status !== 'Withdrawn' ? (
+                <button type="button" onClick={() => updateResponseStatus(r.id, 'Withdrawn', 'Withdrawn by sender')} className="px-3 py-1.5 rounded-lg border border-[var(--ak-border)] flex items-center gap-1 cursor-pointer">
+                  <Undo2 className="w-3.5 h-3.5" /> Withdraw
+                </button>
+              ) : (
+                <button type="button" onClick={() => updateResponseStatus(r.id, 'Waiting', 'Resubmitted by sender')} className="ak-gold-btn px-3 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer">
+                  Resubmit
+                </button>
+              )}
+            </>
+          )}
+        </div>
+
+        {isReceiver && (
+          <div className="flex gap-2 text-xs">
+            <input
+              type="text"
+              value={receiverNoteDrafts[r.id] ?? r.receiverNote ?? ''}
+              onChange={(e) => setReceiverNoteDrafts((p) => ({ ...p, [r.id]: e.target.value }))}
+              placeholder="Add receiver evaluation note..."
+              className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const noteVal = (receiverNoteDrafts[r.id] ?? '').trim();
+                setInterestResponses((prev) =>
+                  prev.map((x) => {
+                    if (x.id !== r.id) return x;
+                    const updated: InterestResponse = { ...x, receiverNote: noteVal, updatedAt: new Date().toISOString() };
+                    void syncRecordToFirestore('interest_response', updated.id, updated.postSummary, updated, Boolean(updated.isMock), updated.senderUid);
+                    return updated;
+                  })
+                );
+                showToast('Saved receiver note.', 'success');
+              }}
+              className="px-3 py-1.5 rounded-lg border border-[#C5A059] cursor-pointer"
+            >
+              Save Note
+            </button>
+          </div>
+        )}
+
+        {/* Negotiation Chat & Outcome */}
+        <div className="ak-gold-container rounded-xl p-3 space-y-2 text-xs">
+          <div className="flex items-center justify-between">
+            <p className="font-bold">Negotiation Thread ({r.negotiationMessages.length})</p>
+            <button type="button" onClick={() => setShowNegMedia((p) => ({ ...p, [r.id]: !p[r.id] }))} className="underline text-[11px] cursor-pointer">
+              {showNegMedia[r.id] ? 'Hide Media' : '+ Video/Image/Doc/Web Link'}
+            </button>
+          </div>
+          {r.negotiationMessages.map((m, idx) => (
+            <div key={m.id || idx} className="bg-white/80 p-2 rounded-lg space-y-1">
+              <div>
+                <strong>{m.senderName}:</strong> {m.text}
+              </div>
+              <MediaBlock media={m.media} compact />
+              <ParticipationControls
+                compact
+                isOwner={m.senderUid === currentUser.uid}
+                isAdmin={isAdminUser}
+                hasChildParticipation={idx < r.negotiationMessages.length - 1}
+                editLog={m.editLog}
+                initialMedia={{ text: m.text, ...(m.media || {}) }}
+                onSaveEdit={(nextMedia, summary) => {
+                  setInterestResponses((prev) =>
+                    prev.map((x) => {
+                      if (x.id !== r.id) return x;
+                      const updated: InterestResponse = {
+                        ...x,
+                        negotiationMessages: x.negotiationMessages.map((nm, ni) =>
+                          ni !== idx
+                            ? nm
+                            : {
+                                ...nm,
+                                text: nextMedia.text || nm.text,
+                                media: { ...nextMedia, text: undefined },
+                                editLog: [
+                                  ...(nm.editLog || []),
+                                  {
+                                    editedAt: new Date().toISOString(),
+                                    editorName: currentUser.displayName,
+                                    editorUin: currentUser.uin,
+                                    summary,
+                                    previousText: nm.text,
+                                  },
+                                ],
+                              }
+                        ),
+                      };
+                      void syncRecordToFirestore('interest_response', updated.id, updated.postSummary, updated, Boolean(updated.isMock), updated.senderUid);
+                      return updated;
+                    })
+                  );
+                  showToast('Negotiation message updated & logged.', 'success');
+                }}
+                onDelete={() => {
+                  setInterestResponses((prev) =>
+                    prev.map((x) => {
+                      if (x.id !== r.id) return x;
+                      const updated: InterestResponse = {
+                        ...x,
+                        negotiationMessages: x.negotiationMessages.filter((_, ni) => ni !== idx),
+                      };
+                      void syncRecordToFirestore('interest_response', updated.id, updated.postSummary, updated, Boolean(updated.isMock), updated.senderUid);
+                      return updated;
+                    })
+                  );
+                  showToast('Deleted negotiation message.', 'info');
+                }}
+                onReport={(reason) => submitReport('NegotiationMessage', `${r.id}::${idx}`, m.text || 'Message', reason)}
+              />
+            </div>
+          ))}
+          {showNegMedia[r.id] && (
+            <MediaAttachmentFields
+              compact
+              value={negChatMedia[r.id] || {}}
+              onChange={(m) => setNegChatMedia((p) => ({ ...p, [r.id]: m }))}
+            />
+          )}
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={negChatInputs[r.id] || ''}
+              onChange={(e) => setNegChatInputs((prev) => ({ ...prev, [r.id]: e.target.value }))}
+              placeholder="Write negotiation message..."
+              className="flex-1 px-2.5 py-1.5 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+            />
+            <button type="button" onClick={() => sendNegotiationMsg(r.id)} className="ak-gold-btn px-3 py-1.5 rounded-lg cursor-pointer">
+              Send
+            </button>
+          </div>
+          <div className="flex gap-2 pt-1 border-t border-[#C5A059]/30">
+            <input
+              type="text"
+              value={outcomeDrafts[r.id] ?? r.negotiationOutcome ?? ''}
+              onChange={(e) => setOutcomeDrafts((p) => ({ ...p, [r.id]: e.target.value }))}
+              placeholder="Record agreed outcome (e.g. Confirmed 200 K milestone terms)"
+              className="flex-1 px-2.5 py-1.5 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const val = (outcomeDrafts[r.id] ?? '').trim();
+                if (!val) return;
+                const now = new Date().toISOString();
+                setInterestResponses((prev) =>
+                  prev.map((x) => {
+                    if (x.id !== r.id) return x;
+                    const updated: InterestResponse = {
+                      ...x,
+                      negotiationOutcome: val,
+                      updatedAt: now,
+                      historyLog: [...x.historyLog, { status: x.status, note: `Outcome recorded: ${val}`, timestamp: now }],
+                    };
+                    void syncRecordToFirestore('interest_response', updated.id, updated.postSummary, updated, Boolean(updated.isMock), updated.senderUid);
+                    return updated;
+                  })
+                );
+                showToast('Recorded negotiation outcome.', 'success');
+              }}
+              className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white font-semibold cursor-pointer"
+            >
+              Set Outcome
+            </button>
+          </div>
+        </div>
+
+        <details className="text-xs opacity-75">
+          <summary className="cursor-pointer inline-flex items-center gap-1">
+            <Clock className="w-3.5 h-3.5" /> Action History Log ({r.historyLog.length})
+          </summary>
+          <ul className="mt-1 pl-4 list-disc">
+            {r.historyLog.map((h, i) => (
+              <li key={i}>{new Date(h.timestamp).toLocaleString()} — {h.status}: {h.note}</li>
+            ))}
+          </ul>
+        </details>
+      </div>
+    );
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto p-4 sm:p-6 space-y-6">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[var(--ak-border)] pb-4">
+        <div>
+          <p className="text-xs uppercase tracking-widest opacity-60">Interests · Negotiation Lifecycle · Recognitions</p>
+          <h1 className="text-2xl sm:text-3xl font-bold mt-1">Networking & Community</h1>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ['feed', 'Interests Feed'],
+              ['received', `Received (${receivedList.length})`],
+              ['sent', `Sent (${sentList.length})`],
+              ['recognitions', 'Recognitions'],
+            ] as [NetTab, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`px-3 py-2 rounded-lg text-xs sm:text-sm font-medium cursor-pointer ${
+                tab === id ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+          {tab === 'feed' && (
+            <button
+              type="button"
+              onClick={() => setShowCreate((s) => !s)}
+              className="ak-gold-btn px-3 py-2 rounded-lg text-xs sm:text-sm flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Post Interest
+            </button>
+          )}
+        </div>
+      </div>
+
+      {tab === 'feed' && (
+        <>
+          {showCreate && (
+            <form onSubmit={handleCreatePost} className="ak-gold-container rounded-2xl p-5 space-y-3">
+              <h2 className="font-bold text-lg">Create Interest Post</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                <select
+                  value={form.interestCategory}
+                  onChange={(e) => setForm((f) => ({ ...f, interestCategory: e.target.value as InterestPost['interestCategory'] }))}
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                >
+                  <option value="Business">Business</option>
+                  <option value="Community">Community</option>
+                  <option value="Personal">Personal</option>
+                  <option value="Relationship">Relationship</option>
+                </select>
+                <select
+                  value={form.scope}
+                  onChange={(e) => setForm((f) => ({ ...f, scope: e.target.value as InterestPost['scope'] }))}
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                >
+                  <option value="Individual">Individual</option>
+                  <option value="City">City</option>
+                  <option value="Country">Country</option>
+                  <option value="Global">Global</option>
+                </select>
+                <select
+                  value={form.paymentType}
+                  onChange={(e) => setForm((f) => ({ ...f, paymentType: e.target.value as InterestPost['paymentType'] }))}
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                >
+                  <option value="Free">Free</option>
+                  <option value="One Time Payment">One Time Payment</option>
+                  <option value="Installments">Installments</option>
+                  <option value="Auction">Auction</option>
+                </select>
+                <input
+                  type="number"
+                  value={form.optionalPrice}
+                  onChange={(e) => setForm((f) => ({ ...f, optionalPrice: Number(e.target.value) }))}
+                  placeholder="Optional Karam"
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                />
+              </div>
+
+              {form.paymentType === 'Installments' && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-white/75 p-3 rounded-xl border border-[#C5A059]">
+                  <input type="number" value={form.downPayment} onChange={(e) => setForm((f) => ({ ...f, downPayment: Number(e.target.value) }))} placeholder="Down Payment (K)" className="px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610] font-mono-num" />
+                  <input type="number" value={form.installmentAmount} onChange={(e) => setForm((f) => ({ ...f, installmentAmount: Number(e.target.value) }))} placeholder="Installment (K)" className="px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610] font-mono-num" />
+                  <input type="text" value={form.installmentPeriod} onChange={(e) => setForm((f) => ({ ...f, installmentPeriod: e.target.value }))} placeholder="Period (e.g. 6 Months)" className="px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610]" />
+                  <input type="text" value={form.installmentTerms} onChange={(e) => setForm((f) => ({ ...f, installmentTerms: e.target.value }))} placeholder="Terms" className="px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610]" />
+                </div>
+              )}
+
+              {form.paymentType === 'Auction' && (
+                <div className="grid grid-cols-2 gap-2 text-xs bg-white/75 p-3 rounded-xl border border-[#C5A059]">
+                  <input type="number" value={form.startingPrice} onChange={(e) => setForm((f) => ({ ...f, startingPrice: Number(e.target.value) }))} placeholder="Starting Auction Bid (K)" className="px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610] font-mono-num" />
+                  <input type="date" value={form.auctionEndDate} onChange={(e) => setForm((f) => ({ ...f, auctionEndDate: e.target.value }))} className="px-2.5 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610]" />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <input type="text" required value={form.iAm} onChange={(e) => setForm((f) => ({ ...f, iAm: e.target.value }))} placeholder="I'm (e.g. Certified Robotics Engineer)" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
+                <input type="text" required value={form.lookingFor} onChange={(e) => setForm((f) => ({ ...f, lookingFor: e.target.value }))} placeholder="Looking For (e.g. Hardware co-founder in Jeddah)" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
+                <input type="text" value={form.obligation} onChange={(e) => setForm((f) => ({ ...f, obligation: e.target.value }))} placeholder="Optional Obligation (e.g. Weekly 4h sync)" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
+                <input type="text" value={form.optionalPaymentMethod} onChange={(e) => setForm((f) => ({ ...f, optionalPaymentMethod: e.target.value }))} placeholder="Optional Payment Method (e.g. Akrmna Bank)" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
+              </div>
+
+              <MediaAttachmentFields
+                compact
+                value={{
+                  videoUrl: form.videoUrl,
+                  imageUrl: form.imageUrl,
+                  documentUrl: form.documentUrl,
+                  linkUrl: form.linkUrl,
+                }}
+                onChange={(m) =>
+                  setForm((f) => ({
+                    ...f,
+                    videoUrl: m.videoUrl || '',
+                    imageUrl: m.imageUrl || '',
+                    documentUrl: m.documentUrl || '',
+                    linkUrl: m.linkUrl || '',
+                  }))
+                }
+              />
+
+              {/* Multi-Question Screening Quiz Builder */}
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Optional Screening Quiz Questions ({quizDrafts.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => setQuizDrafts((q) => [...q, { question: '', options: 'Yes,No', correctIndex: 0 }])}
+                    className="px-2.5 py-1 rounded border border-[#C5A059] bg-white cursor-pointer"
+                  >
+                    + Add Quiz Question
+                  </button>
+                </div>
+                {quizDrafts.map((qd, qi) => (
+                  <div key={qi} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input type="text" value={qd.question} onChange={(e) => setQuizDrafts((prev) => prev.map((x, idx) => (idx === qi ? { ...x, question: e.target.value } : x)))} placeholder={`Question ${qi + 1}`} className="sm:col-span-2 px-2.5 py-1.5 rounded bg-white text-[#1A1610] border border-[#C5A059]" />
+                    <input type="text" value={qd.options} onChange={(e) => setQuizDrafts((prev) => prev.map((x, idx) => (idx === qi ? { ...x, options: e.target.value } : x)))} placeholder="Options (comma-separated)" className="px-2.5 py-1.5 rounded bg-white text-[#1A1610] border border-[#C5A059]" />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={form.pinToMap} onChange={(e) => setForm((f) => ({ ...f, pinToMap: e.target.checked }))} />
+                  Pin Interest automatically to Front Map
+                </label>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setShowCreate(false)} className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer">
+                    Cancel
+                  </button>
+                  <button type="submit" className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">
+                    Publish Interest
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {(['all', 'Business', 'Community', 'Personal', 'Relationship'] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCatFilter(c)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    catFilter === c ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'
+                  }`}
+                >
+                  {c === 'all' ? 'All Categories' : c}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              {(['all', 'today', 'week', 'month', 'custom'] as const).map((df) => (
+                <button
+                  key={df}
+                  type="button"
+                  onClick={() => setDateFilter(df)}
+                  className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                    dateFilter === df ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'
+                  }`}
+                >
+                  {df === 'all' ? 'All Dates' : df === 'today' ? 'Today' : df === 'week' ? 'This Week' : df === 'month' ? 'This Month' : 'Custom'}
+                </button>
+              ))}
+              {dateFilter === 'custom' && (
+                <>
+                  <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="px-2 py-1 rounded border border-[var(--ak-border)] bg-transparent text-xs" />
+                  <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="px-2 py-1 rounded border border-[var(--ak-border)] bg-transparent text-xs" />
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {filteredPosts.map((p) => {
+              const hasResponses = interestResponses.some((ir) => ir.postId === p.id);
+              return (
+              <div key={p.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#C5A059]">
+                    {p.interestCategory} · {p.scope} · {p.paymentType}
+                  </span>
+                  {p.optionalPrice !== undefined && p.optionalPrice > 0 && (
+                    <span className="font-mono-num font-bold text-sm">{p.optionalPrice} K</span>
+                  )}
+                </div>
+                <div className="space-y-1 text-sm">
+                  <p><strong>I&apos;m:</strong> {p.iAm}</p>
+                  <p><strong>Looking For:</strong> {p.lookingFor}</p>
+                  {p.obligation && <p className="text-xs opacity-75"><strong>Obligation:</strong> {p.obligation}</p>}
+                  {p.installmentDetails && (
+                    <p className="text-xs opacity-80 font-mono-num">
+                      Down: {p.installmentDetails.downPayment} K · {p.installmentDetails.installmentAmount} K / {p.installmentDetails.period}
+                    </p>
+                  )}
+                </div>
+                <MediaBlock media={p.media} />
+                <ParticipationControls
+                  compact
+                  isOwner={p.ownerUid === currentUser.uid}
+                  isAdmin={isAdminUser}
+                  hasChildParticipation={hasResponses}
+                  editLog={p.editLog}
+                  initialTitle={p.lookingFor}
+                  initialMedia={{ text: p.iAm, ...(p.media || {}) }}
+                  onSaveEdit={(nextMedia, summary, nextTitle) => {
+                    setInterestPosts((prev) =>
+                      prev.map((x) => {
+                        if (x.id !== p.id) return x;
+                        const updated: InterestPost = {
+                          ...x,
+                          lookingFor: nextTitle || x.lookingFor,
+                          iAm: nextMedia.text || x.iAm,
+                          media: { ...nextMedia, text: undefined },
+                          editLog: [
+                            ...(x.editLog || []),
+                            {
+                              editedAt: new Date().toISOString(),
+                              editorName: currentUser.displayName,
+                              editorUin: currentUser.uin,
+                              summary,
+                              previousText: `${x.iAm} | ${x.lookingFor}`,
+                            },
+                          ],
+                        };
+                        void syncRecordToFirestore('interest_post', updated.id, updated.lookingFor, updated, Boolean(updated.isMock), updated.ownerUid);
+                        return updated;
+                      })
+                    );
+                    showToast('Interest post updated & logged.', 'success');
+                  }}
+                  onDelete={() => {
+                    setInterestPosts((prev) => prev.filter((x) => x.id !== p.id));
+                    void deleteRecordFromFirestore('platform_records', p.id);
+                    showToast('Deleted Interest post.', 'info');
+                  }}
+                  onReport={(reason) => submitReport('InterestPost', p.id, p.lookingFor, reason)}
+                />
+                <div className="pt-3 border-t border-[var(--ak-border)] flex items-center justify-between">
+                  <UserBadge uid={p.ownerUid} name={p.ownerName} uin={p.ownerUin} avatarUrl={p.ownerAvatar} compact />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRespondingPost(p);
+                      setRespOffer(p.optionalPrice || 0);
+                    }}
+                    className="ak-gold-btn px-3 py-1.5 rounded-lg text-xs flex items-center gap-1 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Send Interest
+                  </button>
+                </div>
+              </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {(tab === 'received' || tab === 'sent') && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2 text-xs">
+            {(['all', 'Waiting', 'Negotiating', 'Accepted', 'Rejected', 'Withdrawn'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                  statusFilter === st ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+          <div className="space-y-4">
+            {(tab === 'received' ? receivedList : sentList).map((r) => renderResponseCard(r, tab === 'received'))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'recognitions' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form onSubmit={handleAddRecognition} className="lg:col-span-5 ak-gold-container rounded-2xl p-5 space-y-3 h-fit">
+            <h2 className="font-bold text-lg flex items-center gap-2">
+              <HeartHandshake className="w-5 h-5 text-[#9C7A35]" /> Issue Authenticated Service Recognition
+            </h2>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <input
+                type="text"
+                value={recTargetUin}
+                onChange={(e) => setRecTargetUin(e.target.value)}
+                placeholder="Target UIN"
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+              />
+              <select
+                value={recSentiment}
+                onChange={(e) => setRecSentiment(e.target.value as 'good' | 'bad')}
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+              >
+                <option value="good">Good</option>
+                <option value="bad">Bad</option>
+              </select>
+              <input
+                type="number"
+                min={0.5}
+                max={12}
+                step={0.5}
+                value={recWorkHours}
+                onChange={(e) => setRecWorkHours(Number(e.target.value))}
+                placeholder="Hours (≤12)"
+                title="Work hours (max 12h)"
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+              />
+            </div>
+
+            <ServiceLogMatcher
+              compact
+              serviceWords={recServiceWords}
+              onServiceWordsChange={setRecServiceWords}
+              areaScope={recAreaScope}
+              onAreaScopeChange={setRecAreaScope}
+              noNeedInArea={recNoNeed}
+              onNoNeedInAreaChange={setRecNoNeed}
+              availability={recAvailability}
+              onAvailabilityChange={setRecAvailability}
+              appreciation={recAppreciation}
+              onAppreciationChange={setRecAppreciation}
+              selectedPersonUid={recPersonUid}
+              onSelectedPersonUidChange={setRecPersonUid}
+              selectedEntityId={recEntityId}
+              onSelectedEntityIdChange={setRecEntityId}
+              selectedFamilyGroup={recFamilyGroup}
+              onSelectedFamilyGroupChange={setRecFamilyGroup}
+              selectedDoctorUid={recDoctorUid}
+              onSelectedDoctorUidChange={setRecDoctorUid}
+              extraSynonyms={recExtraSynonyms}
+              onExtraSynonymsChange={setRecExtraSynonyms}
+            />
+
+            <div className="text-xs font-mono-num font-bold text-[#8A6826]">
+              Equation: ({Math.min(12, recWorkHours)}h × {recAppreciation} ÷ {recAvailability}) ={' '}
+              {recSentiment === 'good'
+                ? ((Math.min(12, recWorkHours) * recAppreciation) / Math.max(1, recAvailability)).toFixed(2)
+                : '0.00'}{' '}
+              Karam Impact
+            </div>
+
+            <textarea
+              rows={2}
+              required
+              value={recComment}
+              onChange={(e) => setRecComment(e.target.value)}
+              placeholder="Describe the verified work or conduct..."
+              className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
+            />
+            <MediaAttachmentFields compact value={recMedia} onChange={setRecMedia} />
+            <button type="submit" className="w-full ak-gold-btn py-2.5 rounded-lg text-xs cursor-pointer">
+              Publish Authenticated Recognition
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-3">
+            {recognitions.map((r) => {
+              const isTaggedVoter = r.taggedConfirmationIds
+                ? r.taggedConfirmationIds.includes(currentUser.uid)
+                : r.toUid === currentUser.uid;
+              const hasConfirmed = r.confirmedByUids?.includes(currentUser.uid);
+              const hasDenied = r.deniedByUids?.includes(currentUser.uid);
+              const totalVoters = Math.max(1, r.taggedConfirmationIds?.length || 1);
+              const majorityNeeded = r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1;
+              return (
+              <div key={r.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className={`font-bold flex items-center gap-1 ${r.sentiment === 'good' ? 'text-emerald-600' : 'text-red-500'}`}>
+                    {r.sentiment === 'good' ? <ThumbsUp className="w-3.5 h-3.5" /> : <ThumbsDown className="w-3.5 h-3.5" />}
+                    {r.sentiment.toUpperCase()} RECOGNITION
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {r.confirmationStatus && (
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold ${
+                          r.confirmationStatus === 'Authenticated'
+                            ? 'bg-emerald-600/15 text-emerald-600'
+                            : r.confirmationStatus === 'Denied'
+                              ? 'bg-red-600/15 text-red-600'
+                              : r.confirmationStatus === 'Help Requested (No Confirmation Needed)'
+                                ? 'bg-sky-600/15 text-sky-600'
+                                : 'bg-amber-500/15 text-amber-600'
+                        }`}
+                      >
+                        {r.confirmationStatus}
+                      </span>
+                    )}
+                    <span className="font-mono-num opacity-70">{r.karamGenerated} K Impact</span>
+                  </div>
+                </div>
+                <p className="text-xs opacity-75">
+                  <strong>{r.fromName} ({r.fromUin})</strong> → <strong>{r.toName} ({r.toUin})</strong>
+                  {r.serviceWords ? ` · Service: "${r.serviceWords}"` : ''}
+                  {r.areaScope ? ` · Scope: ${r.areaScope} (${r.matchedProviderCount ?? 0} matched)` : ''}
+                </p>
+                {r.requiresMajority && (
+                  <p className="text-[11px] font-mono-num opacity-75">
+                    Majority Vote: {r.confirmedByUids?.length || 0} Confirm / {r.deniedByUids?.length || 0} Deny (Need {majorityNeeded}/{totalVoters})
+                  </p>
+                )}
+                {r.matchedMeaningTerms && r.matchedMeaningTerms.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 text-[10px] opacity-75">
+                    <span>Same-meaning matches:</span>
+                    {r.matchedMeaningTerms.slice(0, 6).map((t) => (
+                      <span key={t} className="px-1.5 py-0.5 rounded border border-[var(--ak-border)]">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {r.confirmationRuleLabel && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="opacity-70">{r.confirmationRuleLabel}:</span>
+                    {r.taggedConfirmationLabels?.map((lbl, idx) => (
+                      <span key={`${lbl}-${idx}`} className="px-1.5 py-0.5 rounded border border-[var(--ak-border)]">
+                        {lbl}
+                      </span>
+                    ))}
+                    {!r.noConfirmationNeeded && isTaggedVoter && (
+                      <div className="ml-auto flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecognitions((prev) =>
+                              prev.map((x) => {
+                                if (x.id !== r.id) return x;
+                                const updated = applyConfirmationVote(x, currentUser.uid, 'confirm');
+                                void syncRecordToFirestore('recognition_record', updated.id, `Service Log: ${updated.toName}`, updated, Boolean(updated.isMock), updated.fromUid);
+                                return updated;
+                              })
+                            );
+                            showToast('Recorded your confirmation vote.', 'success');
+                          }}
+                          className={`px-2 py-1 rounded inline-flex items-center gap-1 cursor-pointer ${
+                            hasConfirmed ? 'bg-emerald-600 text-white font-semibold' : 'ak-gold-btn'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3 h-3" /> {hasConfirmed ? 'Confirmed' : 'Confirm'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecognitions((prev) =>
+                              prev.map((x) => {
+                                if (x.id !== r.id) return x;
+                                const updated = applyConfirmationVote(x, currentUser.uid, 'deny');
+                                void syncRecordToFirestore('recognition_record', updated.id, `Service Log: ${updated.toName}`, updated, Boolean(updated.isMock), updated.fromUid);
+                                return updated;
+                              })
+                            );
+                            showToast('Recorded your denial vote.', 'info');
+                          }}
+                          className={`px-2 py-1 rounded inline-flex items-center gap-1 cursor-pointer border ${
+                            hasDenied ? 'bg-red-600 text-white border-red-600 font-semibold' : 'border-red-400 text-red-500'
+                          }`}
+                        >
+                          {hasDenied ? 'Denied' : 'Deny'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <p className="text-sm">{r.comment}</p>
+                <MediaBlock media={r.media} compact />
+                <ParticipationControls
+                  compact
+                  isOwner={r.fromUid === currentUser.uid}
+                  isAdmin={isAdminUser}
+                  hasChildParticipation={Boolean(r.reply)}
+                  editLog={r.editLog}
+                  initialMedia={{ text: r.comment, ...(r.media || {}) }}
+                  onSaveEdit={(nextMedia, summary) => {
+                    setRecognitions((prev) =>
+                      prev.map((x) => {
+                        if (x.id !== r.id) return x;
+                        const updated: RecognitionRecord = {
+                          ...x,
+                          comment: nextMedia.text || x.comment,
+                          media: { ...nextMedia, text: undefined },
+                          editLog: [
+                            ...(x.editLog || []),
+                            {
+                              editedAt: new Date().toISOString(),
+                              editorName: currentUser.displayName,
+                              editorUin: currentUser.uin,
+                              summary,
+                              previousText: x.comment,
+                            },
+                          ],
+                        };
+                        void syncRecordToFirestore('recognition_record', updated.id, `Service Log: ${updated.toName}`, updated, Boolean(updated.isMock), updated.fromUid);
+                        return updated;
+                      })
+                    );
+                    showToast('Recognition updated & logged.', 'success');
+                  }}
+                  onDelete={() => {
+                    setRecognitions((prev) => prev.filter((x) => x.id !== r.id));
+                    void deleteRecordFromFirestore('platform_records', r.id);
+                    showToast('Deleted recognition.', 'info');
+                  }}
+                  onReport={(reason) => submitReport('Recognition', r.id, r.comment, reason)}
+                />
+                {r.reply ? (
+                  <div className="pl-3 border-l-2 border-[#C5A059] space-y-1.5">
+                    <p className="text-xs opacity-85">
+                      <strong>Reply:</strong> {r.reply}
+                    </p>
+                    <MediaBlock media={r.replyMedia} compact />
+                    <ParticipationControls
+                      compact
+                      isOwner={r.toUid === currentUser.uid}
+                      isAdmin={isAdminUser}
+                      hasChildParticipation={false}
+                      editLog={r.replyEditLog}
+                      initialMedia={{ text: r.reply, ...(r.replyMedia || {}) }}
+                      onSaveEdit={(nextMedia, summary) => {
+                        setRecognitions((prev) =>
+                          prev.map((x) => {
+                            if (x.id !== r.id) return x;
+                            const updated: RecognitionRecord = {
+                              ...x,
+                              reply: nextMedia.text || x.reply,
+                              replyMedia: { ...nextMedia, text: undefined },
+                              replyEditLog: [
+                                ...(x.replyEditLog || []),
+                                {
+                                  editedAt: new Date().toISOString(),
+                                  editorName: currentUser.displayName,
+                                  editorUin: currentUser.uin,
+                                  summary,
+                                  previousText: x.reply,
+                                },
+                              ],
+                            };
+                            void syncRecordToFirestore('recognition_record', updated.id, `Service Log: ${updated.toName}`, updated, Boolean(updated.isMock), updated.fromUid);
+                            return updated;
+                          })
+                        );
+                        showToast('Recognition reply updated & logged.', 'success');
+                      }}
+                      onDelete={() => {
+                        setRecognitions((prev) =>
+                          prev.map((x) => {
+                            if (x.id !== r.id) return x;
+                            const updated: RecognitionRecord = { ...x, reply: undefined, replyMedia: undefined };
+                            void syncRecordToFirestore('recognition_record', updated.id, `Service Log: ${updated.toName}`, updated, Boolean(updated.isMock), updated.fromUid);
+                            return updated;
+                          })
+                        );
+                        showToast('Deleted recognition reply.', 'info');
+                      }}
+                      onReport={(reason) => submitReport('RecognitionReply', r.id, r.reply || 'Reply', reason)}
+                    />
+                  </div>
+                ) : (
+                  r.toUid === currentUser.uid && (
+                    <div className="space-y-2 pt-1">
+                      {showReplyMedia[r.id] && (
+                        <MediaAttachmentFields
+                          compact
+                          value={replyMediaInputs[r.id] || {}}
+                          onChange={(m) => setReplyMediaInputs((prev) => ({ ...prev, [r.id]: m }))}
+                        />
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={replyInputs[r.id] || ''}
+                          onChange={(e) => setReplyInputs((prev) => ({ ...prev, [r.id]: e.target.value }))}
+                          placeholder="Write reply..."
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowReplyMedia((p) => ({ ...p, [r.id]: !p[r.id] }))}
+                          className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] text-xs cursor-pointer"
+                        >
+                          {showReplyMedia[r.id] ? 'Hide Media' : '+ Media'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const txt = (replyInputs[r.id] || '').trim();
+                            const rm = replyMediaInputs[r.id];
+                            const hasM = Boolean(rm && (rm.videoUrl || rm.imageUrl || rm.documentUrl || rm.linkUrl));
+                            if (!txt && !hasM) return;
+                            setRecognitions((prev) =>
+                              prev.map((x) => {
+                                if (x.id !== r.id) return x;
+                                const updated: RecognitionRecord = {
+                                  ...x,
+                                  reply: txt || 'Media reply',
+                                  replyMedia: hasM ? rm : undefined,
+                                };
+                                void syncRecordToFirestore('recognition_record', updated.id, `Service Log: ${updated.toName}`, updated, Boolean(updated.isMock), updated.fromUid);
+                                return updated;
+                              })
+                            );
+                            setReplyInputs((prev) => ({ ...prev, [r.id]: '' }));
+                            setReplyMediaInputs((prev) => ({ ...prev, [r.id]: {} }));
+                            setShowReplyMedia((prev) => ({ ...prev, [r.id]: false }));
+                          }}
+                          className="ak-gold-btn px-3 py-1.5 rounded-lg text-xs cursor-pointer"
+                        >
+                          Reply
+                        </button>
+                      </div>
+                    </div>
+                  )
+                )}
+              </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {respondingPost && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setRespondingPost(null)}>
+          <div className="ak-gold-container rounded-2xl w-full max-w-md p-5 space-y-3 max-h-[88vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-bold text-lg">Respond to {respondingPost.ownerName}</h3>
+            <p className="text-xs opacity-80">{respondingPost.lookingFor}</p>
+            {respondingPost.quizQuestions?.map((q, idx) => (
+              <div key={idx} className="bg-white/80 p-3 rounded-lg border border-[#C5A059] text-xs space-y-1">
+                <p className="font-semibold">Q{idx + 1}: {q.question}</p>
+                {q.options.map((opt, oi) => (
+                  <label key={oi} className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name={`quiz-${idx}`}
+                      checked={(quizAnswers[idx] ?? 0) === oi}
+                      onChange={() => setQuizAnswers((prev) => ({ ...prev, [idx]: oi }))}
+                    />
+                    <span>{opt}</span>
+                  </label>
+                ))}
+              </div>
+            ))}
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                value={respOffer}
+                onChange={(e) => setRespOffer(Number(e.target.value))}
+                placeholder="Offer (Karam)"
+                className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-sm font-mono-num"
+              />
+              <input
+                type="text"
+                value={respPayMethod}
+                onChange={(e) => setRespPayMethod(e.target.value)}
+                placeholder="Payment Method"
+                className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-sm"
+              />
+            </div>
+            <textarea
+              rows={3}
+              value={respNote}
+              onChange={(e) => setRespNote(e.target.value)}
+              placeholder="Introduce yourself and explain how you match..."
+              className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setRespondingPost(null)} className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer">
+                Cancel
+              </button>
+              <button type="button" onClick={handleSubmitResponse} className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">
+                Submit Interest
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

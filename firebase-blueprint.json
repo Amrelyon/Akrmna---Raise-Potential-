@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public profile of an Akrmna member, visible across map pins, rooms, governance, and marketplace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uin": { "type": "string", "maxLength": 32, "pattern": "^UIN-[0-9]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "avatarUrl": { "type": "string", "maxLength": 1024 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 2000 },
+        "serviceProfile": { "type": "string", "maxLength": 1000 },
+        "resumeSummary": { "type": "string", "maxLength": 4000 },
+        "resume": { "type": "object", "description": "Editable structured user resume with contact, address, summary, targeted jobs, experience, education, skills, and reference links." },
+        "publicContact": { "type": "string", "maxLength": 200 },
+        "socialLinks": { "type": "array", "maxLength": 10 },
+        "roles": { "type": "array", "maxLength": 10 },
+        "familyGroup": { "type": "string", "maxLength": 120 },
+        "introVideoUrl": { "type": "string", "maxLength": 1024 },
+        "isEmergencyRespondent": { "type": "boolean" },
+        "isVerified": { "type": "boolean" },
+        "isBlocked": { "type": "boolean" },
+        "isMock": { "type": "boolean" },
+        "masteryScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "uin", "displayName", "country", "city", "district", "nationality"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII, Akrmna Bank balance, monthly income/obligations, certificates, mastery hours, live picture verification log, and wealth successors.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uin": { "type": "string", "maxLength": 32, "pattern": "^UIN-[0-9]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "balanceKaram": { "type": "number" },
+        "monthlyIncomeKaram": { "type": "number" },
+        "monthlyObligationsKaram": { "type": "number" },
+        "inactivityDaysThreshold": { "type": "number" },
+        "wealthSuccessors": { "type": "array", "maxLength": 20 },
+        "pictureHistoryCount": { "type": "number" },
+        "pictureHistory": { "type": "array", "maxLength": 20 },
+        "savedHealthGuideIds": { "type": "array", "maxLength": 100 },
+        "enrolledCourseIds": { "type": "array", "maxLength": 100 },
+        "earnedCertificates": { "type": "array", "maxLength": 100 },
+        "notifications": { "type": "array", "maxLength": 100 },
+        "masteryHours": { "type": "object" },
+        "leadershipHours": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "uin", "email", "balanceKaram"]
+    },
+    "MapPin": {
+      "title": "MapPin",
+      "description": "Geolocated pin on the front-page Google Map for services, rooms, entities, courts, interests, or logistics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUin": { "type": "string", "maxLength": 32 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["service", "product", "job", "physical_room", "online_room", "entity", "court", "interest", "logistics", "health", "news", "emergency"] },
+        "category": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "scope": { "type": "string", "enum": ["House", "District", "City", "Country", "Global"] },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "priceKaram": { "type": "number" },
+        "ownerAvatar": { "type": "string", "maxLength": 1024 },
+        "linkedEntityId": { "type": "string", "maxLength": 128 },
+        "media": { "type": "object" },
+        "emergencyStatus": { "type": "string", "enum": ["active", "responded"] },
+        "emergencyTarget": { "type": "string", "enum": ["self", "other"] },
+        "respondedByUid": { "type": "string", "maxLength": 128 },
+        "respondedByUin": { "type": "string", "maxLength": 32 },
+        "respondedByName": { "type": "string", "maxLength": 120 },
+        "respondedByRole": { "type": "string", "maxLength": 120 },
+        "respondedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "isMock": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "kind", "title", "lat", "lng", "scope"]
+    },
+    "LedgerTransaction": {
+      "title": "LedgerTransaction",
+      "description": "Financial transaction recorded under UINs in Akrmna Bank.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "maxLength": 128 },
+        "fromUin": { "type": "string", "maxLength": 32 },
+        "toUin": { "type": "string", "maxLength": 32 },
+        "amountKaram": { "type": "number" },
+        "feeKaram": { "type": "number" },
+        "type": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 400 },
+        "scope": { "type": "string", "enum": ["House", "District", "City", "Country", "Global"] },
+        "isMock": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromUid", "fromUin", "toUin", "amountKaram", "type"]
+    },
+    "PlatformRecord": {
+      "title": "PlatformRecord",
+      "description": "Structured domain record for Rooms, Peace Governance, Interests, Education Nodes, Tech Guides/Functions, Health Guides, Associations, and Marketplace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "domain": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "isMock": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "domain", "ownerUid", "title"]
+    },
+    "AdminReport": {
+      "title": "AdminReport",
+      "description": "Moderation report submitted by verified Google users for admin review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "reporterUin": { "type": "string", "maxLength": 32 },
+        "targetType": { "type": "string", "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 200 },
+        "targetTitle": { "type": "string", "maxLength": 240 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["Open", "Resolved", "Dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterUid", "reporterUin", "targetType", "targetId", "reason", "status"]
+    }
+  },
+  "firestore": {
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public member directory and clickable profile data."
+    },
+    "/users_private/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Strict PII, wallet balances, and wealth successor configuration."
+    },
+    "/map_pins/{pinId}": {
+      "schema": { "$ref": "#/entities/MapPin" },
+      "description": "Global map pins across all Akrmna domains."
+    },
+    "/ledger/{txId}": {
+      "schema": { "$ref": "#/entities/LedgerTransaction" },
+      "description": "Akrmna Bank UIN transaction ledger."
+    },
+    "/platform_records/{recordId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Persisted records for Rooms, Peace, Networking, Education, Engineering, Health, Associations, and Marketplace."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/AdminReport" },
+      "description": "Moderation reports visible only to the platform administrator."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Primary administrator metadata."
+    },
+    "/platform_config/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Global exchange reference, fees, 22-category basket, and admin settings."
+    }
+  }
+}

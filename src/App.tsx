@@ -1,0 +1,186 @@
+import React, { useEffect, useState } from 'react';
+import { AkrmnaProvider, useAkrmna } from './context/AkrmnaContext';
+import { NavigationShell } from './components/NavigationShell';
+import { ProfileModal } from './components/ProfileModal';
+import { EmergencyModal } from './components/EmergencyModal';
+import { FrontMapView } from './views/FrontMapView';
+import { NewsFeedView } from './views/NewsFeedView';
+import { ScheduleMasteryView } from './views/ScheduleMasteryView';
+import { PeaceGovernanceView } from './views/PeaceGovernanceView';
+import { NetworkingView } from './views/NetworkingView';
+import { EducationView } from './views/EducationView';
+import { TechnologyEngineeringView } from './views/TechnologyEngineeringView';
+import { HealthView } from './views/HealthView';
+import { AssociationsView } from './views/AssociationsView';
+import { MarketplaceLogisticsView } from './views/MarketplaceLogisticsView';
+import { BankEconomyView } from './views/BankEconomyView';
+import { AdminPanelView } from './views/AdminPanelView';
+
+class AkrmnaErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error.message };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="ak-gold-container rounded-2xl max-w-md w-full p-6 space-y-3 text-center">
+            <h2 className="font-cinzel font-bold text-2xl">Akrmna</h2>
+            <p className="text-sm opacity-85">{this.state.message || 'An unexpected rendering issue occurred.'}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer"
+            >
+              Reload Platform
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const AkrmnaWorkspace: React.FC = () => {
+  const {
+    activeSection,
+    toast,
+    authPromptReason,
+    closeAuthPrompt,
+    signInWithGoogle,
+  } = useAkrmna();
+
+  const renderSection = () => {
+    switch (activeSection) {
+      case 'map':
+        return <FrontMapView />;
+      case 'news':
+        return <NewsFeedView />;
+      case 'schedule':
+        return <ScheduleMasteryView />;
+      case 'peace':
+        return <PeaceGovernanceView />;
+      case 'networking':
+        return <NetworkingView />;
+      case 'education':
+        return <EducationView />;
+      case 'technology':
+        return <TechnologyEngineeringView />;
+      case 'health':
+        return <HealthView />;
+      case 'associations':
+        return <AssociationsView />;
+      case 'marketplace':
+        return <MarketplaceLogisticsView />;
+      case 'bank':
+        return <BankEconomyView />;
+      case 'admin':
+        return <AdminPanelView />;
+      default:
+        return <FrontMapView />;
+    }
+  };
+
+  return (
+    <>
+      <NavigationShell>{renderSection()}</NavigationShell>
+      <ProfileModal />
+      <EmergencyModal />
+      {authPromptReason && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+          onClick={closeAuthPrompt}
+        >
+          <div
+            className="w-full max-w-md ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-6 space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ak-gold-container rounded-xl p-3 space-y-1">
+              <h3 className="font-cinzel font-bold text-lg">Google Account Required</h3>
+              <p className="text-xs opacity-85">Guest View-Only Mode</p>
+            </div>
+            <p className="text-sm leading-relaxed">
+              Guests can view everything across Akrmna, but you need to sign in with your own Google account to{' '}
+              <span className="font-semibold">{authPromptReason}</span>.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => void signInWithGoogle()}
+                className="ak-gold-btn px-5 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Continue with Google
+              </button>
+              <button
+                type="button"
+                onClick={closeAuthPrompt}
+                className="px-4 py-2.5 rounded-xl border border-[var(--ak-border)] text-xs font-medium cursor-pointer"
+              >
+                Continue Viewing as Guest
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div className="fixed bottom-20 lg:bottom-6 right-6 z-50 max-w-sm">
+          <div
+            className={`px-4 py-3 rounded-xl shadow-xl border text-xs sm:text-sm font-medium ${
+              toast.kind === 'error'
+                ? 'bg-red-950 text-red-100 border-red-500'
+                : toast.kind === 'success'
+                  ? 'ak-gold-container border-[#C5A059] shadow-2xl'
+                  : 'bg-[var(--ak-surface)] text-[var(--ak-text)] border-[#C5A059]'
+            }`}
+          >
+            {toast.message}
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+export default function App() {
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const handler = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handler);
+    return () => window.removeEventListener('gmp-quota-exceeded', handler);
+  }, []);
+
+  return (
+    <AkrmnaErrorBoundary>
+      <AkrmnaProvider>
+        {mapsQuotaExceeded && (
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+          </div>
+        )}
+        <AkrmnaWorkspace />
+      </AkrmnaProvider>
+    </AkrmnaErrorBoundary>
+  );
+}

@@ -1,0 +1,310 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'amrelyon@gmail.com';
+    }
+
+    function isValidUserResume(resume) {
+      return resume is map &&
+        resume.keys().hasOnly(['contact', 'address', 'summary', 'targetedJobs', 'experiences', 'education', 'skills']) &&
+        (!('contact' in resume) || (resume.contact is string && resume.contact.size() <= 240)) &&
+        (!('address' in resume) || (resume.address is string && resume.address.size() <= 300)) &&
+        (!('summary' in resume) || (resume.summary is string && resume.summary.size() <= 4000)) &&
+        (!('targetedJobs' in resume) || (resume.targetedJobs is list && resume.targetedJobs.size() <= 20 && (resume.targetedJobs.size() == 0 || resume.targetedJobs[0] is map))) &&
+        (!('experiences' in resume) || (resume.experiences is list && resume.experiences.size() <= 30 && (resume.experiences.size() == 0 || resume.experiences[0] is map))) &&
+        (!('education' in resume) || (resume.education is list && resume.education.size() <= 30 && (resume.education.size() == 0 || resume.education[0] is map))) &&
+        (!('skills' in resume) || (resume.skills is list && resume.skills.size() <= 40 && (resume.skills.size() == 0 || resume.skills[0] is map)));
+    }
+
+    function isValidUserPublic(data) {
+      return data.keys().hasAll(['uid', 'uin', 'displayName', 'country', 'city', 'district', 'nationality']) &&
+        data.keys().hasOnly([
+          'uid', 'uin', 'displayName', 'avatarUrl', 'country', 'city', 'district',
+          'nationality', 'familyGroup', 'bio', 'serviceProfile', 'resumeSummary', 'resume', 'publicContact',
+          'socialLinks', 'introVideoUrl', 'roles', 'isEmergencyRespondent', 'isVerified', 'isBlocked', 'isMock', 'masteryScore',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uin is string && data.uin.size() <= 32 && data.uin.matches('^UIN-[0-9]+$') &&
+        data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 120 &&
+        data.country is string && data.country.size() <= 80 &&
+        data.city is string && data.city.size() <= 80 &&
+        data.district is string && data.district.size() <= 80 &&
+        data.nationality is string && data.nationality.size() <= 80 &&
+        (!('familyGroup' in data) || (data.familyGroup is string && data.familyGroup.size() <= 120)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 1024)) &&
+        (!('introVideoUrl' in data) || (data.introVideoUrl is string && data.introVideoUrl.size() <= 1024)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 2000)) &&
+        (!('serviceProfile' in data) || (data.serviceProfile is string && data.serviceProfile.size() <= 1000)) &&
+        (!('resumeSummary' in data) || (data.resumeSummary is string && data.resumeSummary.size() <= 4000)) &&
+        (!('resume' in data) || isValidUserResume(data.resume)) &&
+        (!('publicContact' in data) || (data.publicContact is string && data.publicContact.size() <= 200)) &&
+        (!('socialLinks' in data) || (data.socialLinks is list && data.socialLinks.size() <= 10 && (data.socialLinks.size() == 0 || data.socialLinks[0] is string))) &&
+        (!('roles' in data) || (data.roles is list && data.roles.size() <= 10 && (data.roles.size() == 0 || data.roles[0] is string))) &&
+        (!('isEmergencyRespondent' in data) || data.isEmergencyRespondent is bool) &&
+        (!('isVerified' in data) || data.isVerified is bool) &&
+        (!('isBlocked' in data) || data.isBlocked is bool) &&
+        (!('isMock' in data) || data.isMock is bool) &&
+        (!('masteryScore' in data) || data.masteryScore is number);
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'uin', 'email', 'balanceKaram']) &&
+        data.keys().hasOnly([
+          'uid', 'uin', 'email', 'balanceKaram', 'monthlyIncomeKaram',
+          'monthlyObligationsKaram', 'inactivityDaysThreshold', 'wealthSuccessors',
+          'pictureHistoryCount', 'pictureHistory', 'savedHealthGuideIds',
+          'enrolledCourseIds', 'earnedCertificates', 'notifications',
+          'masteryHours', 'leadershipHours', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uin is string && data.uin.size() <= 32 && data.uin.matches('^UIN-[0-9]+$') &&
+        data.email is string && data.email.size() <= 200 &&
+        data.balanceKaram is number && data.balanceKaram >= 0 &&
+        (!('monthlyIncomeKaram' in data) || data.monthlyIncomeKaram is number) &&
+        (!('monthlyObligationsKaram' in data) || data.monthlyObligationsKaram is number) &&
+        (!('inactivityDaysThreshold' in data) || data.inactivityDaysThreshold is number) &&
+        (!('wealthSuccessors' in data) || (data.wealthSuccessors is list && data.wealthSuccessors.size() <= 20 && (data.wealthSuccessors.size() == 0 || data.wealthSuccessors[0] is map))) &&
+        (!('pictureHistoryCount' in data) || data.pictureHistoryCount is number) &&
+        (!('pictureHistory' in data) || (data.pictureHistory is list && data.pictureHistory.size() <= 20 && (data.pictureHistory.size() == 0 || data.pictureHistory[0] is map))) &&
+        (!('savedHealthGuideIds' in data) || (data.savedHealthGuideIds is list && data.savedHealthGuideIds.size() <= 100 && (data.savedHealthGuideIds.size() == 0 || data.savedHealthGuideIds[0] is string))) &&
+        (!('enrolledCourseIds' in data) || (data.enrolledCourseIds is list && data.enrolledCourseIds.size() <= 100 && (data.enrolledCourseIds.size() == 0 || data.enrolledCourseIds[0] is string))) &&
+        (!('earnedCertificates' in data) || (data.earnedCertificates is list && data.earnedCertificates.size() <= 100 && (data.earnedCertificates.size() == 0 || data.earnedCertificates[0] is map))) &&
+        (!('notifications' in data) || (data.notifications is list && data.notifications.size() <= 100 && (data.notifications.size() == 0 || data.notifications[0] is map))) &&
+        (!('masteryHours' in data) || data.masteryHours is map) &&
+        (!('leadershipHours' in data) || data.leadershipHours is map);
+    }
+
+    function isValidPinMedia(media) {
+      return media is map &&
+        media.keys().hasOnly(['text', 'videoUrl', 'imageUrl', 'documentUrl', 'linkUrl']) &&
+        (!('text' in media) || (media.text is string && media.text.size() <= 2000)) &&
+        (!('videoUrl' in media) || (media.videoUrl is string && media.videoUrl.size() <= 1024)) &&
+        (!('imageUrl' in media) || (media.imageUrl is string && media.imageUrl.size() <= 1024)) &&
+        (!('documentUrl' in media) || (media.documentUrl is string && media.documentUrl.size() <= 1024)) &&
+        (!('linkUrl' in media) || (media.linkUrl is string && media.linkUrl.size() <= 1024));
+    }
+
+    function isValidMapPin(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'kind', 'title', 'lat', 'lng', 'scope']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'ownerUin', 'ownerName', 'ownerAvatar', 'kind', 'category',
+          'title', 'description', 'lat', 'lng', 'scope', 'country', 'city',
+          'district', 'priceKaram', 'media', 'linkedEntityId', 'expiresAt', 'isMock', 'createdAt', 'payload',
+          'emergencyStatus', 'emergencyTarget', 'respondedByUid', 'respondedByUin', 'respondedByName', 'respondedByRole', 'respondedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.kind in ['service', 'product', 'job', 'physical_room', 'online_room', 'entity', 'court', 'interest', 'logistics', 'health', 'news', 'emergency'] &&
+        data.scope in ['House', 'District', 'City', 'Country', 'Global'] &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 180 &&
+        data.lat is number && data.lng is number &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 100)) &&
+        (!('ownerUin' in data) || (data.ownerUin is string && data.ownerUin.size() <= 32)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 120)) &&
+        (!('ownerAvatar' in data) || (data.ownerAvatar is string && data.ownerAvatar.size() <= 1024)) &&
+        (!('linkedEntityId' in data) || (data.linkedEntityId is string && data.linkedEntityId.size() <= 128)) &&
+        (!('media' in data) || isValidPinMedia(data.media)) &&
+        (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
+        (!('priceKaram' in data) || data.priceKaram is number) &&
+        (!('emergencyStatus' in data) || data.emergencyStatus in ['active', 'responded']) &&
+        (!('emergencyTarget' in data) || data.emergencyTarget in ['self', 'other']) &&
+        (!('respondedByUid' in data) || isValidId(data.respondedByUid)) &&
+        (!('respondedByUin' in data) || (data.respondedByUin is string && data.respondedByUin.size() <= 32)) &&
+        (!('respondedByName' in data) || (data.respondedByName is string && data.respondedByName.size() <= 120)) &&
+        (!('respondedByRole' in data) || (data.respondedByRole is string && data.respondedByRole.size() <= 120)) &&
+        (!('respondedAt' in data) || (data.respondedAt is string && data.respondedAt.size() <= 64)) &&
+        (!('isMock' in data) || data.isMock is bool);
+    }
+
+    function isValidLedgerTx(data) {
+      return data.keys().hasAll(['id', 'fromUid', 'fromUin', 'toUin', 'amountKaram', 'type']) &&
+        data.keys().hasOnly([
+          'id', 'fromUid', 'fromUin', 'toUin', 'toName', 'amountKaram', 'feeKaram',
+          'type', 'description', 'scope', 'country', 'city', 'district', 'isMock', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.fromUid) &&
+        data.fromUin is string && data.fromUin.size() <= 32 &&
+        data.toUin is string && data.toUin.size() <= 32 &&
+        (!('toName' in data) || (data.toName is string && data.toName.size() <= 120)) &&
+        data.amountKaram is number && data.amountKaram >= 0 &&
+        data.type is string && data.type.size() <= 64 &&
+        (!('feeKaram' in data) || data.feeKaram is number) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        (!('scope' in data) || data.scope in ['House', 'District', 'City', 'Country', 'Global']) &&
+        (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+        (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
+        (!('isMock' in data) || data.isMock is bool);
+    }
+
+    function isValidPlatformRecord(data) {
+      return data.keys().hasAll(['id', 'domain', 'ownerUid', 'title']) &&
+        data.keys().hasOnly(['id', 'domain', 'ownerUid', 'title', 'payload', 'isMock', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.domain is string && data.domain.size() <= 64 &&
+        isValidId(data.ownerUid) &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 240 &&
+        (!('isMock' in data) || data.isMock is bool);
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['id', 'reporterUid', 'reporterUin', 'targetType', 'targetId', 'reason', 'status']) &&
+        data.keys().hasOnly(['id', 'reporterUid', 'reporterUin', 'targetType', 'targetId', 'targetTitle', 'reason', 'status', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.reporterUid) &&
+        data.reporterUin is string && data.reporterUin.size() <= 32 &&
+        data.targetType is string && data.targetType.size() <= 64 &&
+        data.targetId is string && data.targetId.size() <= 200 &&
+        (!('targetTitle' in data) || (data.targetTitle is string && data.targetTitle.size() <= 240)) &&
+        data.reason is string && data.reason.size() > 0 && data.reason.size() <= 500 &&
+        data.status in ['Open', 'Resolved', 'Dismissed'];
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /users_public/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if resource.data.isBlocked == false || isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isValidUserPublic(incoming()) && (
+        isAdmin() || (
+          incoming().uid == request.auth.uid &&
+          (!('isBlocked' in incoming()) || incoming().isBlocked == false) &&
+          (!('isVerified' in incoming()) || incoming().isVerified == false) &&
+          (!('roles' in incoming()) || incoming().roles.hasOnly(['member', 'doctor', 'mentor', 'educator']))
+        )
+      );
+      allow update: if isValidId(userId) && isVerified() && isValidUserPublic(incoming()) && (
+        isAdmin() || (
+          isOwner(userId) &&
+          incoming().uid == existing().uid &&
+          incoming().uin == existing().uin &&
+          (!('roles' in incoming()) || incoming().roles.hasOnly(['member', 'doctor', 'developer', 'engineer', 'logistics', 'mentor', 'educator'])) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'avatarUrl', 'country', 'city', 'district',
+            'nationality', 'familyGroup', 'bio', 'serviceProfile', 'resumeSummary', 'resume',
+            'publicContact', 'socialLinks', 'introVideoUrl', 'roles', 'isEmergencyRespondent', 'masteryScore', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /users_private/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isValidUserPrivate(incoming()) && incoming().uid == userId && (
+        isAdmin() || (isOwner(userId) && incoming().balanceKaram <= 100)
+      );
+      allow update: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin()) && isValidUserPrivate(incoming()) &&
+        incoming().uid == existing().uid && incoming().uin == existing().uin;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /map_pins/{pinId} {
+      allow get: if isValidId(pinId);
+      allow list: if true;
+      allow create: if isValidId(pinId) && isVerified() && isValidMapPin(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(pinId) && isVerified() && isValidMapPin(incoming()) &&
+        incoming().ownerUid == existing().ownerUid && (
+          existing().ownerUid == request.auth.uid ||
+          isAdmin() ||
+          (
+            existing().kind == 'emergency' &&
+            (!('emergencyStatus' in existing()) || existing().emergencyStatus == 'active') &&
+            incoming().emergencyStatus == 'responded' &&
+            incoming().respondedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'emergencyStatus', 'respondedByUid', 'respondedByUin', 'respondedByName', 'respondedByRole', 'respondedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(pinId) && isVerified() &&
+        (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /ledger/{txId} {
+      allow get: if isValidId(txId) && (isAdmin() || (isVerified() && existing().fromUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.fromUid == request.auth.uid);
+      allow create: if isValidId(txId) && isVerified() && isValidLedgerTx(incoming()) &&
+        (incoming().fromUid == request.auth.uid || isAdmin());
+      allow update, delete: if isValidId(txId) && isAdmin();
+    }
+
+    match /platform_records/{recordId} {
+      allow get: if isValidId(recordId);
+      allow list: if true;
+      allow create: if isValidId(recordId) && isVerified() && isValidPlatformRecord(incoming()) &&
+        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(recordId) && isVerified() && isValidPlatformRecord(incoming()) && (
+        isAdmin() || (
+          incoming().id == existing().id &&
+          incoming().domain == existing().domain &&
+          incoming().ownerUid == existing().ownerUid &&
+          (
+            existing().ownerUid == request.auth.uid ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
+          )
+        )
+      );
+      allow delete: if isValidId(recordId) && isVerified() &&
+        (existing().ownerUid == request.auth.uid || isAdmin());
+    }
+
+    match /reports/{reportId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(reportId) && isVerified() && isValidReport(incoming()) &&
+        incoming().reporterUid == request.auth.uid && incoming().status == 'Open';
+      allow update: if isValidId(reportId) && isAdmin() && isValidReport(incoming());
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get, list, create, update, delete: if isAdmin();
+    }
+
+    match /platform_config/{configId} {
+      allow get: if isValidId(configId) && (configId != 'admin_private' || isAdmin());
+      allow list: if isAdmin() || resource.data.id != 'admin_private';
+      allow create, update: if isValidId(configId) && isAdmin() && isValidPlatformRecord(incoming());
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+  }
+}

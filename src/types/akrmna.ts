@@ -1,0 +1,1265 @@
+export type PlatformTheme = 'light' | 'dark-gray' | 'dark-green' | 'dark-blue' | 'dark-red';
+
+export type NavSection =
+  | 'map'
+  | 'news'
+  | 'schedule'
+  | 'peace'
+  | 'networking'
+  | 'education'
+  | 'technology'
+  | 'health'
+  | 'associations'
+  | 'marketplace'
+  | 'bank'
+  | 'admin';
+
+export type AreaScope = 'Global' | 'Country' | 'City' | 'District' | 'House';
+
+export type MapPinKind =
+  | 'news'
+  | 'emergency'
+  | 'service'
+  | 'product'
+  | 'job'
+  | 'physical_room'
+  | 'online_room'
+  | 'entity'
+  | 'court'
+  | 'interest'
+  | 'logistics'
+  | 'health';
+
+export interface EditLogEntry {
+  editedAt: string;
+  editorName: string;
+  editorUin?: string;
+  summary: string;
+  previousText?: string;
+}
+
+export interface MediaAttachment {
+  text?: string;
+  videoUrl?: string;
+  imageUrl?: string;
+  documentUrl?: string;
+  linkUrl?: string;
+}
+
+export interface StepGuideItem extends MediaAttachment {
+  id: string;
+  stepNumber: number;
+  title: string;
+  estimatedCost?: number;
+  shoppingLinks?: (string | { label: string; url: string })[];
+  measurement?: string;
+  tools?: string;
+  materials?: string;
+  warnings?: string;
+}
+
+export interface LivePictureEntry {
+  id: string;
+  imageUrl: string;
+  capturedAt: string;
+  note: string;
+}
+
+export interface WealthSuccessor {
+  uid: string;
+  uin: string;
+  name: string;
+  percentage: number;
+}
+
+export interface UserNotification {
+  id: string;
+  title: string;
+  body: string;
+  type: 'reply' | 'challenge' | 'certificate' | 'course' | 'payout' | 'peace' | 'interest' | 'system';
+  read: boolean;
+  createdAt: string;
+}
+
+export type ConfirmationTargetType =
+  | 'area'
+  | 'person'
+  | 'entity'
+  | 'family'
+  | 'doctor'
+  | 'city_entities';
+
+export interface RecognitionRecord {
+  id: string;
+  fromUid: string;
+  fromUin: string;
+  fromName: string;
+  toUid: string;
+  toUin: string;
+  toName: string;
+  sentiment: 'good' | 'bad';
+  appreciationScore: number; // 1..10
+  availabilityScore: number; // 1..10
+  workHours: number; // <= 12
+  karamGenerated: number;
+  serviceWords?: string; // 3-word structured service description: <Scope> <Industry> <Action>
+  serviceIndustry?: string; // One-word industry from 22 categories
+  serviceAction?: string; // One-word action
+  areaScope?: AreaScope;
+  matchedProviderCount?: number;
+  matchedMeaningTerms?: string[];
+  confirmationTargetType?: ConfirmationTargetType;
+  confirmationRuleLabel?: string;
+  taggedConfirmationIds?: string[];
+  taggedConfirmationLabels?: string[];
+  notifiedUids?: string[];
+  confirmedByUids?: string[];
+  deniedByUids?: string[];
+  requiresMajority?: boolean;
+  noConfirmationNeeded?: boolean;
+  confirmationStatus?: 'Pending Confirmation' | 'Authenticated' | 'Denied' | 'Help Requested (No Confirmation Needed)';
+  comment: string;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  reply?: string;
+  replyMedia?: MediaAttachment;
+  replyEditLog?: EditLogEntry[];
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface PeaceCandidate {
+  uid: string;
+  uin: string;
+  name: string;
+  nationality: string;
+  level: PeaceLevel;
+  country?: string;
+  city?: string;
+  district?: string;
+  familyGroup?: string;
+  votes: string[];
+  isMock?: boolean;
+}
+
+export interface ResumeTargetedJobEntry {
+  id: string;
+  title: string;
+  industryOrScope?: string;
+  notes?: string;
+  referenceUrl?: string;
+}
+
+export interface ResumeExperienceEntry {
+  id: string;
+  role: string;
+  organization: string;
+  period: string;
+  description?: string;
+  referenceUrl?: string;
+}
+
+export interface ResumeEducationEntry {
+  id: string;
+  degree: string;
+  institution: string;
+  period: string;
+  details?: string;
+  referenceUrl?: string;
+}
+
+export interface ResumeSkillEntry {
+  id: string;
+  name: string;
+  level?: string;
+  referenceUrl?: string;
+}
+
+export interface UserResumeData {
+  contact: string;
+  address: string;
+  summary: string;
+  targetedJobs: ResumeTargetedJobEntry[];
+  experiences: ResumeExperienceEntry[];
+  education: ResumeEducationEntry[];
+  skills: ResumeSkillEntry[];
+}
+
+export interface AkrmnaUser {
+  uid: string;
+  uin: string; // UIN-1, UIN-2...
+  email: string;
+  displayName: string;
+  avatarUrl: string;
+  country: string;
+  city: string;
+  district: string;
+  nationality: string;
+  familyGroup: string;
+  bio: string;
+  serviceProfile: string;
+  resumeSummary: string;
+  resume?: UserResumeData;
+  publicContact: string;
+  socialLinks: string[];
+  introVideoUrl?: string;
+  roles: string[]; // 'admin', 'doctor', 'developer', 'engineer', 'logistics', 'member'
+  isEmergencyRespondent?: boolean;
+  isVerified: boolean;
+  isBlocked: boolean;
+  frozenUntil?: string;
+  subscriptionUntil?: string;
+  isMock?: boolean;
+  balanceKaram: number;
+  monthlyIncomeKaram: number;
+  monthlyObligationsKaram: number;
+  inactivityDaysThreshold: number;
+  wealthSuccessors: WealthSuccessor[];
+  pictureHistory: LivePictureEntry[];
+  savedHealthGuideIds: string[];
+  enrolledCourseIds: string[];
+  earnedCertificates: CertificateRecord[];
+  notifications: UserNotification[];
+  masteryHours: Record<string, number>; // categoryId -> hours
+  leadershipHours: Record<string, number>;
+  createdAt: string;
+}
+
+export interface CertificateRecord {
+  id: string;
+  certificateName: string;
+  category: string;
+  studentName: string;
+  studentUid?: string;
+  studentUin: string;
+  creatorName: string;
+  completionDate: string;
+  score: number;
+  verificationId: string;
+  unlocked: boolean; // 50 Karam to unlock
+}
+
+export interface MapPin {
+  id: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  ownerAvatar?: string;
+  kind: MapPinKind;
+  category: string; // One of the 22 economic categories or mastery category
+  title: string;
+  description: string;
+  lat: number;
+  lng: number;
+  scope: AreaScope;
+  country: string;
+  city: string;
+  district: string;
+  priceKaram?: number;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  expiresAt: string; // Max 1 year from creation
+  createdAt: string;
+  isMock?: boolean;
+  linkedEntityId?: string;
+  emergencyStatus?: 'active' | 'responded';
+  emergencyTarget?: 'self' | 'other';
+  respondedByUid?: string;
+  respondedByUin?: string;
+  respondedByName?: string;
+  respondedByRole?: string;
+  respondedAt?: string;
+}
+
+export interface ScheduleBlock {
+  blockIndex: number; // 0..5
+  timeLabel: string;
+  activity: string;
+  category: string;
+  hours: number;
+}
+
+export interface DaySchedule {
+  day: string;
+  isWorkday: boolean;
+  blocks: ScheduleBlock[];
+}
+
+export interface GroupRoom {
+  id: string;
+  title: string;
+  category: string;
+  roomScopeType: 'Public' | 'Friends' | 'Family' | 'Entity';
+  mode: 'Online' | 'Physical';
+  areaScope: AreaScope;
+  country: string;
+  city: string;
+  district: string;
+  lat?: number;
+  lng?: number;
+  leaderUid: string;
+  leaderUin: string;
+  leaderName: string;
+  associationId?: string;
+  sessionActive: boolean;
+  rewards: { id: string; title: string; karamBonus: number }[];
+  linkedListings: { id: string; title: string; purpose: string; priceKaram: number; adPaid: boolean; ownerUid?: string; media?: MediaAttachment; editLog?: EditLogEntry[] }[];
+  candidates: { uid: string; uin: string; name: string; role: string; term: 'Week' | 'Month' | 'Year'; votes: string[] }[];
+  activeAttendees: { uid: string; uin: string; name: string; joinedAt: string; verifiedLocation: boolean }[];
+  chatMessages: { id: string; senderUid: string; senderName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+  isMock?: boolean;
+}
+
+export interface LedgerTransaction {
+  id: string;
+  fromUid: string;
+  fromUin: string;
+  toUin: string;
+  toName?: string;
+  amountKaram: number;
+  feeKaram: number;
+  type:
+    | 'Transfer'
+    | 'BatchPay'
+    | 'CertificateUnlock'
+    | 'RoomAdUnlock'
+    | 'ScheduleExport'
+    | 'MarketplaceOrder'
+    | 'LogisticsDelivery'
+    | 'Investment'
+    | 'TechSubscription'
+    | 'EngineeringPurchase'
+    | 'EngineeringEscrow'
+    | 'EngineeringRelease'
+    | 'PeaceCandidacy'
+    | 'ForcesFund'
+    | 'ForcesReward'
+    | 'NewsDonation'
+    | 'DoctorConsult'
+    | 'MonthlyServiceFee'
+    | 'P2PEscrow'
+    | 'P2PRelease'
+    | 'P2PRefund'
+    | 'P2PDisputeSettle';
+  description: string;
+  scope: AreaScope;
+  country: string;
+  city: string;
+  district: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface SavedBatchPayment {
+  id: string;
+  ownerUid: string;
+  title: string;
+  recipients: { uin: string; name: string; amountKaram: number; role: string }[];
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export type PeaceLevel = 'Global' | 'National' | 'City' | 'District' | 'Family';
+export type PeaceSectionType = 'MajorityLaw' | 'SovereignLaw' | 'Court' | 'Command' | 'Forces' | 'ForcesFund' | 'Department' | 'Entity' | 'Advice';
+
+export type PeaceForceRole = 'Guard' | 'Lawyer' | 'Judge';
+
+export interface PeaceForceMember {
+  id: string;
+  uid: string;
+  uin: string;
+  name: string;
+  avatarUrl?: string;
+  role: PeaceForceRole;
+  level: PeaceLevel;
+  areaLabel: string;
+  country: string;
+  city: string;
+  district: string;
+  familyGroup?: string;
+  statement: string;
+  resumeSnapshot?: UserResumeData;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  reviewedByName?: string;
+  reviewedByUin?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface PeaceForceTask {
+  id: string;
+  forceMemberId: string;
+  assigneeUid: string;
+  assigneeUin: string;
+  assigneeName: string;
+  role: PeaceForceRole;
+  level: PeaceLevel;
+  areaLabel: string;
+  country: string;
+  city: string;
+  district: string;
+  familyGroup?: string;
+  leaderUid: string;
+  leaderUin: string;
+  leaderName: string;
+  title: string;
+  description: string;
+  status: 'Assigned' | 'Reported' | 'Rewarded';
+  reportText?: string;
+  reportMedia?: MediaAttachment;
+  reportedAt?: string;
+  rewardHours?: number;
+  rewardAppreciation?: number;
+  rewardAvailability?: number;
+  rewardKaram?: number;
+  rewardedByName?: string;
+  rewardedAt?: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface PeaceComment {
+  id: string;
+  authorUid: string;
+  authorUin: string;
+  authorName: string;
+  authorAvatar?: string;
+  text: string;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  replies: { id: string; authorUid: string; authorName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+  createdAt: string;
+}
+
+export interface PeaceRecord {
+  id: string;
+  level: PeaceLevel;
+  sectionType: PeaceSectionType;
+  departmentCategory?: 'Govern' | 'Educate' | 'Work' | 'Social';
+  country: string;
+  city: string;
+  district: string;
+  familyGroup?: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  ownerNationality: string;
+  title: string;
+  media?: MediaAttachment;
+  steps: StepGuideItem[];
+  taggedMemberUins?: string[];
+  votesFor: string[]; // UIDs
+  votesAgainst: string[];
+  escalatedToHigherCourt?: boolean;
+  addedToGoodAdviceBook?: boolean;
+  forcesFundKaram?: number;
+  linkedNewsId?: string;
+  courtRulings?: NewsJudicialRuling[];
+  comments: PeaceComment[];
+  editHistory: { editedAt: string; previousTitle: string; summary: string }[];
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface InterestPost {
+  id: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  ownerAvatar?: string;
+  interestCategory: 'Relationship' | 'Personal' | 'Business' | 'Community';
+  iAm: string;
+  lookingFor: string;
+  scope: 'Individual' | 'City' | 'Country' | 'Global';
+  country: string;
+  city: string;
+  district: string;
+  optionalPrice?: number;
+  optionalPaymentMethod?: string;
+  paymentType: 'Free' | 'One Time Payment' | 'Installments' | 'Auction';
+  installmentDetails?: { downPayment: number; installmentAmount: number; period: string; terms: string };
+  auctionDetails?: { startingPrice: number; endDate: string };
+  obligation?: string;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  quizQuestions?: { question: string; options: string[]; correctIndex: number }[];
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface InterestResponse {
+  id: string;
+  interestNumber: string;
+  postId: string;
+  postSummary: string;
+  senderUid: string;
+  senderUin: string;
+  senderName: string;
+  receiverUid: string;
+  receiverUin: string;
+  receiverName: string;
+  senderNote: string;
+  receiverNote?: string;
+  priceOffer?: number;
+  paymentMethod?: string;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  status: 'Waiting' | 'Accepted' | 'Rejected' | 'Negotiating' | 'Withdrawn';
+  negotiationMessages: { id?: string; senderUid: string; senderName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+  negotiationOutcome?: string;
+  deletedBySender?: boolean;
+  deletedByReceiver?: boolean;
+  historyLog: { status: string; note: string; timestamp: string }[];
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface EducationLesson {
+  id: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  realityScope: 'Everybodys Reality' | string; // personal reality or global
+  path: {
+    reality: string;
+    subject: string;
+    category: string;
+    thing: string;
+    name: string;
+  };
+  title: string;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  steps: StepGuideItem[];
+  quiz: { id: string; question: string; options: string[]; correctIndex: number; explanation: string }[];
+  debates: {
+    id: string;
+    challengerUid: string;
+    challengerName: string;
+    claim: string;
+    proofLink: string;
+    media?: MediaAttachment;
+    editLog?: EditLogEntry[];
+    ownerReply?: string;
+    ownerProofLink?: string;
+    ownerReplyMedia?: MediaAttachment;
+    votesChallenger: string[];
+    votesOwner: string[];
+    evidenceComments: { id?: string; authorUid?: string; authorName: string; side: 'challenger' | 'owner'; text: string; proof: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+    createdAt: string;
+  }[];
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface UniversalCapabilityRequirements {
+  input: string[];
+  processing: string[];
+  output: string[];
+  connectivity: string[];
+}
+
+export interface UniversalDeviceAdapter {
+  id: string;
+  deviceType: string;
+  requiredCapabilities: string[];
+  code: string;
+  status: 'Ready' | 'Custom';
+}
+
+export interface UniversalSecurityCheck {
+  category: string;
+  passed: boolean;
+  finding: string;
+}
+
+export interface UniversalSecurityValidation {
+  status: 'Passed' | 'Warnings' | 'Blocked';
+  checkedAt: string;
+  checks: UniversalSecurityCheck[];
+  recommendations: string[];
+}
+
+export interface UniversalRuntimeRequirements {
+  runtimeName: string;
+  sandboxed: boolean;
+  maxMemoryMb: number;
+  maxTimeoutMs: number;
+  billingMode: string;
+  monitoredMetrics: string[];
+}
+
+export interface UniversalTestCase {
+  id: string;
+  name: string;
+  inputSample: string;
+  expectedOutput: string;
+}
+
+export interface UniversalUsageExample {
+  title: string;
+  snippet: string;
+}
+
+export interface UniversalVersionHistoryEntry {
+  version: string;
+  date: string;
+  summary: string;
+  authorName: string;
+}
+
+export interface UniversalContributor {
+  uid: string;
+  uin: string;
+  name: string;
+  role: string;
+}
+
+export interface UniversalOrchestratorMetadata {
+  purpose: string;
+  inputs: string[];
+  outputs: string[];
+  requiredCapabilities: string[];
+  compatibleAdapters: string[];
+  workflowRelationships: string[];
+  automationPotential: string;
+}
+
+export interface UniversalArchitecturePackage {
+  solutionArchitecture: string;
+  databaseDesign: string;
+  apiDesign: string;
+  deviceAdapterStrategy: string;
+  securityLayerCode?: string;
+  testingSummary: string;
+  optimizationNotes: string;
+  scalabilityNotes: string;
+}
+
+export interface UniversalUsageLogEntry {
+  id: string;
+  userUid: string;
+  userName: string;
+  deviceId: string;
+  deviceName: string;
+  deviceType: string;
+  adapterUsed: string;
+  functionVersion: string;
+  capabilitiesUsed: string[];
+  durationMs: number;
+  executedAt: string;
+}
+
+export interface UniversalUsageStats {
+  totalExecutions: number;
+  lastExecutedAt?: string;
+  lastSyncedVersion?: string;
+  adapterUsageCounts: Record<string, number>;
+  executionLogs: UniversalUsageLogEntry[];
+}
+
+export interface AIFunctionItem {
+  id: string;
+  developerUid: string;
+  developerUin: string;
+  developerName: string;
+  sector: string;
+  category?: string;
+  version?: string;
+  title: string;
+  shortDescription?: string;
+  longDescription?: string;
+  description: string;
+  codeSnippet: string; // Core Logic (manufacturer-independent)
+  deviceMachine: string;
+  codeBase: string;
+  dependencies?: string[];
+  supportedCapabilities?: string[];
+  capabilityRequirements?: UniversalCapabilityRequirements;
+  deviceAdapters?: UniversalDeviceAdapter[];
+  supportedLanguages?: string[];
+  supportedRuntimeEnvironment?: string;
+  runtimeRequirements?: UniversalRuntimeRequirements;
+  securityRules?: string[];
+  securityValidation?: UniversalSecurityValidation;
+  documentation?: string;
+  testCases?: UniversalTestCase[];
+  usageExamples?: UniversalUsageExample[];
+  demoScript?: string;
+  changelog?: string;
+  versionHistory?: UniversalVersionHistoryEntry[];
+  contributors?: UniversalContributor[];
+  orchestratorMetadata?: UniversalOrchestratorMetadata;
+  architecturePackage?: UniversalArchitecturePackage;
+  usageStats?: UniversalUsageStats;
+  trialSettings?: string;
+  adminVideoUrl?: string;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  trialDays: number;
+  monthlyPriceKaram: number;
+  yearlyPriceKaram: number;
+  activeSubscriberUids: string[];
+  cancelledCount: number;
+  ratingScore: number;
+  reviews: { id?: string; reviewerUid?: string; reviewerName: string; rating: number; comment: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+  adaptations: { adapterUid: string; adapterName: string; offerPeriod: string; status: 'Pending' | 'Accepted' | 'Rejected' }[];
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface PhysicalEngineeringProduct {
+  id: string;
+  engineerUid: string;
+  engineerUin: string;
+  engineerName: string;
+  category: string;
+  title: string;
+  description: string;
+  imageUrl: string;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  serviceLocations: string[];
+  guidePriceKaram: number;
+  hirePriceKaram: number;
+  productPriceKaram: number;
+  projectStructure: {
+    projectName: string;
+    functions: {
+      functionName: string;
+      guides: {
+        guideTitle: string;
+        steps: StepGuideItem[];
+        totalCost: number;
+      }[];
+    }[];
+  };
+  unlockedByUins: string[];
+  unlockedByUids?: string[];
+  deliveredToUins: string[];
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export type EngineeringOrderMode = 'guide' | 'hire' | 'product';
+export type EngineeringOrderStatus =
+  | 'EscrowedPendingFulfillment'
+  | 'DeliveredAwaitingConfirmation'
+  | 'FulfillmentConfirmed';
+
+export interface EngineeringOrder {
+  id: string;
+  productId: string;
+  productTitle: string;
+  mode: EngineeringOrderMode;
+  buyerUid: string;
+  buyerUin: string;
+  buyerName: string;
+  engineerUid: string;
+  engineerUin: string;
+  engineerName: string;
+  priceKaram: number;
+  feeKaram: number;
+  totalPaidKaram: number;
+  status: EngineeringOrderStatus;
+  deliveryNote?: string;
+  engineerPrivCredited?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  confirmedAt?: string;
+  isMock?: boolean;
+}
+
+export type AOLCapabilityCategory = 'Input' | 'Processing' | 'Output' | 'Connectivity';
+
+export type AOLDeviceType =
+  | 'Phone'
+  | 'Tablet'
+  | 'Computer'
+  | 'Smart Glasses'
+  | 'Robot'
+  | 'Car'
+  | 'TV'
+  | 'VR Headset'
+  | 'Drone'
+  | 'Industrial Machine'
+  | 'Sensor'
+  | 'Future Hardware';
+
+export type AOLConnectorPlatform = 'Windows' | 'Linux' | 'Mac' | 'Android' | 'AkrmnaOS';
+
+export interface AOLDevice {
+  id: string;
+  deviceId: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  name: string;
+  deviceType: AOLDeviceType;
+  os: string;
+  connectorPlatform: AOLConnectorPlatform;
+  capabilities: string[];
+  permissions: string[];
+  manifest: Record<string, unknown>;
+  status: 'Connected' | 'Standby' | 'Offline';
+  lastSyncedAt: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface AOLWorkflowStep {
+  stepNumber: number;
+  functionId?: string;
+  functionTitle: string;
+  targetDeviceId: string;
+  targetDeviceName: string;
+  capabilityUsed: string;
+  actionSummary: string;
+  commandPayload?: string;
+}
+
+export interface AOLWorkflowRun {
+  id: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  goal: string;
+  goalSummary: string;
+  requiredCapabilities: string[];
+  workflowSteps: AOLWorkflowStep[];
+  executionNotes?: string;
+  executedAt?: string;
+  status: 'Planned' | 'Executed';
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface HealthGuide {
+  id: string;
+  doctorUid: string;
+  doctorUin: string;
+  doctorName: string;
+  conditionName: string; // max 3 words
+  symptomTags: string[];
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  steps: StepGuideItem[];
+  agreeVotes: { uid: string; uin: string; name: string }[];
+  disagreeVotes: { uid: string; uin: string; name: string }[];
+  isApproved: boolean;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface DoctorProfile {
+  id: string;
+  doctorUid: string;
+  doctorUin: string;
+  doctorName: string;
+  specialty: string;
+  linkedGuideIds: string[];
+  availableSlots: string[];
+  consultationPriceKaram: number;
+  isGovtVerifiedFree: boolean;
+  country: string;
+  city: string;
+  certification?: {
+    licenseNumber: string;
+    authority: string;
+    specialtyCert: string;
+    verifiedAt: string;
+    documentUrl?: string;
+  };
+  bookings: {
+    id: string;
+    patientUid: string;
+    patientUin: string;
+    patientName: string;
+    slot: string;
+    status: 'Booked' | 'Completed';
+    outcome?: string;
+    followUpNote?: string;
+    consultationChat?: { id: string; senderUid?: string; senderName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+    dateTime: string;
+  }[];
+  isMock?: boolean;
+}
+
+export interface Association {
+  id: string;
+  name: string;
+  entityCategory: 'Govern' | 'Educate' | 'Work' | 'Social';
+  country: string;
+  city: string;
+  district: string;
+  lat: number;
+  lng: number;
+  leaderUid: string;
+  leaderUin: string;
+  leaderName: string;
+  memberUids: string[];
+  pendingRequestUids: string[];
+  leaderVotes: Record<string, string>; // voterUid -> candidateUid
+  areaScopes: { scopeName: string; country: string; city: string; district: string; scopeLeaderUid: string; scopeLeaderName: string }[];
+  scopeChat: { id: string; senderUid?: string; senderName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; poll?: { question: string; options: { label: string; votes: string[] }[] }; createdAt: string }[];
+  projects: AssociationProject[];
+  totalIncomeKaram: number;
+  totalSpendingKaram: number;
+  isMock?: boolean;
+}
+
+export interface AssociationProject {
+  id: string;
+  title: string;
+  description: string;
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  functions: {
+    id: string;
+    name: string;
+    guides: {
+      id: string;
+      title: string;
+      authorUid?: string;
+      media?: MediaAttachment;
+      editLog?: EditLogEntry[];
+      steps: StepGuideItem[];
+      totalCostKaram: number;
+      likes: string[];
+      dislikes: string[];
+      status: 'Pending' | 'Approved' | 'Rejected' | 'Completed';
+      assignedMemberUins: string[];
+      executionLogs: { id?: string; authorUid?: string; authorName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; completed: boolean; timestamp: string }[];
+      comments: { id?: string; authorUid?: string; authorName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+    }[];
+  }[];
+  investmentRequest?: {
+    id: string;
+    goalKaram: number;
+    raisedKaram: number;
+    investorsSharePct: number;
+    videoUrl?: string;
+    financialStudyUrl?: string;
+    closed: boolean;
+    investors: { uid: string; uin: string; name: string; amountKaram: number; date: string }[];
+    investorPolls: { id: string; question: string; options: { label: string; votes: string[] }[] }[];
+    investorChat: { id: string; senderUid?: string; senderName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+    privateLeaderChat?: { id: string; investorUid: string; investorName: string; senderUid?: string; senderName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; createdAt: string }[];
+  };
+}
+
+export interface MarketplaceListingChoice {
+  id: string;
+  label: string;
+  quantityAvailable: number;
+  priceDeltaKaram?: number;
+}
+
+export interface MarketplaceListing {
+  id: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  listingType: 'ServiceSupply' | 'ServiceDemand' | 'ProductSupply' | 'ProductDemand' | 'JobOffer' | 'JobDemand';
+  category: string; // 22 categories
+  title: string;
+  description: string;
+  scope: AreaScope;
+  country: string;
+  city: string;
+  district: string;
+  priceKaram: number;
+  paymentModel: 'OneTime' | 'Installments' | 'Subscription';
+  installmentCount?: number;
+  choices?: MarketplaceListingChoice[];
+  media?: MediaAttachment;
+  associationId?: string;
+  projectId?: string;
+  jobMeta?: {
+    profileUrl?: string;
+    qualification?: string;
+    courseLinks?: string[];
+    hired?: boolean;
+    applicants?: { uid: string; uin: string; name: string; profileUrl: string; appliedAt: string }[];
+  };
+  inspectionLog: { version: number; updatedAt: string; previousSummary: string; dealsMadeCount: number }[];
+  editLog?: EditLogEntry[];
+  dealsCount: number;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface LogisticsProvider {
+  id: string;
+  ownerUid: string;
+  ownerUin: string;
+  providerName: string;
+  scope: AreaScope;
+  country: string;
+  city: string;
+  district: string;
+  priceKaram: number;
+  itemTypes: string[];
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  isMock?: boolean;
+}
+
+export interface DeliveryOrder {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  choiceId?: string;
+  choiceLabel?: string;
+  buyerUid: string;
+  buyerUin: string;
+  sellerUin: string;
+  providerId?: string;
+  providerName?: string;
+  deliveryPriceKaram?: number;
+  itemPriceKaram: number;
+  status: 'Ordered' | 'InTransit' | 'DeliveredConfirmed';
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export type P2PExchangeStatus =
+  | 'Open'
+  | 'DealActive'
+  | 'InvoiceAttached'
+  | 'Completed'
+  | 'Disputed'
+  | 'SettledReleaseBuyer'
+  | 'SettledRefundSeller'
+  | 'Cancelled';
+
+export interface P2PExchangeOrder {
+  id: string;
+  side: 'sell' | 'buy';
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  karamAmount: number;
+  fiatPriceTotal: number;
+  fiatCurrency: string;
+  paymentMethod: string;
+  paymentDetails: string;
+  notes?: string;
+  status: P2PExchangeStatus;
+  karamEscrowed: boolean;
+  buyerPrivCredited?: boolean;
+  sellerPrivRefunded?: boolean;
+  sellerUid?: string;
+  sellerUin?: string;
+  sellerName?: string;
+  buyerUid?: string;
+  buyerUin?: string;
+  buyerName?: string;
+  dealStartedAt?: string;
+  invoiceUrl?: string;
+  invoiceNote?: string;
+  invoiceAttachedAt?: string;
+  disputeReportedByUid?: string;
+  disputeReportedByUin?: string;
+  disputeReportedByName?: string;
+  disputeReason?: string;
+  disputeEvidenceUrl?: string;
+  disputeReportedAt?: string;
+  disputeReportId?: string;
+  adminDecision?: 'release_buyer' | 'refund_seller';
+  adminResolutionNote?: string;
+  resolvedByEmail?: string;
+  resolvedAt?: string;
+  completedAt?: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface AdminReport {
+  id: string;
+  reporterUin: string;
+  targetType: string;
+  targetId: string;
+  targetTitle: string;
+  reason: string;
+  status: 'Open' | 'Resolved' | 'Dismissed';
+  createdAt: string;
+}
+
+export interface EconomicCategoryDef {
+  id: number;
+  name: string;
+  pct: number;
+  karamPerMonth: number;
+  typicalTimeCovered: string;
+  paymentType: string;
+  example: string;
+}
+
+export interface AdminConfig {
+  karamToUsd: number; // default 16
+  usdToSar: number; // default 3.75
+  monthlyServiceFeePct: number; // 1%
+  techFeePct: number; // 10%
+  monthlyBasketWorkdays: number; // default 22
+  monthlyBasketDailyHours: number; // default 4
+  monthlyBasketAppreciation: number; // default 5
+  monthlyBasketAvailability: number; // default 5
+  basketCategories: EconomicCategoryDef[];
+  delegates: {
+    uid: string;
+    uin: string;
+    email: string;
+    name: string;
+    permissions: string[];
+    votesForActingCeo: string[];
+    isMock?: boolean;
+  }[];
+  adminAbsent: boolean;
+  absenceReturnDate?: string;
+  successorEmail?: string;
+  actingCeoEmail?: string;
+  mockDataDisabled?: boolean;
+  blockedAreas?: { countries: string[]; cities: string[]; families: string[] };
+  mutedUins?: string[];
+  adminInbox?: { id: string; fromUin: string; fromName: string; message: string; createdAt: string }[];
+}
+
+export interface NewsReply {
+  id: string;
+  authorUid: string;
+  authorUin: string;
+  authorName: string;
+  authorAvatar?: string;
+  text: string;
+  media?: MediaAttachment;
+  taggedUids: string[];
+  likes: string[];
+  dislikes: string[];
+  editLog?: EditLogEntry[];
+  createdAt: string;
+}
+
+export interface NewsComment {
+  id: string;
+  authorUid: string;
+  authorUin: string;
+  authorName: string;
+  authorAvatar?: string;
+  text: string;
+  media?: MediaAttachment;
+  taggedUids: string[];
+  likes: string[];
+  dislikes: string[];
+  editLog?: EditLogEntry[];
+  replies: NewsReply[];
+  createdAt: string;
+}
+
+export type NewsLawSource =
+  | 'Akrmna.com'
+  | 'Akrmna.org'
+  | 'Peace Majority Law'
+  | 'Peace Sovereign Law'
+  | 'Other Law Source';
+
+export interface NewsLawReference {
+  id: string;
+  source: NewsLawSource;
+  title: string;
+  url?: string;
+  peaceRecordId?: string;
+  peaceLevel?: PeaceLevel;
+  addedByUid: string;
+  addedByUin: string;
+  addedByName: string;
+  createdAt: string;
+}
+
+export interface NewsDonationEntry {
+  id: string;
+  donorUid: string;
+  donorUin: string;
+  donorName: string;
+  amountKaram: number;
+  note?: string;
+  createdAt: string;
+}
+
+export interface NewsJudicialRuling {
+  id: string;
+  judgeUid: string;
+  judgeUin: string;
+  judgeName: string;
+  judgeRole: 'AssignedJudge' | 'ElectedLeaderCourt';
+  verdict: string;
+  reasoning: string;
+  lawReferences?: NewsLawReference[];
+  createdAt: string;
+}
+
+export interface EmergencyResponseLogEntry {
+  id: string;
+  responderUid: string;
+  responderUin: string;
+  responderName: string;
+  responderRole: string;
+  note?: string;
+  respondedAt: string;
+}
+
+export interface NewsPost {
+  id: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  ownerAvatar?: string;
+  title: string;
+  text: string;
+  category: string;
+  scope: AreaScope;
+  country: string;
+  city: string;
+  district: string;
+  lat: number;
+  lng: number;
+  isEmergency?: boolean;
+  emergencyStatus?: 'active' | 'responded';
+  respondedByUid?: string;
+  respondedByName?: string;
+  respondedByUin?: string;
+  respondedByRole?: string;
+  respondedAt?: string;
+  emergencyResponseLogs?: EmergencyResponseLogEntry[];
+  media?: MediaAttachment;
+  editLog?: EditLogEntry[];
+  votesFor: string[];
+  votesAgainst: string[];
+  comments: NewsComment[];
+  pinId?: string;
+  witnessUids?: string[];
+  responsibleUid?: string;
+  responsibleUin?: string;
+  responsibleName?: string;
+  donationGoalKaram?: number;
+  donationsTotalKaram?: number;
+  donations?: NewsDonationEntry[];
+  lawReferences?: NewsLawReference[];
+  judicialEscalation?: {
+    mode: 'assigned_judge' | 'court';
+    assignedJudgeUid?: string;
+    assignedJudgeUin?: string;
+    assignedJudgeName?: string;
+    courtRecordId?: string;
+    courtLevel?: PeaceLevel;
+    escalatedByUid: string;
+    escalatedByName: string;
+    reason: string;
+    escalatedAt: string;
+  };
+  judicialRulings?: NewsJudicialRuling[];
+  createdAt: string;
+  isMock?: boolean;
+}

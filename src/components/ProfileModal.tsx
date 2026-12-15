@@ -1,0 +1,1613 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  MapPin,
+  ThumbsDown,
+  ThumbsUp,
+  Video,
+  X,
+  Award,
+  Bell,
+  FileText,
+  Briefcase,
+  GraduationCap,
+  Target,
+  Sparkles,
+  Plus,
+  Trash2,
+  ExternalLink,
+  Printer,
+  Save,
+} from 'lucide-react';
+import { useAkrmna } from '../context/AkrmnaContext';
+import { ASSETS } from '../data/seedData';
+import { ServiceLogMatcher } from './ServiceLogMatcher';
+import { CertificatePreviewModal } from './CertificatePreviewModal';
+import { sanitizeHttpUrl } from './MediaBlock';
+import {
+  applyConfirmationVote,
+  computeAvailabilityMatch,
+  parseThreeWords,
+  resolveAppreciationConfirmation,
+} from '../lib/serviceMatcher';
+import type { AreaScope, CertificateRecord, UserResumeData } from '../types/akrmna';
+
+function buildInitialResume(user?: {
+  resume?: UserResumeData;
+  publicContact?: string;
+  district?: string;
+  city?: string;
+  country?: string;
+  resumeSummary?: string;
+}): UserResumeData {
+  if (user?.resume) {
+    return {
+      contact: user.resume.contact || user.publicContact || '',
+      address:
+        user.resume.address ||
+        [user.district, user.city, user.country].filter(Boolean).join(', '),
+      summary: user.resume.summary || user.resumeSummary || '',
+      targetedJobs: user.resume.targetedJobs || [],
+      experiences: user.resume.experiences || [],
+      education: user.resume.education || [],
+      skills: user.resume.skills || [],
+    };
+  }
+  return {
+    contact: user?.publicContact || '',
+    address: [user?.district, user?.city, user?.country].filter(Boolean).join(', '),
+    summary: user?.resumeSummary || '',
+    targetedJobs: [],
+    experiences: [],
+    education: [],
+    skills: [],
+  };
+}
+
+export const ProfileModal: React.FC = () => {
+  const {
+    profileModalUid,
+    openProfileModal,
+    users,
+    setUsers,
+    currentUser,
+    isSignedIn,
+    isAdminUser,
+    requireAuth,
+    updateCurrentUser,
+    recognitions,
+    setRecognitions,
+    mapPins,
+    associations,
+    doctorProfiles,
+    marketplaceListings,
+    educationLessons,
+    peaceCandidates,
+    notifyTaggedUsers,
+    payKaram,
+    submitReport,
+    syncRecordToFirestore,
+    showToast,
+  } = useAkrmna();
+
+  const [tab, setTab] = useState<'overview' | 'resume' | 'pictures' | 'recognitions' | 'certificates' | 'notifications'>('overview');
+  const [editing, setEditing] = useState(false);
+  const [previewCert, setPreviewCert] = useState<CertificateRecord | null>(null);
+
+  // Camera live capture state
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  // Recognition & Service Log Matcher form
+  const [sentiment, setSentiment] = useState<'good' | 'bad'>('good');
+  const [serviceWords, setServiceWords] = useState('City Health Care');
+  const [serviceAreaScope, setServiceAreaScope] = useState<AreaScope>('City');
+  const [noNeedInArea, setNoNeedInArea] = useState(false);
+  const [appreciation, setAppreciation] = useState(6);
+  const [availability, setAvailability] = useState(3);
+  const [workHours, setWorkHours] = useState(4);
+  const [selectedPersonUid, setSelectedPersonUid] = useState('');
+  const [selectedEntityId, setSelectedEntityId] = useState(associations[0]?.id || '');
+  const [selectedFamilyGroup, setSelectedFamilyGroup] = useState(currentUser.familyGroup || '');
+  const [selectedDoctorUid, setSelectedDoctorUid] = useState(doctorProfiles[0]?.doctorUid || '');
+  const [extraSynonyms, setExtraSynonyms] = useState<string[]>([]);
+  const [recComment, setRecComment] = useState('');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+
+  // Edit profile state
+  const user = users.find((u) => u.uid === profileModalUid);
+  const [editDraft, setEditDraft] = useState({
+    displayName: '',
+    country: '',
+    city: '',
+    district: '',
+    nationality: '',
+    familyGroup: '',
+    bio: '',
+    serviceProfile: '',
+    resumeSummary: '',
+    publicContact: '',
+    socialLink: '',
+    introVideoUrl: '',
+  });
+
+  // Editable Resume Builder state
+  const [resumeDraft, setResumeDraft] = useState<UserResumeData>(() => buildInitialResume(user));
+  const [newJob, setNewJob] = useState({ title: '', industryOrScope: '', notes: '', referenceUrl: '' });
+  const [newExp, setNewExp] = useState({ role: '', organization: '', period: '', description: '', referenceUrl: '' });
+  const [newEdu, setNewEdu] = useState({ degree: '', institution: '', period: '', details: '', referenceUrl: '' });
+  const [newSkill, setNewSkill] = useState({ name: '', level: 'Advanced', referenceUrl: '' });
+  const [savingResume, setSavingResume] = useState(false);
+
+  useEffect(() => {
+    setResumeDraft(buildInitialResume(user));
+    setEditing(false);
+  }, [profileModalUid, user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!profileModalUid || !user) return null;
+  const isSelf = isSignedIn && user.uid === currentUser.uid;
+  const displayedResume = isSelf ? resumeDraft : buildInitialResume(user);
+
+  const persistResume = async (next: UserResumeData, toastMsg?: string) => {
+    setResumeDraft(next);
+    setSavingResume(true);
+    try {
+      await updateCurrentUser({
+        resume: next,
+        publicContact: next.contact,
+        resumeSummary: next.summary,
+      });
+      if (toastMsg) showToast(toastMsg, 'success');
+    } finally {
+      setSavingResume(false);
+    }
+  };
+
+  const startEdit = () => {
+    setEditDraft({
+      displayName: user.displayName,
+      country: user.country,
+      city: user.city,
+      district: user.district,
+      nationality: user.nationality,
+      familyGroup: user.familyGroup,
+      bio: user.bio,
+      serviceProfile: user.serviceProfile,
+      resumeSummary: user.resumeSummary,
+      publicContact: user.publicContact,
+      socialLink: user.socialLinks[0] || '',
+      introVideoUrl: user.introVideoUrl || '',
+    });
+    setEditing(true);
+  };
+
+  const saveEdit = async () => {
+    await updateCurrentUser({
+      displayName: editDraft.displayName,
+      country: editDraft.country,
+      city: editDraft.city,
+      district: editDraft.district,
+      nationality: editDraft.nationality,
+      familyGroup: editDraft.familyGroup,
+      bio: editDraft.bio,
+      serviceProfile: editDraft.serviceProfile,
+      resumeSummary: editDraft.resumeSummary,
+      publicContact: editDraft.publicContact,
+      socialLinks: editDraft.socialLink ? [editDraft.socialLink] : [],
+      introVideoUrl: editDraft.introVideoUrl,
+    });
+    setEditing(false);
+    showToast('Profile & location updated.', 'success');
+  };
+
+  const startCamera = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+      streamRef.current = stream;
+      setCameraActive(true);
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      }, 60);
+    } catch {
+      showToast('Camera unavailable in this browser context. You may capture via file upload.', 'info');
+    }
+  };
+
+  const captureLivePhoto = () => {
+    let dataUrl = user.avatarUrl;
+    let thumbUrl = user.avatarUrl;
+    if (videoRef.current) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 360;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+        dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      }
+      const thumbCanvas = document.createElement('canvas');
+      thumbCanvas.width = 72;
+      thumbCanvas.height = 54;
+      const tctx = thumbCanvas.getContext('2d');
+      if (tctx) {
+        tctx.drawImage(videoRef.current, 0, 0, thumbCanvas.width, thumbCanvas.height);
+        thumbUrl = thumbCanvas.toDataURL('image/jpeg', 0.45);
+      }
+    }
+    stopCamera();
+    const newEntry = {
+      id: `pic-${Date.now()}`,
+      imageUrl: dataUrl,
+      capturedAt: new Date().toISOString(),
+      note: `Live Camera Verification #${user.pictureHistory.length + 1}`,
+    };
+    const nextHistory = [newEntry, ...user.pictureHistory];
+    const nextAvatar = thumbUrl.length <= 980 ? thumbUrl : user.avatarUrl;
+    if (user.uid === currentUser.uid) {
+      void updateCurrentUser({
+        avatarUrl: nextAvatar,
+        pictureHistory: nextHistory,
+      });
+    } else {
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === user.uid
+            ? { ...u, avatarUrl: nextAvatar, pictureHistory: nextHistory }
+            : u
+        )
+      );
+    }
+    showToast('Live verification photo added to immutable Picture History Log.', 'success');
+  };
+
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setCameraActive(false);
+  };
+
+  const handleSubmitRecognition = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recComment.trim()) return;
+    const parsed = parseThreeWords(serviceWords);
+    if (!parsed.isValid || !parsed.hasValidScope || !parsed.hasValidIndustry) {
+      showToast('Use 3 words: <Scope: Global/Country/City/District/House> <One-Word Industry> <Action>.', 'error');
+      return;
+    }
+
+    const availMatch = computeAvailabilityMatch({
+      serviceWordsRaw: serviceWords,
+      areaScope: serviceAreaScope,
+      location: {
+        country: user.country,
+        city: user.city,
+        district: user.district,
+        house: user.familyGroup,
+      },
+      allPeopleServe: noNeedInArea,
+      extraSynonyms,
+      users,
+      marketplaceListings,
+      associations,
+      doctorProfiles,
+      mapPins,
+    });
+    const matchedAvail = availMatch.computedScore;
+    setAvailability(matchedAvail);
+
+    const confirmRes = resolveAppreciationConfirmation({
+      appreciationScore: appreciation,
+      areaScope: availMatch.areaScope,
+      currentUser,
+      users,
+      associations,
+      doctorProfiles,
+      peaceCandidates,
+      selectedPersonUid: selectedPersonUid || user.uid,
+      selectedEntityId,
+      selectedFamilyGroup,
+      selectedDoctorUid,
+    });
+
+    const clampedHours = Math.min(12, Math.max(0.5, workHours));
+    const karamVal = sentiment === 'good' ? Number(((clampedHours * appreciation) / Math.max(1, matchedAvail)).toFixed(2)) : 0;
+    const rec: typeof recognitions[number] = {
+      id: `rec-${Date.now()}`,
+      fromUid: currentUser.uid,
+      fromUin: currentUser.uin,
+      fromName: currentUser.displayName,
+      toUid: user.uid,
+      toUin: user.uin,
+      toName: user.displayName,
+      sentiment,
+      appreciationScore: appreciation,
+      availabilityScore: matchedAvail,
+      workHours: clampedHours,
+      karamGenerated: karamVal,
+      serviceWords: parsed.normalized,
+      serviceIndustry: parsed.industryWord || undefined,
+      serviceAction: parsed.actionWord || undefined,
+      areaScope: availMatch.areaScope,
+      matchedProviderCount: availMatch.scopeCount,
+      matchedMeaningTerms: availMatch.matchedMeaningTerms,
+      confirmationTargetType: confirmRes.targetType,
+      confirmationRuleLabel: confirmRes.ruleLabel,
+      taggedConfirmationIds: confirmRes.targetUids,
+      taggedConfirmationLabels: confirmRes.targetLabels,
+      notifiedUids: confirmRes.notifyUids,
+      confirmedByUids: [],
+      deniedByUids: [],
+      requiresMajority: confirmRes.majorityRequired,
+      noConfirmationNeeded: confirmRes.noConfirmationNeeded,
+      confirmationStatus: confirmRes.noConfirmationNeeded
+        ? 'Help Requested (No Confirmation Needed)'
+        : 'Pending Confirmation',
+      comment: recComment.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    setRecognitions((prev) => [rec, ...prev]);
+    void syncRecordToFirestore(
+      'recognition_record',
+      rec.id,
+      rec.serviceWords || rec.comment.slice(0, 40),
+      rec,
+      false,
+      rec.fromUid
+    );
+    if (karamVal > 0) {
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === user.uid
+            ? { ...u, balanceKaram: Number((u.balanceKaram + karamVal).toFixed(2)) }
+            : u
+        )
+      );
+    }
+    if (confirmRes.notifyUids.length > 0) {
+      notifyTaggedUsers(
+        confirmRes.notifyUids,
+        `Service Log (${parsed.normalized})`,
+        `${confirmRes.ruleLabel} · ${karamVal} Karam`
+      );
+    }
+    setRecComment('');
+    showToast(
+      karamVal > 0
+        ? `Service Log posted! ${karamVal} Karam credited (${clampedHours}h × ${appreciation} ÷ ${matchedAvail}).`
+        : 'Recognition feedback posted.',
+      'success'
+    );
+  };
+
+  const userPins = mapPins.filter((p) => p.ownerUid === user.uid);
+  const userLessons = educationLessons.filter((l) => l.ownerUid === user.uid);
+  const receivedRecognitions = recognitions.filter((r) => r.toUid === user.uid);
+  const givenRecognitions = recognitions.filter((r) => r.fromUid === user.uid);
+
+  const unlockCertificate = async (certId: string, certName: string) => {
+    const ok = await payKaram({
+      toUin: 'AKRMNA-TREASURY',
+      toName: 'Akrmna Certification Authority',
+      amountKaram: 50,
+      type: 'CertificateUnlock',
+      description: `Unlock certificate: ${certName}`,
+      scope: 'Global',
+    });
+    if (!ok) return;
+    if (user.uid === currentUser.uid) {
+      await updateCurrentUser({
+        earnedCertificates: user.earnedCertificates.map((c) =>
+          c.id === certId ? { ...c, unlocked: true } : c
+        ),
+      });
+    } else {
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === user.uid
+            ? {
+                ...u,
+                earnedCertificates: u.earnedCertificates.map((c) =>
+                  c.id === certId ? { ...c, unlocked: true } : c
+                ),
+              }
+            : u
+        )
+      );
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-6 overflow-y-auto"
+      onClick={() => {
+        stopCamera();
+        openProfileModal(null);
+      }}
+    >
+      <div
+        className="w-full max-w-4xl ak-surface border rounded-xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="ak-gold-container px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <img
+              src={user.avatarUrl}
+              alt={user.displayName}
+              referrerPolicy="no-referrer"
+              className="w-14 h-14 rounded-full object-cover border-2 border-[#96722D]"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-cinzel font-bold text-lg sm:text-xl truncate">{user.displayName}</h2>
+                <span className="font-mono-num text-xs font-semibold">{user.uin}</span>
+                {user.isVerified && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Verified
+                  </span>
+                )}
+              </div>
+              <p className="text-xs ak-container-muted truncate">
+                {user.nationality} · {user.district}, {user.city}, {user.country}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {isSelf ? (
+              <button
+                type="button"
+                onClick={() => (editing ? setEditing(false) : startEdit())}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn cursor-pointer"
+              >
+                {editing ? 'Cancel Edit' : 'Edit Profile'}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!requireAuth('request a live video verification call')) return;
+                    showToast(`Video verification call request sent to ${user.displayName} & Admin.`, 'info');
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Video className="w-3.5 h-3.5" /> Video Verify
+                </button>
+                <button
+                  type="button"
+                  onClick={() => submitReport('User', user.uid, user.displayName, 'Profile verification audit requested')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium border border-red-600/50 text-red-700 hover:bg-red-50 cursor-pointer"
+                >
+                  Report
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                stopCamera();
+                openProfileModal(null);
+              }}
+              aria-label="Close profile"
+              className="p-1.5 rounded-lg hover:bg-black/10 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="flex items-center gap-2 px-5 py-2.5 border-b border-[var(--ak-border)] overflow-x-auto text-xs font-medium">
+          {[
+            { id: 'overview', label: 'Overview' },
+            { id: 'resume', label: isSelf ? 'Resume Builder' : 'Resume & Credentials' },
+            { id: 'pictures', label: `Live Picture Log (${user.pictureHistory.length})` },
+            { id: 'recognitions', label: `Recognitions (${receivedRecognitions.length})` },
+            { id: 'certificates', label: `Certificates (${user.earnedCertificates.length})` },
+            ...(isSelf ? [{ id: 'notifications', label: `Notifications (${user.notifications.length})` }] : []),
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id as typeof tab)}
+              className={`px-3 py-1.5 rounded-md whitespace-nowrap cursor-pointer transition-colors ${
+                tab === t.id ? 'ak-gold-btn' : 'hover:opacity-80'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Body */}
+        <div className="p-5 overflow-y-auto space-y-5 flex-1">
+          {editing ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              {[
+                { key: 'displayName', label: 'Full Name' },
+                { key: 'nationality', label: 'Nationality (Peace Election Eligibility)' },
+                { key: 'country', label: 'Country (Current Location)' },
+                { key: 'city', label: 'City' },
+                { key: 'district', label: 'District' },
+                { key: 'familyGroup', label: 'Family Group' },
+                { key: 'publicContact', label: 'Public Contact Info' },
+                { key: 'socialLink', label: 'Social / Website Link' },
+                { key: 'introVideoUrl', label: 'Introduction Video URL' },
+                { key: 'serviceProfile', label: 'Service Profile' },
+              ].map((f) => (
+                <label key={f.key} className="block space-y-1">
+                  <span className="text-xs font-medium ak-text-muted">{f.label}</span>
+                  <input
+                    type="text"
+                    value={(editDraft as Record<string, string>)[f.key] || ''}
+                    onChange={(e) => setEditDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                  />
+                </label>
+              ))}
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-xs font-medium ak-text-muted">Bio</span>
+                <textarea
+                  rows={2}
+                  value={editDraft.bio}
+                  onChange={(e) => setEditDraft((d) => ({ ...d, bio: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                />
+              </label>
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-xs font-medium ak-text-muted">Resume & Qualifications</span>
+                <textarea
+                  rows={3}
+                  value={editDraft.resumeSummary}
+                  onChange={(e) => setEditDraft((d) => ({ ...d, resumeSummary: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                />
+              </label>
+              <div className="sm:col-span-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="px-4 py-2 rounded-lg border border-[var(--ak-border)] text-xs font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={saveEdit}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold ak-gold-btn cursor-pointer"
+                >
+                  Save Profile & Location
+                </button>
+              </div>
+            </div>
+          ) : tab === 'overview' ? (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="ak-gold-container-soft rounded-xl p-4 space-y-1">
+                  <div className="text-xs ak-container-muted">Service Profile</div>
+                  <div className="text-sm font-semibold">{user.serviceProfile || 'Member'}</div>
+                </div>
+                <div className="ak-gold-container-soft rounded-xl p-4 space-y-1">
+                  <div className="text-xs ak-container-muted">Public Contact & Links</div>
+                  <div className="text-sm font-medium break-all">{user.publicContact || 'Not listed'}</div>
+                  {user.socialLinks.map((lnk) => {
+                    const safeHref = sanitizeHttpUrl(lnk);
+                    return safeHref ? (
+                      <a key={lnk} href={safeHref} target="_blank" rel="noopener noreferrer" className="text-xs underline block truncate">
+                        {lnk}
+                      </a>
+                    ) : null;
+                  })}
+                </div>
+                <div className="ak-gold-container-soft rounded-xl p-4 space-y-1">
+                  <div className="text-xs ak-container-muted">Total Mastery Hours</div>
+                  <div className="text-xl font-bold font-mono-num">
+                    {Object.values(user.masteryHours).reduce((a, b) => a + b, 0).toLocaleString()} h
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 text-[#B89246]" /> Biography & Resume Snapshot
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setTab('resume')}
+                    className="px-3 py-1 rounded-md border border-[#C5A059] text-xs font-semibold cursor-pointer hover:bg-[#C5A059]/10"
+                  >
+                    {isSelf ? 'Open Resume Builder' : 'View Full Resume'}
+                  </button>
+                </div>
+                <p className="text-sm leading-relaxed">{user.bio}</p>
+                {displayedResume.summary && (
+                  <div className="p-3.5 rounded-lg border border-[var(--ak-border)] text-sm space-y-2">
+                    <div>{displayedResume.summary}</div>
+                    <div className="text-xs ak-text-muted font-mono-num">
+                      {displayedResume.targetedJobs.length} Targeted Jobs · {displayedResume.experiences.length} Experiences · {displayedResume.education.length} Education · {displayedResume.skills.length} Skills
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider ak-text-muted flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5" /> Pinned Map Items ({userPins.length})
+                  </h4>
+                  {userPins.length === 0 ? (
+                    <p className="text-xs ak-text-muted">No active pins on map.</p>
+                  ) : (
+                    <ul className="space-y-1.5 text-sm">
+                      {userPins.map((p) => (
+                        <li key={p.id} className="p-2.5 rounded-lg border border-[var(--ak-border)] flex justify-between gap-2">
+                          <span className="truncate font-medium">{p.title}</span>
+                          <span className="text-xs ak-text-muted shrink-0">{p.kind}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider ak-text-muted">
+                    Published Knowledge Lessons ({userLessons.length})
+                  </h4>
+                  {userLessons.length === 0 ? (
+                    <p className="text-xs ak-text-muted">No lessons published yet.</p>
+                  ) : (
+                    <ul className="space-y-1.5 text-sm">
+                      {userLessons.map((l) => (
+                        <li key={l.id} className="p-2.5 rounded-lg border border-[var(--ak-border)]">
+                          <div className="font-medium">{l.title}</div>
+                          <div className="text-xs ak-text-muted">{l.path.subject} · {l.path.category}</div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : tab === 'resume' ? (
+            <div className="space-y-5 text-sm">
+              {/* Header Bar */}
+              <div className="ak-gold-container rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-cinzel font-bold text-base">
+                    {isSelf ? 'Interactive Resume Builder' : `${user.displayName} — Curriculum Vitae`}
+                  </h3>
+                  <p className="text-xs ak-container-muted">
+                    Attached to profile & Forces of The Peace applications with verifiable reference links per entry.
+                  </p>
+                </div>
+                {isSelf && (
+                  <button
+                    type="button"
+                    disabled={savingResume}
+                    onClick={() => void persistResume(resumeDraft, 'Resume saved to your public profile.')}
+                    className="ak-gold-btn px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" /> {savingResume ? 'Saving...' : 'Save Resume'}
+                  </button>
+                )}
+              </div>
+
+              {/* 1. Attached Contact, Address & Summary */}
+              <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider ak-text-muted">
+                  Contact, Address & Executive Summary
+                </div>
+                {isSelf ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <label className="block space-y-1">
+                      <span className="font-semibold">Attached Contact</span>
+                      <input
+                        type="text"
+                        placeholder="Email, phone, or verified contact handle..."
+                        value={resumeDraft.contact}
+                        onChange={(e) => setResumeDraft((r) => ({ ...r, contact: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-semibold">Address / Area Location</span>
+                      <input
+                        type="text"
+                        placeholder="District, City, Country..."
+                        value={resumeDraft.address}
+                        onChange={(e) => setResumeDraft((r) => ({ ...r, address: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                    </label>
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="font-semibold">Professional Summary</span>
+                      <textarea
+                        rows={3}
+                        placeholder="Summarize your background, civic readiness, and core mission..."
+                        value={resumeDraft.summary}
+                        onChange={(e) => setResumeDraft((r) => ({ ...r, summary: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <span className="ak-text-muted block">Contact</span>
+                        <span className="font-semibold">{displayedResume.contact || 'Not provided'}</span>
+                      </div>
+                      <div>
+                        <span className="ak-text-muted block">Address</span>
+                        <span className="font-semibold">{displayedResume.address || 'Not provided'}</span>
+                      </div>
+                    </div>
+                    <p className="text-sm leading-relaxed pt-1 border-t border-[var(--ak-border)]">
+                      {displayedResume.summary || 'No resume summary provided yet.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Targeted Jobs */}
+              <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-semibold text-sm flex items-center gap-1.5">
+                    <Target className="w-4 h-4 text-[#B89246]" /> Targeted Jobs ({displayedResume.targetedJobs.length})
+                  </h4>
+                </div>
+                {displayedResume.targetedJobs.length === 0 ? (
+                  <p className="text-xs ak-text-muted">No targeted jobs added yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {displayedResume.targetedJobs.map((job) => {
+                      const refUrl = sanitizeHttpUrl(job.referenceUrl);
+                      return (
+                        <div key={job.id} className="p-3 rounded-lg border border-[var(--ak-border)] flex items-start justify-between gap-3 text-xs">
+                          <div className="space-y-1 min-w-0">
+                            <div className="font-bold text-sm">{job.title}</div>
+                            {job.industryOrScope && (
+                              <div className="ak-text-muted font-medium">{job.industryOrScope}</div>
+                            )}
+                            {job.notes && <p className="opacity-85">{job.notes}</p>}
+                            {refUrl && (
+                              <a
+                                href={refUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#B89246] underline break-all"
+                              >
+                                <ExternalLink className="w-3 h-3 shrink-0" /> Reference Link
+                              </a>
+                            )}
+                          </div>
+                          {isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next: UserResumeData = {
+                                  ...resumeDraft,
+                                  targetedJobs: resumeDraft.targetedJobs.filter((x) => x.id !== job.id),
+                                };
+                                void persistResume(next, 'Targeted job removed.');
+                              }}
+                              className="p-1.5 rounded border border-red-500/40 text-red-500 hover:bg-red-500/10 cursor-pointer shrink-0"
+                              title="Remove targeted job"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {isSelf && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[var(--ak-border)] text-xs">
+                    <input
+                      type="text"
+                      placeholder="Targeted job title (e.g., Peace Judge / Systems Architect)"
+                      value={newJob.title}
+                      onChange={(e) => setNewJob((j) => ({ ...j, title: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Industry or Area Scope (e.g., Justice · City)"
+                      value={newJob.industryOrScope}
+                      onChange={(e) => setNewJob((j) => ({ ...j, industryOrScope: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Notes / availability details"
+                      value={newJob.notes}
+                      onChange={(e) => setNewJob((j) => ({ ...j, notes: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        placeholder="Reference link (https://...)"
+                        value={newJob.referenceUrl}
+                        onChange={(e) => setNewJob((j) => ({ ...j, referenceUrl: e.target.value }))}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newJob.title.trim()) return;
+                          const next: UserResumeData = {
+                            ...resumeDraft,
+                            targetedJobs: [
+                              ...resumeDraft.targetedJobs,
+                              {
+                                id: `tj-${Date.now()}`,
+                                title: newJob.title.trim(),
+                                industryOrScope: newJob.industryOrScope.trim() || undefined,
+                                notes: newJob.notes.trim() || undefined,
+                                referenceUrl: newJob.referenceUrl.trim() || undefined,
+                              },
+                            ],
+                          };
+                          setNewJob({ title: '', industryOrScope: '', notes: '', referenceUrl: '' });
+                          void persistResume(next, 'Targeted job added.');
+                        }}
+                        className="px-3 py-1.5 rounded-lg ak-gold-btn font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Experience */}
+              <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-3">
+                <h4 className="font-semibold text-sm flex items-center gap-1.5">
+                  <Briefcase className="w-4 h-4 text-[#B89246]" /> Experience ({displayedResume.experiences.length})
+                </h4>
+                {displayedResume.experiences.length === 0 ? (
+                  <p className="text-xs ak-text-muted">No experience entries added yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {displayedResume.experiences.map((exp) => {
+                      const refUrl = sanitizeHttpUrl(exp.referenceUrl);
+                      return (
+                        <div key={exp.id} className="p-3 rounded-lg border border-[var(--ak-border)] flex items-start justify-between gap-3 text-xs">
+                          <div className="space-y-1 min-w-0">
+                            <div className="font-bold text-sm">{exp.role}</div>
+                            <div className="ak-text-muted font-medium">
+                              {exp.organization} · <span className="font-mono-num">{exp.period}</span>
+                            </div>
+                            {exp.description && <p className="opacity-85">{exp.description}</p>}
+                            {refUrl && (
+                              <a
+                                href={refUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#B89246] underline break-all"
+                              >
+                                <ExternalLink className="w-3 h-3 shrink-0" /> Reference Link
+                              </a>
+                            )}
+                          </div>
+                          {isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next: UserResumeData = {
+                                  ...resumeDraft,
+                                  experiences: resumeDraft.experiences.filter((x) => x.id !== exp.id),
+                                };
+                                void persistResume(next, 'Experience removed.');
+                              }}
+                              className="p-1.5 rounded border border-red-500/40 text-red-500 hover:bg-red-500/10 cursor-pointer shrink-0"
+                              title="Remove experience"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {isSelf && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--ak-border)] text-xs">
+                    <input
+                      type="text"
+                      placeholder="Role / Position"
+                      value={newExp.role}
+                      onChange={(e) => setNewExp((x) => ({ ...x, role: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Organization / Entity"
+                      value={newExp.organization}
+                      onChange={(e) => setNewExp((x) => ({ ...x, organization: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Period (e.g., 2022–Present)"
+                      value={newExp.period}
+                      onChange={(e) => setNewExp((x) => ({ ...x, period: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Key responsibilities & outcomes"
+                      value={newExp.description}
+                      onChange={(e) => setNewExp((x) => ({ ...x, description: e.target.value }))}
+                      className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        placeholder="Reference link (https://...)"
+                        value={newExp.referenceUrl}
+                        onChange={(e) => setNewExp((x) => ({ ...x, referenceUrl: e.target.value }))}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newExp.role.trim() || !newExp.organization.trim()) return;
+                          const next: UserResumeData = {
+                            ...resumeDraft,
+                            experiences: [
+                              ...resumeDraft.experiences,
+                              {
+                                id: `exp-${Date.now()}`,
+                                role: newExp.role.trim(),
+                                organization: newExp.organization.trim(),
+                                period: newExp.period.trim() || 'Present',
+                                description: newExp.description.trim() || undefined,
+                                referenceUrl: newExp.referenceUrl.trim() || undefined,
+                              },
+                            ],
+                          };
+                          setNewExp({ role: '', organization: '', period: '', description: '', referenceUrl: '' });
+                          void persistResume(next, 'Experience added.');
+                        }}
+                        className="px-3 py-1.5 rounded-lg ak-gold-btn font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Education */}
+              <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-3">
+                <h4 className="font-semibold text-sm flex items-center gap-1.5">
+                  <GraduationCap className="w-4 h-4 text-[#B89246]" /> Education ({displayedResume.education.length})
+                </h4>
+                {displayedResume.education.length === 0 ? (
+                  <p className="text-xs ak-text-muted">No education entries added yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {displayedResume.education.map((ed) => {
+                      const refUrl = sanitizeHttpUrl(ed.referenceUrl);
+                      return (
+                        <div key={ed.id} className="p-3 rounded-lg border border-[var(--ak-border)] flex items-start justify-between gap-3 text-xs">
+                          <div className="space-y-1 min-w-0">
+                            <div className="font-bold text-sm">{ed.degree}</div>
+                            <div className="ak-text-muted font-medium">
+                              {ed.institution} · <span className="font-mono-num">{ed.period}</span>
+                            </div>
+                            {ed.details && <p className="opacity-85">{ed.details}</p>}
+                            {refUrl && (
+                              <a
+                                href={refUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#B89246] underline break-all"
+                              >
+                                <ExternalLink className="w-3 h-3 shrink-0" /> Reference Link
+                              </a>
+                            )}
+                          </div>
+                          {isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next: UserResumeData = {
+                                  ...resumeDraft,
+                                  education: resumeDraft.education.filter((x) => x.id !== ed.id),
+                                };
+                                void persistResume(next, 'Education entry removed.');
+                              }}
+                              className="p-1.5 rounded border border-red-500/40 text-red-500 hover:bg-red-500/10 cursor-pointer shrink-0"
+                              title="Remove education entry"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {isSelf && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--ak-border)] text-xs">
+                    <input
+                      type="text"
+                      placeholder="Degree / Certificate"
+                      value={newEdu.degree}
+                      onChange={(e) => setNewEdu((ed) => ({ ...ed, degree: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Institution / Academy"
+                      value={newEdu.institution}
+                      onChange={(e) => setNewEdu((ed) => ({ ...ed, institution: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Period (e.g., 2016–2020)"
+                      value={newEdu.period}
+                      onChange={(e) => setNewEdu((ed) => ({ ...ed, period: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Focus / Honors details"
+                      value={newEdu.details}
+                      onChange={(e) => setNewEdu((ed) => ({ ...ed, details: e.target.value }))}
+                      className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        placeholder="Reference link (https://...)"
+                        value={newEdu.referenceUrl}
+                        onChange={(e) => setNewEdu((ed) => ({ ...ed, referenceUrl: e.target.value }))}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newEdu.degree.trim() || !newEdu.institution.trim()) return;
+                          const next: UserResumeData = {
+                            ...resumeDraft,
+                            education: [
+                              ...resumeDraft.education,
+                              {
+                                id: `ed-${Date.now()}`,
+                                degree: newEdu.degree.trim(),
+                                institution: newEdu.institution.trim(),
+                                period: newEdu.period.trim() || 'Completed',
+                                details: newEdu.details.trim() || undefined,
+                                referenceUrl: newEdu.referenceUrl.trim() || undefined,
+                              },
+                            ],
+                          };
+                          setNewEdu({ degree: '', institution: '', period: '', details: '', referenceUrl: '' });
+                          void persistResume(next, 'Education added.');
+                        }}
+                        className="px-3 py-1.5 rounded-lg ak-gold-btn font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 5. Skills */}
+              <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-3">
+                <h4 className="font-semibold text-sm flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-[#B89246]" /> Skills & Reference Links ({displayedResume.skills.length})
+                </h4>
+                {displayedResume.skills.length === 0 ? (
+                  <p className="text-xs ak-text-muted">No skills added yet.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {displayedResume.skills.map((sk) => {
+                      const refUrl = sanitizeHttpUrl(sk.referenceUrl);
+                      return (
+                        <div key={sk.id} className="p-2.5 rounded-lg border border-[var(--ak-border)] flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-bold truncate">{sk.name}</div>
+                            <div className="ak-text-muted">
+                              {sk.level || 'Proficient'}
+                              {refUrl && (
+                                <>
+                                  {' · '}
+                                  <a
+                                    href={refUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[#B89246] underline inline-flex items-center gap-0.5"
+                                  >
+                                    Reference <ExternalLink className="w-2.5 h-2.5" />
+                                  </a>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          {isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next: UserResumeData = {
+                                  ...resumeDraft,
+                                  skills: resumeDraft.skills.filter((x) => x.id !== sk.id),
+                                };
+                                void persistResume(next, 'Skill removed.');
+                              }}
+                              className="p-1.5 rounded border border-red-500/40 text-red-500 hover:bg-red-500/10 cursor-pointer shrink-0"
+                              title="Remove skill"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {isSelf && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--ak-border)] text-xs">
+                    <input
+                      type="text"
+                      placeholder="Skill name (e.g., Mediation Law)"
+                      value={newSkill.name}
+                      onChange={(e) => setNewSkill((s) => ({ ...s, name: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <select
+                      value={newSkill.level}
+                      onChange={(e) => setNewSkill((s) => ({ ...s, level: e.target.value }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                    >
+                      <option value="Starter">Starter</option>
+                      <option value="Proficient">Proficient</option>
+                      <option value="Advanced">Advanced</option>
+                      <option value="Expert">Expert</option>
+                    </select>
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        placeholder="Reference link (https://...)"
+                        value={newSkill.referenceUrl}
+                        onChange={(e) => setNewSkill((s) => ({ ...s, referenceUrl: e.target.value }))}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newSkill.name.trim()) return;
+                          const next: UserResumeData = {
+                            ...resumeDraft,
+                            skills: [
+                              ...resumeDraft.skills,
+                              {
+                                id: `sk-${Date.now()}`,
+                                name: newSkill.name.trim(),
+                                level: newSkill.level,
+                                referenceUrl: newSkill.referenceUrl.trim() || undefined,
+                              },
+                            ],
+                          };
+                          setNewSkill({ name: '', level: 'Advanced', referenceUrl: '' });
+                          void persistResume(next, 'Skill added.');
+                        }}
+                        className="px-3 py-1.5 rounded-lg ak-gold-btn font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : tab === 'pictures' ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm ak-text-muted">
+                  Live camera captures prevent duplicate or impersonated accounts. Every verification photo remains in the immutable log.
+                </p>
+                {isSelf && !cameraActive && (
+                  <button
+                    type="button"
+                    onClick={startCamera}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold ak-gold-btn inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" /> Take Live Picture
+                  </button>
+                )}
+              </div>
+
+              {cameraActive && (
+                <div className="p-4 rounded-xl border border-[#C5A059] space-y-3">
+                  <video ref={videoRef} autoPlay playsInline className="w-full max-w-md rounded-lg bg-black" />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={captureLivePhoto}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold ak-gold-btn cursor-pointer"
+                    >
+                      Capture & Save to History Log
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="px-4 py-2 rounded-lg text-xs border border-[var(--ak-border)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                {user.pictureHistory.map((pic) => (
+                  <div key={pic.id} className="rounded-xl border border-[var(--ak-border)] overflow-hidden">
+                    <img
+                      src={pic.imageUrl}
+                      alt={pic.note}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-40 object-cover"
+                    />
+                    <div className="p-2.5 text-xs">
+                      <div className="font-semibold">{pic.note}</div>
+                      <div className="ak-text-muted font-mono-num">{new Date(pic.capturedAt).toLocaleString()}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : tab === 'recognitions' ? (
+            <div className="space-y-5">
+              {!isSignedIn ? (
+                <div className="ak-gold-container-soft rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span>Sign in with your Google account to submit service logs or recognize {user.displayName}.</span>
+                  <button
+                    type="button"
+                    onClick={() => requireAuth(`recognize ${user.displayName}`)}
+                    className="ak-gold-btn px-3 py-1.5 rounded-lg font-semibold cursor-pointer"
+                  >
+                    Sign in to Participate
+                  </button>
+                </div>
+              ) : !isSelf ? (
+                <form onSubmit={handleSubmitRecognition} className="ak-gold-container-soft rounded-xl p-4 space-y-3">
+                  <h4 className="text-sm font-semibold">Recognize {user.displayName} (Calculates Karam Value)</h4>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSentiment('good')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        sentiment === 'good' ? 'bg-emerald-700 text-white' : 'border border-[#C5A059]'
+                      }`}
+                    >
+                      <ThumbsUp className="w-3.5 h-3.5" /> Good Recognition
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSentiment('bad')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                        sentiment === 'bad' ? 'bg-red-700 text-white' : 'border border-[#C5A059]'
+                      }`}
+                    >
+                      <ThumbsDown className="w-3.5 h-3.5" /> Bad Recognition
+                    </button>
+                  </div>
+                  <div className="text-xs">
+                    <label className="block space-y-1">
+                      <span className="font-medium">Work Hours (max 12h)</span>
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={12}
+                        step={0.5}
+                        value={workHours}
+                        onChange={(e) => setWorkHours(Number(e.target.value))}
+                        className="w-36 px-2.5 py-1.5 rounded-lg border border-[#C5A059]/60 bg-white text-neutral-900"
+                      />
+                    </label>
+                  </div>
+
+                  <ServiceLogMatcher
+                    compact
+                    serviceWords={serviceWords}
+                    onServiceWordsChange={setServiceWords}
+                    areaScope={serviceAreaScope}
+                    onAreaScopeChange={setServiceAreaScope}
+                    noNeedInArea={noNeedInArea}
+                    onNoNeedInAreaChange={setNoNeedInArea}
+                    availability={availability}
+                    onAvailabilityChange={setAvailability}
+                    appreciation={appreciation}
+                    onAppreciationChange={setAppreciation}
+                    selectedPersonUid={selectedPersonUid || user.uid}
+                    onSelectedPersonUidChange={setSelectedPersonUid}
+                    selectedEntityId={selectedEntityId}
+                    onSelectedEntityIdChange={setSelectedEntityId}
+                    selectedFamilyGroup={selectedFamilyGroup}
+                    onSelectedFamilyGroupChange={setSelectedFamilyGroup}
+                    selectedDoctorUid={selectedDoctorUid}
+                    onSelectedDoctorUidChange={setSelectedDoctorUid}
+                    extraSynonyms={extraSynonyms}
+                    onExtraSynonymsChange={setExtraSynonyms}
+                  />
+
+                  <div className="text-xs font-mono-num font-semibold">
+                    Computed Karam = ({workHours} × {appreciation}) ÷ {availability} ={' '}
+                    {sentiment === 'good' ? ((workHours * appreciation) / Math.max(1, availability)).toFixed(2) : '0.00'} Karam
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Add service log / recognition comment..."
+                      value={recComment}
+                      onChange={(e) => setRecComment(e.target.value)}
+                      className="flex-1 px-3 py-2 rounded-lg border border-[#C5A059]/60 bg-white text-neutral-900 text-sm"
+                    />
+                    <button type="submit" className="px-4 py-2 rounded-lg text-xs font-semibold ak-gold-btn cursor-pointer">
+                      Submit
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider ak-text-muted">
+                    People Who Recognized {user.displayName} ({receivedRecognitions.length})
+                  </h4>
+                  {receivedRecognitions.map((r) => {
+                    const isTaggedVoter = r.taggedConfirmationIds
+                      ? r.taggedConfirmationIds.includes(currentUser.uid)
+                      : r.toUid === currentUser.uid;
+                    const hasConfirmed = r.confirmedByUids?.includes(currentUser.uid);
+                    const hasDenied = r.deniedByUids?.includes(currentUser.uid);
+                    const totalVoters = Math.max(1, r.taggedConfirmationIds?.length || 1);
+                    const majorityNeeded = r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1;
+                    return (
+                      <div key={r.id} className="p-3 rounded-lg border border-[var(--ak-border)] space-y-2 text-sm">
+                        <div className="flex justify-between items-center text-xs">
+                          <span className="font-semibold">{r.fromName} ({r.fromUin})</span>
+                          <span className={r.sentiment === 'good' ? 'text-emerald-600 font-semibold' : 'text-red-500 font-semibold'}>
+                            {r.sentiment === 'good' ? `+${r.karamGenerated} Karam` : 'Negative Flag'}
+                          </span>
+                        </div>
+                        {(r.serviceWords || r.confirmationRuleLabel) && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {r.serviceWords && (
+                              <span className="px-2 py-0.5 rounded bg-[#C5A059]/20 border border-[#C5A059] font-semibold">
+                                {r.serviceWords}
+                              </span>
+                            )}
+                            {r.confirmationStatus && (
+                              <span
+                                className={`px-2 py-0.5 rounded font-semibold ${
+                                  r.confirmationStatus === 'Authenticated'
+                                    ? 'bg-emerald-600/15 text-emerald-600'
+                                    : r.confirmationStatus === 'Denied'
+                                      ? 'bg-red-600/15 text-red-600'
+                                      : r.confirmationStatus === 'Help Requested (No Confirmation Needed)'
+                                        ? 'bg-sky-600/15 text-sky-600'
+                                        : 'bg-amber-500/15 text-amber-600'
+                                }`}
+                              >
+                                {r.confirmationStatus}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {r.requiresMajority && (
+                          <p className="text-[11px] font-mono-num ak-text-muted">
+                            Majority Vote: {r.confirmedByUids?.length || 0} Confirm / {r.deniedByUids?.length || 0} Deny (Need {majorityNeeded}/{totalVoters})
+                          </p>
+                        )}
+                        {r.taggedConfirmationLabels && r.taggedConfirmationLabels.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                            <span className="ak-text-muted">{r.noConfirmationNeeded ? 'Help Tagged:' : 'Tagged Voters:'}</span>
+                            {r.taggedConfirmationLabels.map((lbl, idx) => (
+                              <span key={`${lbl}-${idx}`} className="px-1.5 py-0.5 rounded border border-[var(--ak-border)]">
+                                {lbl}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <p>{r.comment}</p>
+                        {!r.noConfirmationNeeded && isSignedIn && isTaggedVoter && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRecognitions((prev) =>
+                                  prev.map((x) => {
+                                    if (x.id !== r.id) return x;
+                                    const updated = applyConfirmationVote(x, currentUser.uid, 'confirm');
+                                    void syncRecordToFirestore(
+                                      'recognition_record',
+                                      updated.id,
+                                      updated.serviceWords || updated.comment.slice(0, 40),
+                                      updated,
+                                      Boolean(updated.isMock),
+                                      updated.fromUid
+                                    );
+                                    return updated;
+                                  })
+                                );
+                                showToast('Recorded your confirmation vote.', 'success');
+                              }}
+                              className={`px-2.5 py-1 rounded text-xs inline-flex items-center gap-1 cursor-pointer ${
+                                hasConfirmed ? 'bg-emerald-600 text-white font-semibold' : 'ak-gold-btn'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3 h-3" /> {hasConfirmed ? 'Confirmed' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRecognitions((prev) =>
+                                  prev.map((x) => {
+                                    if (x.id !== r.id) return x;
+                                    const updated = applyConfirmationVote(x, currentUser.uid, 'deny');
+                                    void syncRecordToFirestore(
+                                      'recognition_record',
+                                      updated.id,
+                                      updated.serviceWords || updated.comment.slice(0, 40),
+                                      updated,
+                                      Boolean(updated.isMock),
+                                      updated.fromUid
+                                    );
+                                    return updated;
+                                  })
+                                );
+                                showToast('Recorded your denial vote.', 'info');
+                              }}
+                              className={`px-2.5 py-1 rounded text-xs inline-flex items-center gap-1 cursor-pointer border ${
+                                hasDenied ? 'bg-red-600 text-white border-red-600 font-semibold' : 'border-red-400 text-red-500'
+                              }`}
+                            >
+                              {hasDenied ? 'Denied' : 'Deny'}
+                            </button>
+                          </div>
+                        )}
+                        {r.reply && (
+                          <div className="pl-3 border-l border-[#C5A059] text-xs ak-text-muted">
+                            Reply: {r.reply}
+                          </div>
+                        )}
+                      {isSelf && !r.reply && (
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="Reply to recognition..."
+                            value={replyDrafts[r.id] || ''}
+                            onChange={(e) => setReplyDrafts((d) => ({ ...d, [r.id]: e.target.value }))}
+                            className="flex-1 px-2.5 py-1 rounded border border-[var(--ak-border)] bg-transparent text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const txt = replyDrafts[r.id]?.trim();
+                              if (!txt) return;
+                              setRecognitions((prev) =>
+                                prev.map((x) => {
+                                  if (x.id !== r.id) return x;
+                                  const updated = { ...x, reply: txt };
+                                  void syncRecordToFirestore(
+                                    'recognition_record',
+                                    updated.id,
+                                    updated.serviceWords || updated.comment.slice(0, 40),
+                                    updated,
+                                    Boolean(updated.isMock),
+                                    updated.fromUid
+                                  );
+                                  return updated;
+                                })
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded text-xs ak-gold-btn cursor-pointer"
+                          >
+                            Reply
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    );
+                  })}
+                </div>
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider ak-text-muted">
+                    Recognized By {user.displayName} ({givenRecognitions.length})
+                  </h4>
+                  {givenRecognitions.length === 0 ? (
+                    <p className="text-xs ak-text-muted">No outgoing recognitions recorded yet.</p>
+                  ) : (
+                    givenRecognitions.map((r) => (
+                      <div key={r.id} className="p-3 rounded-lg border border-[var(--ak-border)] text-sm space-y-1">
+                        <div className="flex justify-between text-xs font-semibold">
+                          <span>To: {r.toName} ({r.toUin})</span>
+                          <span>{r.karamGenerated} Karam</span>
+                        </div>
+                        <p className="text-xs ak-text-muted">{r.comment}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : tab === 'certificates' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {user.earnedCertificates.length === 0 ? (
+                <p className="text-sm ak-text-muted">No certificates earned yet. Complete lessons or Mastery milestones.</p>
+              ) : (
+                    user.earnedCertificates.map((c) => (
+                  <div key={c.id} className="ak-gold-container rounded-xl p-4 flex gap-3 items-start">
+                    <img src={ASSETS.certificateSeal} alt="Certificate Seal" className="w-14 h-14 rounded-lg object-cover shrink-0" />
+                    <div className="flex-1 min-w-0 space-y-1 text-xs">
+                      <div className="font-cinzel font-bold text-sm">{c.certificateName}</div>
+                      <div>Graduate: {c.studentName} ({c.studentUin})</div>
+                      <div className="font-mono-num">UID: {c.studentUid || user.uid}</div>
+                      <div>Course Author: {c.creatorName}</div>
+                      <div className="font-mono-num">Score: {c.score}% · Graduated: {c.completionDate}</div>
+                      <div className="font-mono-num opacity-75">ID: {c.verificationId}</div>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewCert({ ...c, studentUid: c.studentUid || user.uid })}
+                          className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white text-[#1A1610] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#FAF5E8]"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-[#96722D]" /> Print / Share
+                        </button>
+                        {!c.unlocked && isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => unlockCertificate(c.id, c.certificateName)}
+                            className="px-3 py-1.5 rounded-lg ak-gold-btn inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Award className="w-3.5 h-3.5" /> Unlock Certificate (50 Karam)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {user.notifications.length === 0 ? (
+                <p className="text-sm ak-text-muted">No notifications.</p>
+              ) : (
+                user.notifications.map((n) => (
+                  <div key={n.id} className="p-3 rounded-lg border border-[var(--ak-border)] flex items-start gap-2.5 text-sm">
+                    <Bell className="w-4 h-4 text-[#B89246] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold">{n.title}</div>
+                      <p className="text-xs ak-text-muted">{n.body}</p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      <CertificatePreviewModal
+        certificate={previewCert}
+        fallbackUid={user.uid}
+        onClose={() => setPreviewCert(null)}
+        onToast={showToast}
+      />
+    </div>
+  );
+};

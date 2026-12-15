@@ -1,0 +1,6 @@
+{
+  "name": "Akrmna — Raise Potential",
+  "description": "Global Life Mastery, Karam Economy, Peace Governance, Tree of Knowledge, AGI & Engineering, Healthcare, and Geolocation Platform.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
