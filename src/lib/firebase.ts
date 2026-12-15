@@ -108,6 +108,9 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
     const token = await currentUser.getIdToken();
     headers.set('Authorization', `Bearer ${token}`);
   }
-  return fetch(input, { ...init, headers });
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+  const resolvedInput =
+    typeof input === 'string' && input.startsWith('/api/') && apiBase ? `${apiBase}${input}` : input;
+  return fetch(resolvedInput, { ...init, headers });
 }
 

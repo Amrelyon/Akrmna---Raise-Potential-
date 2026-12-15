@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { authFetch } from '../lib/firebase';
-import { AI_SECTORS, PHYSICAL_ENGINEERING_CATEGORIES } from '../data/seedData';
+import { AI_SECTORS, ASSETS, PHYSICAL_ENGINEERING_CATEGORIES } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -1021,7 +1021,7 @@ export const TechnologyEngineeringView: React.FC = () => {
       category: physForm.category,
       title: physForm.title.trim(),
       description: physForm.description.trim(),
-      imageUrl: physMedia.imageUrl || '/src/assets/images/akrmna_blueprint_hardware_1796983048977.jpg',
+      imageUrl: physMedia.imageUrl || ASSETS.blueprintHardware,
       media:
         physMedia.videoUrl || physMedia.imageUrl || physMedia.documentUrl || physMedia.linkUrl
           ? physMedia
