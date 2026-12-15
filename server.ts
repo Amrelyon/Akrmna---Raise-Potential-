@@ -15,6 +15,8 @@ const __dirname = path.dirname(__filename);
 const PRIMARY_ADMIN_EMAIL = 'amrelyon@gmail.com';
 
 function loadFirebaseProjectId(): string | null {
+  const envPid = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+  if (envPid && envPid !== 'remixed-project-id') return envPid;
   try {
     const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
     if (!fs.existsSync(configPath)) return null;

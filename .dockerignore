@@ -1,0 +1,12 @@
+node_modules
+dist
+build
+coverage
+.git
+.env*
+!.env.example
+firebase-applet-config.json
+.aistudio
+.gmp_cache
+public/assets/aistudio
+*.log
