@@ -16,6 +16,7 @@ import { auth, db, googleProvider, handleFirestoreError, OperationType, testFire
 import {
   ASSETS,
   DEFAULT_ADMIN_CONFIG,
+  DEFAULT_SCHEDULE_META,
   DEFAULT_WEEK_SCHEDULE,
   ECONOMIC_CATEGORIES_22,
   SEED_AI_FUNCTIONS,
@@ -78,6 +79,7 @@ import type {
   PlatformTheme,
   RecognitionRecord,
   SavedBatchPayment,
+  ScheduleMeta,
   UserResumeData,
 } from '../types/akrmna';
 
@@ -180,6 +182,9 @@ interface AkrmnaContextValue {
   notifyTaggedUsers: (taggedUids: string[], sourceTitle: string, previewText: string) => void;
   schedule: DaySchedule[];
   setSchedule: React.Dispatch<React.SetStateAction<DaySchedule[]>>;
+  scheduleMeta: ScheduleMeta;
+  setScheduleMeta: React.Dispatch<React.SetStateAction<ScheduleMeta>>;
+  resetScheduleToDefault: () => void;
   scheduleVersionCount: number;
   setScheduleVersionCount: React.Dispatch<React.SetStateAction<number>>;
   scheduleSubTab: 'schedule' | 'mastery' | 'rooms';
@@ -383,8 +388,16 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [newsFocusId, setNewsFocusId] = useState<string | null>(null);
   const [p2pOrders, _setP2pOrders] = useState<P2PExchangeOrder[]>([]);
   const [schedule, _setSchedule] = useState<DaySchedule[]>(DEFAULT_WEEK_SCHEDULE);
+  const [scheduleMeta, _setScheduleMeta] = useState<ScheduleMeta>(DEFAULT_SCHEDULE_META);
   const [scheduleVersionCount, _setScheduleVersionCount] = useState(1);
   const [scheduleSubTab, setScheduleSubTab] = useState<'schedule' | 'mastery' | 'rooms'>('schedule');
+  const schedulePersistTimerRef = useRef<number | null>(null);
+  const scheduleRef = useRef<DaySchedule[]>(DEFAULT_WEEK_SCHEDULE);
+  const scheduleMetaRef = useRef<ScheduleMeta>(DEFAULT_SCHEDULE_META);
+  const scheduleVersionRef = useRef<number>(1);
+  scheduleRef.current = schedule;
+  scheduleMetaRef.current = scheduleMeta;
+  scheduleVersionRef.current = scheduleVersionCount;
   const [rooms, _setRooms] = useState<GroupRoom[]>(() => (isMockDataDisabledLocally() ? [] : SEED_ROOMS));
   const [selectedRoomId, setSelectedRoomId] = useState<string>(() =>
     isMockDataDisabledLocally() ? '' : SEED_ROOMS[0]?.id || ''
@@ -570,7 +583,69 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setUsers = useGuardedSetter(_setUsers, 'update member records');
   const setMapPins = useGuardedSetter(_setMapPins, 'modify map pins');
   const setNewsPosts = useGuardedSetter(_setNewsPosts, 'participate in the News Feed');
-  const setSchedule = useGuardedSetter(_setSchedule, 'customize your daily schedule');
+  const scheduleCloudSave = useCallback((nextSchedule: DaySchedule[], nextMeta: ScheduleMeta, nextVer: number) => {
+    const fb = firebaseUserRef.current;
+    if (fb) {
+      try {
+        localStorage.setItem(
+          `akrmna_user_schedule_v2_${fb.uid}`,
+          JSON.stringify({ schedule: nextSchedule, scheduleMeta: nextMeta, scheduleVersionCount: nextVer })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      if (fb.emailVerified) {
+        if (schedulePersistTimerRef.current) {
+          window.clearTimeout(schedulePersistTimerRef.current);
+        }
+        schedulePersistTimerRef.current = window.setTimeout(() => {
+          void setDoc(doc(db, 'platform_records', `schedule-${fb.uid}`), {
+            id: `schedule-${fb.uid}`,
+            domain: 'user_schedule',
+            ownerUid: fb.uid,
+            title: 'Personal Life Mastery Schedule',
+            payload: { schedule: nextSchedule, scheduleMeta: nextMeta, scheduleVersionCount: nextVer },
+            isMock: false,
+            updatedAt: new Date().toISOString(),
+          }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `platform_records/schedule-${fb.uid}`));
+        }, 1000);
+      }
+    }
+  }, []);
+
+  const setSchedule: React.Dispatch<React.SetStateAction<DaySchedule[]>> = useCallback(
+    (value) => {
+      if (!requireAuth('customize your daily schedule')) return;
+      _setSchedule((prev) => {
+        const next = typeof value === 'function' ? value(prev) : value;
+        scheduleCloudSave(next, scheduleMetaRef.current, scheduleVersionRef.current);
+        return next;
+      });
+    },
+    [requireAuth, scheduleCloudSave]
+  );
+  const setScheduleMeta: React.Dispatch<React.SetStateAction<ScheduleMeta>> = useCallback(
+    (value) => {
+      if (!requireAuth('edit schedule headers and notes')) return;
+      _setScheduleMeta((prev) => {
+        const next = typeof value === 'function' ? value(prev) : value;
+        scheduleCloudSave(scheduleRef.current, next, scheduleVersionRef.current);
+        return next;
+      });
+    },
+    [requireAuth, scheduleCloudSave]
+  );
+  const resetScheduleToDefault = useCallback(() => {
+    if (!requireAuth('reset your schedule to default')) return;
+    const freshSchedule = DEFAULT_WEEK_SCHEDULE.map((d) => ({
+      ...d,
+      blocks: d.blocks.map((b) => ({ ...b, weeklyPlans: b.weeklyPlans ? { ...b.weeklyPlans } : undefined })),
+    }));
+    const freshMeta = { ...DEFAULT_SCHEDULE_META };
+    _setSchedule(freshSchedule);
+    _setScheduleMeta(freshMeta);
+    scheduleCloudSave(freshSchedule, freshMeta, scheduleVersionRef.current);
+  }, [requireAuth, scheduleCloudSave]);
   const setScheduleVersionCount = useGuardedSetter(_setScheduleVersionCount, 'customize your daily schedule');
   const setRooms = useGuardedSetter(_setRooms, 'participate in Rooms');
   const setPeaceRecords = useGuardedSetter(_setPeaceRecords, 'participate in The Peace governance');
@@ -1347,6 +1422,42 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 )
               );
             }
+          }
+        }
+
+        // Load signed-in user's personalized schedule from Firestore or local cache
+        const schedSnap = await getDoc(doc(db, 'platform_records', `schedule-${uid}`)).catch(() => null);
+        let appliedSched = false;
+        if (schedSnap && schedSnap.exists()) {
+          const sp = schedSnap.data()?.payload as
+            | { schedule?: DaySchedule[]; scheduleMeta?: Partial<ScheduleMeta>; scheduleVersionCount?: number }
+            | undefined;
+          if (sp && Array.isArray(sp.schedule) && sp.schedule.length > 0) {
+            _setSchedule(sp.schedule);
+            if (sp.scheduleMeta) _setScheduleMeta((prev) => ({ ...prev, ...sp.scheduleMeta }));
+            if (typeof sp.scheduleVersionCount === 'number') _setScheduleVersionCount(sp.scheduleVersionCount);
+            appliedSched = true;
+          }
+        }
+        if (!appliedSched) {
+          try {
+            const rawLocalSched = localStorage.getItem(`akrmna_user_schedule_v2_${uid}`);
+            if (rawLocalSched) {
+              const parsedLocal = JSON.parse(rawLocalSched) as {
+                schedule?: DaySchedule[];
+                scheduleMeta?: Partial<ScheduleMeta>;
+                scheduleVersionCount?: number;
+              };
+              if (Array.isArray(parsedLocal.schedule) && parsedLocal.schedule.length > 0) {
+                _setSchedule(parsedLocal.schedule);
+                if (parsedLocal.scheduleMeta) _setScheduleMeta((prev) => ({ ...prev, ...parsedLocal.scheduleMeta }));
+                if (typeof parsedLocal.scheduleVersionCount === 'number') {
+                  _setScheduleVersionCount(parsedLocal.scheduleVersionCount);
+                }
+              }
+            }
+          } catch {
+            // ignore storage errors
           }
         }
       } catch (err) {
@@ -3330,6 +3441,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         notifyTaggedUsers,
         schedule,
         setSchedule,
+        scheduleMeta,
+        setScheduleMeta,
+        resetScheduleToDefault,
         scheduleVersionCount,
         setScheduleVersionCount,
         scheduleSubTab,

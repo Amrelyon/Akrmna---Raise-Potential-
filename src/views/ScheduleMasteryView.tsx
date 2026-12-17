@@ -1,23 +1,49 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
   Award,
+  CalendarDays,
   CheckCircle2,
   Clock,
   Download,
   MapPin,
   Mic,
+  Pencil,
   Plus,
   Printer,
+  RotateCcw,
   Send,
   Shield,
+  Trash2,
   Users,
   Video,
   Vote,
+  X,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
-import { COMPLETE_LIFE_TIERS, DEFAULT_WEEK_SCHEDULE, MASTERY_CATEGORIES_8, TIME_BLOCKS } from '../data/seedData';
-import type { AreaScope, CertificateRecord, DaySchedule, GroupRoom, MediaAttachment } from '../types/akrmna';
+import {
+  COMPLETE_LIFE_TIERS,
+  DEFAULT_WEEK_SCHEDULE,
+  MASTERY_CATEGORIES_8,
+} from '../data/seedData';
+import {
+  adjustBlockTiming,
+  cloneSchedule,
+  formatCycleRange,
+  getBlockTimingBounds,
+  getBlockWeekPlan,
+  getWeekOfMonthInfo,
+  hasAnyWeekPlans,
+  insertBlockWithAutoTiming,
+  removeBlockWithAutoTiming,
+  resolveBlockHoursRange,
+  switchBlocksWithAutoTiming,
+  TIMELINE_HOUR_OPTIONS,
+  type WeekPlanKey,
+} from '../lib/scheduleUtils';
+import type { AreaScope, CertificateRecord, DaySchedule, GroupRoom, MediaAttachment, ScheduleBlock } from '../types/akrmna';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -27,6 +53,9 @@ export const ScheduleMasteryView: React.FC = () => {
   const {
     schedule,
     setSchedule,
+    scheduleMeta,
+    setScheduleMeta,
+    resetScheduleToDefault,
     scheduleVersionCount,
     setScheduleVersionCount,
     scheduleSubTab: subTab,
@@ -47,13 +76,103 @@ export const ScheduleMasteryView: React.FC = () => {
   } = useAkrmna();
 
   const [expandAllDays, setExpandAllDays] = useState(false);
-  const [editingBlock, setEditingBlock] = useState<{ dayIdx: number; blockIdx: number; text: string } | null>(null);
   const [exportFormat, setExportFormat] = useState<'desktop' | 'mobile'>('desktop');
-  const [savedSnapshot, setSavedSnapshot] = useState<DaySchedule[]>(() =>
-    DEFAULT_WEEK_SCHEDULE.map((d) => ({ ...d, blocks: d.blocks.map((b) => ({ ...b })) }))
-  );
+  const [savedSnapshot, setSavedSnapshot] = useState<DaySchedule[]>(() => cloneSchedule(DEFAULT_WEEK_SCHEDULE));
   const [isCustomizedSinceDefault, setIsCustomizedSinceDefault] = useState(false);
   const [previewCert, setPreviewCert] = useState<CertificateRecord | null>(null);
+
+  useEffect(() => {
+    if (!isCustomizedSinceDefault) {
+      setSavedSnapshot(cloneSchedule(schedule));
+    }
+  }, [schedule, isCustomizedSinceDefault]);
+
+  // Live Today's Plan state (day of week + week of month)
+  const todayInfo = useMemo(() => getWeekOfMonthInfo(new Date()), []);
+  const [todayPreviewWeekKey, setTodayPreviewWeekKey] = useState<WeekPlanKey | 'auto'>('auto');
+  const [todayPreviewDayIdx, setTodayPreviewDayIdx] = useState<number | 'auto'>('auto');
+  const activeTodayWeekKey: WeekPlanKey = todayPreviewWeekKey === 'auto' ? todayInfo.weekKey : todayPreviewWeekKey;
+  const activeTodayWeekLabel =
+    activeTodayWeekKey === 'week1'
+      ? '1st Week'
+      : activeTodayWeekKey === 'week2'
+        ? '2nd Week'
+        : activeTodayWeekKey === 'week3'
+          ? '3rd Week'
+          : '4th Week';
+  const resolvedTodayDayIdx =
+    todayPreviewDayIdx === 'auto' ? todayInfo.dayIndex : Math.min(schedule.length - 1, Math.max(0, todayPreviewDayIdx));
+  const todayDaySchedule = schedule[resolvedTodayDayIdx] || schedule[0];
+
+  // Editable Header / Notes / Day Names
+  const [editingHeaderMeta, setEditingHeaderMeta] = useState(false);
+  const [metaDraft, setMetaDraft] = useState(scheduleMeta);
+  useEffect(() => {
+    setMetaDraft(scheduleMeta);
+  }, [scheduleMeta]);
+
+  const [editingDayCol, setEditingDayCol] = useState<{
+    kind: 'workdays_group' | 'day';
+    dayIdx: number;
+    dayName: string;
+    isWorkday: boolean;
+  } | null>(null);
+
+  // Quick Swap bar state
+  const [showQuickSwap, setShowQuickSwap] = useState(false);
+  const [quickSwapA, setQuickSwapA] = useState(1);
+  const [quickSwapB, setQuickSwapB] = useState(4);
+  const [quickSwapScope, setQuickSwapScope] = useState<'workdays' | 'all'>('all');
+  const [quickSwapMode, setQuickSwapMode] = useState<'swap_slots' | 'keep_durations_reflow'>('swap_slots');
+
+  // Add Block Panel state
+  const [showAddBlockPanel, setShowAddBlockPanel] = useState(false);
+  const [newBlockForm, setNewBlockForm] = useState<{
+    targetScope: 'workdays' | 'all' | 'single';
+    dayIdx: number;
+    insertAfterIdx: number;
+    activity: string;
+    category: string;
+    hours: number;
+    showWeekPlans: boolean;
+    week1: string;
+    week2: string;
+    week3: string;
+    week4: string;
+  }>({
+    targetScope: 'workdays',
+    dayIdx: 0,
+    insertAfterIdx: 2,
+    activity: '',
+    category: 'Service',
+    hours: 1.5,
+    showWeekPlans: false,
+    week1: '',
+    week2: '',
+    week3: '',
+    week4: '',
+  });
+
+  // Comprehensive Block Editor state
+  const [editingBlock, setEditingBlock] = useState<{
+    dayIdx: number;
+    blockIdx: number;
+    applyScope: 'single' | 'workdays' | 'all';
+    activity: string;
+    category: string;
+    timeLabel: string;
+    startHour: number;
+    endHour: number;
+    hours: number;
+    autoRippleTiming: boolean;
+    showWeekPlans: boolean;
+    week1: string;
+    week2: string;
+    week3: string;
+    week4: string;
+    switchTargetIdx: number;
+    switchMode: 'swap_slots' | 'keep_durations_reflow';
+  } | null>(null);
 
   // Room states
   const [roomAreaFilter, setRoomAreaFilter] = useState<'All' | AreaScope>('All');
@@ -98,41 +217,234 @@ export const ScheduleMasteryView: React.FC = () => {
     return () => window.clearInterval(id);
   }, [activeJoinedRoomId]);
 
-  const swapBlocks2And5 = () => {
-    setSchedule((prev) =>
-      prev.map((d) => {
-        const nextBlocks = [...d.blocks];
-        const b1 = { ...nextBlocks[1], blockIndex: 4, timeLabel: TIME_BLOCKS[4] };
-        const b4 = { ...nextBlocks[4], blockIndex: 1, timeLabel: TIME_BLOCKS[1] };
-        nextBlocks[1] = b4;
-        nextBlocks[4] = b1;
-        return { ...d, blocks: nextBlocks };
-      })
-    );
-    setIsCustomizedSinceDefault(true);
-    showToast('Swapped Block 2 (9 AM–1 PM) and Block 5 (8 PM–12 AM) across schedule.', 'success');
+  const matchesTargetScope = (
+    day: DaySchedule,
+    di: number,
+    scope: 'single' | 'workdays' | 'all',
+    targetDayIdx: number
+  ) => {
+    if (scope === 'all') return true;
+    if (scope === 'workdays') return day.isWorkday;
+    return di === targetDayIdx;
+  };
+
+  const openBlockEditor = (
+    dayIdx: number,
+    blockIdx: number,
+    preferredScope?: 'single' | 'workdays' | 'all'
+  ) => {
+    const day = schedule[dayIdx];
+    const blk = day?.blocks[blockIdx];
+    if (!day || !blk) return;
+    const bounds = getBlockTimingBounds(day.blocks);
+    const bBound = bounds[blockIdx] || resolveBlockHoursRange(blk);
+    const defaultScope: 'single' | 'workdays' | 'all' =
+      preferredScope || (!expandAllDays && day.isWorkday ? 'workdays' : 'single');
+    const fallbackSwitch = blockIdx === 0 ? Math.min(1, day.blocks.length - 1) : 0;
+
+    setEditingBlock({
+      dayIdx,
+      blockIdx,
+      applyScope: defaultScope,
+      activity: blk.activity,
+      category: blk.category,
+      timeLabel: blk.timeLabel || formatCycleRange(bBound.startHour, bBound.endHour),
+      startHour: bBound.startHour,
+      endHour: bBound.endHour,
+      hours: blk.hours || bBound.duration,
+      autoRippleTiming: true,
+      showWeekPlans: hasAnyWeekPlans(blk),
+      week1: blk.weeklyPlans?.week1 || '',
+      week2: blk.weeklyPlans?.week2 || '',
+      week3: blk.weeklyPlans?.week3 || '',
+      week4: blk.weeklyPlans?.week4 || '',
+      switchTargetIdx: fallbackSwitch,
+      switchMode: 'swap_slots',
+    });
   };
 
   const saveBlockEdit = () => {
     if (!editingBlock) return;
+    const wp = {
+      week1: editingBlock.week1.trim() || undefined,
+      week2: editingBlock.week2.trim() || undefined,
+      week3: editingBlock.week3.trim() || undefined,
+      week4: editingBlock.week4.trim() || undefined,
+    };
+    const hasWp = Boolean(wp.week1 || wp.week2 || wp.week3 || wp.week4);
+
     setSchedule((prev) =>
       prev.map((d, di) => {
-        if (editingBlock.dayIdx === 0 && d.isWorkday) {
-          const nb = [...d.blocks];
-          nb[editingBlock.blockIdx] = { ...nb[editingBlock.blockIdx], activity: editingBlock.text };
-          return { ...d, blocks: nb };
+        if (!matchesTargetScope(d, di, editingBlock.applyScope, editingBlock.dayIdx)) {
+          return d;
         }
-        if (di === editingBlock.dayIdx) {
-          const nb = [...d.blocks];
-          nb[editingBlock.blockIdx] = { ...nb[editingBlock.blockIdx], activity: editingBlock.text };
-          return { ...d, blocks: nb };
-        }
-        return d;
+        if (editingBlock.blockIdx >= d.blocks.length) return d;
+
+        const withText = d.blocks.map((b, bi) =>
+          bi === editingBlock.blockIdx
+            ? {
+                ...b,
+                activity: editingBlock.activity.trim() || b.activity,
+                category: editingBlock.category.trim() || 'General',
+                weeklyPlans: hasWp ? wp : undefined,
+              }
+            : b
+        );
+        const withTiming = adjustBlockTiming(
+          withText,
+          editingBlock.blockIdx,
+          editingBlock.startHour,
+          editingBlock.endHour,
+          {
+            customTimeLabel: editingBlock.timeLabel,
+            customHours: editingBlock.hours,
+            autoRipple: editingBlock.autoRippleTiming,
+          }
+        );
+        return { ...d, blocks: withTiming };
       })
     );
     setEditingBlock(null);
     setIsCustomizedSinceDefault(true);
-    showToast('Schedule block updated.', 'success');
+    showToast('Schedule block & timings saved.', 'success');
+  };
+
+  const handleQuickSwapExecute = (
+    idxA: number,
+    idxB: number,
+    scope: 'single' | 'workdays' | 'all',
+    targetDayIdx: number,
+    mode: 'swap_slots' | 'keep_durations_reflow'
+  ) => {
+    if (idxA === idxB) {
+      showToast('Select two different blocks to switch.', 'info');
+      return;
+    }
+    setSchedule((prev) =>
+      prev.map((d, di) => {
+        if (!matchesTargetScope(d, di, scope, targetDayIdx)) return d;
+        if (idxA >= d.blocks.length || idxB >= d.blocks.length) return d;
+        return {
+          ...d,
+          blocks: switchBlocksWithAutoTiming(d.blocks, idxA, idxB, mode),
+        };
+      })
+    );
+    setIsCustomizedSinceDefault(true);
+    showToast(
+      `Switched Block ${idxA + 1} & Block ${idxB + 1} and adjusted timings automatically.`,
+      'success'
+    );
+  };
+
+  const handleAddBlockSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const hasWp = Boolean(
+      newBlockForm.week1.trim() ||
+        newBlockForm.week2.trim() ||
+        newBlockForm.week3.trim() ||
+        newBlockForm.week4.trim()
+    );
+    const weeklyPlans = hasWp
+      ? {
+          week1: newBlockForm.week1.trim() || undefined,
+          week2: newBlockForm.week2.trim() || undefined,
+          week3: newBlockForm.week3.trim() || undefined,
+          week4: newBlockForm.week4.trim() || undefined,
+        }
+      : undefined;
+
+    setSchedule((prev) =>
+      prev.map((d, di) => {
+        if (!matchesTargetScope(d, di, newBlockForm.targetScope, newBlockForm.dayIdx)) {
+          return d;
+        }
+        return {
+          ...d,
+          blocks: insertBlockWithAutoTiming(d.blocks, newBlockForm.insertAfterIdx, {
+            activity: newBlockForm.activity,
+            category: newBlockForm.category,
+            hours: newBlockForm.hours,
+            weeklyPlans,
+          }),
+        };
+      })
+    );
+    setShowAddBlockPanel(false);
+    setNewBlockForm((prev) => ({
+      ...prev,
+      activity: '',
+      week1: '',
+      week2: '',
+      week3: '',
+      week4: '',
+    }));
+    setIsCustomizedSinceDefault(true);
+    showToast('Added new block and automatically adjusted day timings.', 'success');
+  };
+
+  const handleRemoveBlock = (
+    dayIdx: number,
+    blockIdx: number,
+    scope: 'single' | 'workdays' | 'all',
+    strategy: 'absorb_gap' | 'shift_up' = 'absorb_gap'
+  ) => {
+    const targetDay = schedule[dayIdx];
+    if (!targetDay || targetDay.blocks.length <= 1) {
+      showToast('A day must keep at least 1 schedule block.', 'error');
+      return;
+    }
+    setSchedule((prev) =>
+      prev.map((d, di) => {
+        if (!matchesTargetScope(d, di, scope, dayIdx)) return d;
+        if (d.blocks.length <= 1 || blockIdx >= d.blocks.length) return d;
+        return {
+          ...d,
+          blocks: removeBlockWithAutoTiming(d.blocks, blockIdx, strategy),
+        };
+      })
+    );
+    setEditingBlock(null);
+    setIsCustomizedSinceDefault(true);
+    showToast('Block removed and surrounding timings adjusted automatically.', 'success');
+  };
+
+  const saveDayHeaderEdit = () => {
+    if (!editingDayCol) return;
+    if (editingDayCol.kind === 'workdays_group') {
+      setScheduleMeta((prev) => ({
+        ...prev,
+        workdaysGroupLabel: editingDayCol.dayName.trim() || prev.workdaysGroupLabel,
+      }));
+    } else {
+      setSchedule((prev) =>
+        prev.map((d, di) =>
+          di === editingDayCol.dayIdx
+            ? {
+                ...d,
+                day: editingDayCol.dayName.trim() || d.day,
+                isWorkday: editingDayCol.isWorkday,
+              }
+            : d
+        )
+      );
+    }
+    setEditingDayCol(null);
+    setIsCustomizedSinceDefault(true);
+    showToast('Day header updated.', 'success');
+  };
+
+  const saveHeaderMetaEdit = () => {
+    setScheduleMeta({
+      pageTitle: metaDraft.pageTitle.trim() || scheduleMeta.pageTitle,
+      pageSubtitle: metaDraft.pageSubtitle.trim() || scheduleMeta.pageSubtitle,
+      controlsTitle: metaDraft.controlsTitle.trim() || scheduleMeta.controlsTitle,
+      mealNote: metaDraft.mealNote.trim() || scheduleMeta.mealNote,
+      workdaysGroupLabel: metaDraft.workdaysGroupLabel.trim() || scheduleMeta.workdaysGroupLabel,
+      todayPlanTitle: metaDraft.todayPlanTitle.trim() || scheduleMeta.todayPlanTitle,
+    });
+    setEditingHeaderMeta(false);
+    showToast('Schedule header & notes updated.', 'success');
   };
 
   const exportScheduleImage = async (isFreeDefaultOrPrevious: boolean) => {
@@ -146,58 +458,71 @@ export const ScheduleMasteryView: React.FC = () => {
       });
       if (!ok) return;
       setScheduleVersionCount((v) => v + 1);
-      setSavedSnapshot(schedule.map((d) => ({ ...d, blocks: d.blocks.map((b) => ({ ...b })) })));
+      setSavedSnapshot(cloneSchedule(schedule));
       setIsCustomizedSinceDefault(false);
     }
 
     const sourceSchedule = isFreeDefaultOrPrevious ? savedSnapshot : schedule;
+    const colData = [
+      { title: scheduleMeta.workdaysGroupLabel, blocks: sourceSchedule[0]?.blocks || [] },
+      { title: sourceSchedule[5]?.day || 'Friday Vacation', blocks: sourceSchedule[5]?.blocks || [] },
+      { title: sourceSchedule[6]?.day || 'Saturday Vacation', blocks: sourceSchedule[6]?.blocks || [] },
+    ];
+    const maxBlocksInCol = Math.max(7, ...colData.map((c) => c.blocks.length));
+
     const canvas = document.createElement('canvas');
     const isMobile = exportFormat === 'mobile';
     canvas.width = isMobile ? 900 : 1600;
-    canvas.height = isMobile ? 1600 : 900;
+    canvas.height = isMobile ? Math.max(1700, 340 + colData.length * (64 + maxBlocksInCol * 68)) : Math.max(960, 220 + maxBlocksInCol * 108);
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.fillStyle = '#F5EFE1';
-      ctx.fillRect(24, 24, canvas.width - 48, 96);
+      ctx.fillRect(24, 24, canvas.width - 48, 102);
       ctx.strokeStyle = '#B89246';
       ctx.lineWidth = 3;
-      ctx.strokeRect(24, 24, canvas.width - 48, 96);
+      ctx.strokeRect(24, 24, canvas.width - 48, 102);
 
       ctx.fillStyle = '#1A1610';
-      ctx.font = 'bold 34px Georgia, serif';
-      ctx.fillText(`AKRMNA — COMPLETE LIFE SCHEDULE (${exportFormat.toUpperCase()})`, 48, 76);
-      ctx.font = '18px sans-serif';
-      ctx.fillText(`${currentUser.displayName} (${currentUser.uin}) · All meals: 1 fist protein + 1 fist carbs`, 48, 106);
+      ctx.font = 'bold 30px Georgia, serif';
+      ctx.fillText(`AKRMNA — ${scheduleMeta.pageTitle.toUpperCase()} (${exportFormat.toUpperCase()})`, 48, 72);
+      ctx.font = '16px sans-serif';
+      ctx.fillText(
+        `${currentUser.displayName} (${currentUser.uin}) · ${todayInfo.ordinal} Focus · ${scheduleMeta.mealNote.slice(0, 82)}`,
+        48,
+        106
+      );
 
       const cols = isMobile ? 1 : 3;
-      const colData = [
-        { title: 'Sunday – Thursday (Working Days)', blocks: sourceSchedule[0].blocks },
-        { title: sourceSchedule[5].day, blocks: sourceSchedule[5].blocks },
-        { title: sourceSchedule[6].day, blocks: sourceSchedule[6].blocks },
-      ];
-      const startY = 150;
+      const startY = 148;
       const colW = (canvas.width - 72) / cols;
       colData.forEach((col, ci) => {
         const x = 24 + (isMobile ? 0 : ci * (colW + 12));
-        const baseY = isMobile ? startY + ci * 460 : startY;
+        const colSectionH = 56 + maxBlocksInCol * (isMobile ? 64 : 104);
+        const baseY = isMobile ? startY + ci * (colSectionH + 22) : startY;
         ctx.fillStyle = '#F5EFE1';
         ctx.fillRect(x, baseY, colW, 44);
         ctx.fillStyle = '#1A1610';
-        ctx.font = 'bold 20px sans-serif';
-        ctx.fillText(col.title, x + 12, baseY + 28);
+        ctx.font = 'bold 18px sans-serif';
+        ctx.fillText(col.title.slice(0, 42), x + 12, baseY + 28);
         col.blocks.forEach((b, bi) => {
-          const y = baseY + 54 + bi * (isMobile ? 64 : 108);
+          const cardH = isMobile ? 56 : 94;
+          const y = baseY + 52 + bi * (cardH + 8);
           ctx.strokeStyle = '#C5A059';
           ctx.lineWidth = 1;
-          ctx.strokeRect(x, y, colW, isMobile ? 56 : 98);
+          ctx.strokeRect(x, y, colW, cardH);
           ctx.fillStyle = '#96722D';
-          ctx.font = 'bold 14px monospace';
-          ctx.fillText(b.timeLabel, x + 10, y + 20);
+          ctx.font = 'bold 13px monospace';
+          ctx.fillText(`${b.timeLabel} (${b.hours}h · ${b.category})`, x + 10, y + 20);
           ctx.fillStyle = '#111111';
-          ctx.font = '14px sans-serif';
-          ctx.fillText(b.activity.slice(0, isMobile ? 75 : 52), x + 10, y + 44);
+          ctx.font = '13px sans-serif';
+          const wpText = getBlockWeekPlan(b, activeTodayWeekKey);
+          const displayLine = wpText ? `${b.activity} [${todayInfo.ordinal}: ${wpText}]` : b.activity;
+          ctx.fillText(displayLine.slice(0, isMobile ? 84 : 58), x + 10, y + 44);
+          if (!isMobile && displayLine.length > 58) {
+            ctx.fillText(displayLine.slice(58, 114), x + 10, y + 66);
+          }
         });
       });
 
@@ -371,14 +696,35 @@ export const ScheduleMasteryView: React.FC = () => {
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ak-border)] pb-4">
-        <div>
-          <h1 className="font-cinzel font-bold text-2xl sm:text-3xl">Life Mastery Schedule & Group Rooms</h1>
-          <p className="text-sm ak-text-muted">
-            Hours = Experience · Activities = Practice · Groups = Cooperation · Score = Progress · Certificate = Mastery Level
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ak-border)] pb-4">
+        <div className="flex-1 min-w-[240px]">
+          <div className="flex items-start gap-2">
+            <h1
+              onClick={() => subTab === 'schedule' && setEditingHeaderMeta((v) => !v)}
+              className="font-cinzel font-bold text-2xl sm:text-3xl cursor-pointer hover:text-[#B89246] transition-colors"
+              title="Click to edit title & notes"
+            >
+              {scheduleMeta.pageTitle}
+            </h1>
+            {subTab === 'schedule' && (
+              <button
+                type="button"
+                onClick={() => setEditingHeaderMeta((v) => !v)}
+                className="no-print mt-1 p-1.5 rounded-lg border border-[var(--ak-border)] hover:border-[#C5A059] text-xs cursor-pointer"
+                title="Edit schedule title, subtitle & notes"
+              >
+                <Pencil className="w-3.5 h-3.5 text-[#B89246]" />
+              </button>
+            )}
+          </div>
+          <p
+            onClick={() => subTab === 'schedule' && setEditingHeaderMeta((v) => !v)}
+            className="text-sm ak-text-muted cursor-pointer"
+          >
+            {scheduleMeta.pageSubtitle}
           </p>
         </div>
-        <div className="flex items-center gap-1.5 p-1 rounded-xl border border-[var(--ak-border)] text-xs font-semibold">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl border border-[var(--ak-border)] text-xs font-semibold">
           {[
             { id: 'schedule', label: '1. The Schedule' },
             { id: 'mastery', label: 'Mastery & Certificates' },
@@ -396,144 +742,1309 @@ export const ScheduleMasteryView: React.FC = () => {
         </div>
       </div>
 
-      {subTab === 'schedule' && (
-        <div className="space-y-4">
-          <div className="no-print ak-gold-container-soft rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="space-y-1">
-              <div className="font-bold text-sm">Schedule Controls & Image Export</div>
-              <div>Every meal includes 1 fist of protein + 1 fist of carbs with any drink.</div>
+      {subTab === 'schedule' && (() => {
+        const visibleColumns = !expandAllDays
+          ? [
+              {
+                key: 'workdays',
+                dayIdx: 0,
+                day: schedule[0],
+                headerLabel: scheduleMeta.workdaysGroupLabel,
+                isGroupedWorkdays: true,
+              },
+              {
+                key: 'day-5',
+                dayIdx: 5,
+                day: schedule[5],
+                headerLabel: schedule[5]?.day || 'Friday Vacation',
+                isGroupedWorkdays: false,
+              },
+              {
+                key: 'day-6',
+                dayIdx: 6,
+                day: schedule[6],
+                headerLabel: schedule[6]?.day || 'Saturday Vacation',
+                isGroupedWorkdays: false,
+              },
+            ].filter((c) => Boolean(c.day))
+          : schedule.map((d, di) => ({
+              key: `day-${di}-${d.day}`,
+              dayIdx: di,
+              day: d,
+              headerLabel: d.day,
+              isGroupedWorkdays: false,
+            }));
+
+        const maxBlockRows = Math.max(1, ...visibleColumns.map((c) => c.day.blocks.length));
+        const referenceBlocks = schedule[0]?.blocks || [];
+        const todayBounds = todayDaySchedule ? getBlockTimingBounds(todayDaySchedule.blocks) : [];
+
+        return (
+          <div className="space-y-4">
+            {/* Inline All-Text Header & Notes Editor */}
+            {editingHeaderMeta && (
+              <div className="no-print ak-gold-container rounded-xl p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-bold text-sm">Edit All Schedule Titles, Headers &amp; Notes</div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingHeaderMeta(false)}
+                    className="p-1 rounded hover:bg-black/5 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold mb-1">Page Title</label>
+                    <input
+                      type="text"
+                      value={metaDraft.pageTitle}
+                      onChange={(e) => setMetaDraft((m) => ({ ...m, pageTitle: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Today&apos;s Plan Section Title</label>
+                    <input
+                      type="text"
+                      value={metaDraft.todayPlanTitle}
+                      onChange={(e) => setMetaDraft((m) => ({ ...m, todayPlanTitle: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold mb-1">Page Subtitle</label>
+                    <input
+                      type="text"
+                      value={metaDraft.pageSubtitle}
+                      onChange={(e) => setMetaDraft((m) => ({ ...m, pageSubtitle: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Controls Section Title</label>
+                    <input
+                      type="text"
+                      value={metaDraft.controlsTitle}
+                      onChange={(e) => setMetaDraft((m) => ({ ...m, controlsTitle: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Grouped Workdays Header Label</label>
+                    <input
+                      type="text"
+                      value={metaDraft.workdaysGroupLabel}
+                      onChange={(e) => setMetaDraft((m) => ({ ...m, workdaysGroupLabel: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold mb-1">Meal &amp; Schedule Note</label>
+                    <textarea
+                      rows={2}
+                      value={metaDraft.mealNote}
+                      onChange={(e) => setMetaDraft((m) => ({ ...m, mealNote: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingHeaderMeta(false)}
+                    className="px-3 py-1.5 rounded-lg border border-[#C5A059] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={saveHeaderMetaEdit}
+                    className="px-4 py-1.5 rounded-lg ak-gold-btn font-semibold cursor-pointer"
+                  >
+                    Save Titles &amp; Notes
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* TOP BANNER: Today's Plan as per Day of the Week & Week of the Month */}
+            {todayDaySchedule && (
+              <div className="ak-gold-container rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CalendarDays className="w-5 h-5 text-[#96722D]" />
+                      <h2
+                        onClick={() => setEditingHeaderMeta(true)}
+                        className="font-cinzel font-bold text-lg sm:text-xl cursor-pointer hover:underline"
+                        title="Click to edit heading"
+                      >
+                        {scheduleMeta.todayPlanTitle}: {todayDaySchedule.day} · {activeTodayWeekLabel} of Month
+                      </h2>
+                    </div>
+                    <p className="text-xs ak-container-muted">
+                      Live Date: <strong>{todayInfo.dateLabel}</strong> · Current Cycle Week:{' '}
+                      <strong>{todayInfo.ordinal}</strong> ({todayDaySchedule.isWorkday ? 'Working Day' : 'Vacation Day'})
+                    </p>
+                  </div>
+
+                  {/* Week & Day Switcher (Defaults to actual Today & actual Week of Month) */}
+                  <div className="no-print flex flex-wrap items-center gap-1.5 text-xs">
+                    <select
+                      aria-label="Preview Day for Today's Plan"
+                      value={todayPreviewDayIdx}
+                      onChange={(e) =>
+                        setTodayPreviewDayIdx(e.target.value === 'auto' ? 'auto' : Number(e.target.value))
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-neutral-900 font-semibold"
+                    >
+                      <option value="auto">Today ({schedule[todayInfo.dayIndex]?.day || todayInfo.weekdayName})</option>
+                      {schedule.map((d, di) => (
+                        <option key={d.day} value={di}>
+                          {d.day}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex flex-wrap items-center rounded-lg border border-[#C5A059] bg-white/80 p-0.5">
+                      {(
+                        [
+                          { id: 'auto', label: `Live (${todayInfo.ordinal.replace(' Week', 'W')})` },
+                          { id: 'week1', label: '1st Wk' },
+                          { id: 'week2', label: '2nd Wk' },
+                          { id: 'week3', label: '3rd Wk' },
+                          { id: 'week4', label: '4th Wk' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTodayPreviewWeekKey(opt.id)}
+                          className={`px-2 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                            todayPreviewWeekKey === opt.id
+                              ? 'ak-gold-btn'
+                              : 'text-neutral-800 hover:bg-[#C5A059]/15'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {todayDaySchedule.blocks.map((blk, bi) => {
+                    const bound = todayBounds[bi] || resolveBlockHoursRange(blk);
+                    const isActiveNow =
+                      todayPreviewDayIdx === 'auto' &&
+                      todayInfo.cycleHourNow >= bound.startHour &&
+                      todayInfo.cycleHourNow < bound.endHour;
+                    const activeWeekFocus = getBlockWeekPlan(blk, activeTodayWeekKey);
+
+                    return (
+                      <div
+                        key={blk.id || `${resolvedTodayDayIdx}-${bi}`}
+                        onClick={() =>
+                          openBlockEditor(
+                            resolvedTodayDayIdx,
+                            bi,
+                            !expandAllDays && todayDaySchedule.isWorkday ? 'workdays' : 'single'
+                          )
+                        }
+                        className={`rounded-xl p-3 border transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+                          isActiveNow
+                            ? 'bg-white text-[#1A1610] border-[#96722D] ring-2 ring-[#C5A059] shadow-sm'
+                            : 'bg-white/80 text-[#1A1610] border-[#C5A059]/60 hover:border-[#96722D]'
+                        }`}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                            <span className="font-mono-num font-bold text-[#96722D]">
+                              {bi + 1}. {blk.timeLabel}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {isActiveNow && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold uppercase text-[9px]">
+                                  Now
+                                </span>
+                              )}
+                              <span className="font-semibold opacity-75">{blk.hours}h</span>
+                            </div>
+                          </div>
+                          <div className="text-[11px] font-bold text-[#B89246] uppercase tracking-wide">
+                            {blk.category}
+                          </div>
+                          <div className="text-xs leading-snug font-medium">{blk.activity}</div>
+                        </div>
+
+                        {activeWeekFocus ? (
+                          <div className="rounded-lg bg-[#F5EFE1] border border-[#C5A059] p-2 text-[11px]">
+                            <span className="font-bold text-[#96722D]">{activeTodayWeekLabel} Plan: </span>
+                            <span className="text-[#1A1610]">{activeWeekFocus}</span>
+                          </div>
+                        ) : (
+                          <div className="text-[10px] opacity-60 flex items-center justify-between pt-1 border-t border-[#C5A059]/25">
+                            <span>Click to edit text, timing, or week plan</span>
+                            <Pencil className="w-3 h-3" />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Controls & Actions Bar */}
+            <div className="no-print ak-gold-container-soft rounded-xl p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 max-w-2xl">
+                  <div
+                    onClick={() => setEditingHeaderMeta(true)}
+                    className="font-bold text-sm inline-flex items-center gap-1.5 cursor-pointer hover:underline"
+                  >
+                    <span>{scheduleMeta.controlsTitle}</span>
+                    <Pencil className="w-3 h-3 text-[#B89246]" />
+                  </div>
+                  <div
+                    onClick={() => setEditingHeaderMeta(true)}
+                    className="cursor-pointer opacity-85"
+                    title="Click to edit schedule note"
+                  >
+                    {scheduleMeta.mealNote}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddBlockPanel((v) => !v);
+                      setShowQuickSwap(false);
+                    }}
+                    className="px-3 py-2 rounded-lg ak-gold-btn inline-flex items-center gap-1.5 cursor-pointer font-semibold"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Block
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQuickSwap((v) => !v);
+                      setShowAddBlockPanel(false);
+                    }}
+                    className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" /> Switch Blocks
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpandAllDays((v) => !v)}
+                    className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold cursor-pointer"
+                  >
+                    {expandAllDays ? 'Group Working Days (Sun–Thu)' : 'Expand All 7 Days'}
+                  </button>
+                  <select
+                    value={exportFormat}
+                    onChange={(e) => setExportFormat(e.target.value as 'desktop' | 'mobile')}
+                    className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 font-medium"
+                  >
+                    <option value="desktop">Desktop Image (16:9)</option>
+                    <option value="mobile">Mobile Image (9:16)</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => exportScheduleImage(true)}
+                    className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download Image
+                  </button>
+                  {isCustomizedSinceDefault && (
+                    <button
+                      type="button"
+                      onClick={() => exportScheduleImage(false)}
+                      className="px-3 py-2 rounded-lg ak-gold-btn inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Save Version (4 Karam)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetScheduleToDefault();
+                      setIsCustomizedSinceDefault(false);
+                      showToast('Restored default 7-block weekly schedule.', 'info');
+                    }}
+                    className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Reset Default
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Block Switcher Bar */}
+              {showQuickSwap && (
+                <div className="pt-3 border-t border-[#C5A059]/40 flex flex-wrap items-end gap-3">
+                  <div>
+                    <label className="block font-semibold mb-1">First Block</label>
+                    <select
+                      value={quickSwapA}
+                      onChange={(e) => setQuickSwapA(Number(e.target.value))}
+                      className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    >
+                      {referenceBlocks.map((b, bi) => (
+                        <option key={b.id || bi} value={bi}>
+                          Block {bi + 1}: {b.timeLabel} — {b.activity.slice(0, 32)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Switch With Block</label>
+                    <select
+                      value={quickSwapB}
+                      onChange={(e) => setQuickSwapB(Number(e.target.value))}
+                      className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    >
+                      {referenceBlocks.map((b, bi) => (
+                        <option key={b.id || bi} value={bi}>
+                          Block {bi + 1}: {b.timeLabel} — {b.activity.slice(0, 32)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Apply To</label>
+                    <select
+                      value={quickSwapScope}
+                      onChange={(e) => setQuickSwapScope(e.target.value as 'workdays' | 'all')}
+                      className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    >
+                      <option value="all">All 7 Days</option>
+                      <option value="workdays">Working Days (Sun–Thu)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Timing Adjustment</label>
+                    <select
+                      value={quickSwapMode}
+                      onChange={(e) => setQuickSwapMode(e.target.value as 'swap_slots' | 'keep_durations_reflow')}
+                      className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    >
+                      <option value="swap_slots">Adopt Target Slot Timings</option>
+                      <option value="keep_durations_reflow">Keep Durations &amp; Reflow All Times</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickSwapExecute(quickSwapA, quickSwapB, quickSwapScope, 0, quickSwapMode)}
+                    className="px-4 py-2 rounded-lg ak-gold-btn font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" /> Switch &amp; Auto-Adjust Timing
+                  </button>
+                </div>
+              )}
+
+              {/* Add Additional Block Panel */}
+              {showAddBlockPanel && (
+                <form
+                  onSubmit={handleAddBlockSubmit}
+                  className="pt-3 border-t border-[#C5A059]/40 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+                >
+                  <div>
+                    <label className="block font-semibold mb-1">Apply New Block To</label>
+                    <select
+                      value={newBlockForm.targetScope}
+                      onChange={(e) =>
+                        setNewBlockForm((f) => ({
+                          ...f,
+                          targetScope: e.target.value as 'workdays' | 'all' | 'single',
+                        }))
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    >
+                      <option value="workdays">Working Days (Sun–Thu)</option>
+                      <option value="all">All 7 Days</option>
+                      <option value="single">Specific Day Only</option>
+                    </select>
+                  </div>
+                  {newBlockForm.targetScope === 'single' && (
+                    <div>
+                      <label className="block font-semibold mb-1">Day</label>
+                      <select
+                        value={newBlockForm.dayIdx}
+                        onChange={(e) =>
+                          setNewBlockForm((f) => ({ ...f, dayIdx: Number(e.target.value) }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                      >
+                        {schedule.map((d, di) => (
+                          <option key={d.day} value={di}>
+                            {d.day}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="block font-semibold mb-1">Insert Position</label>
+                    <select
+                      value={newBlockForm.insertAfterIdx}
+                      onChange={(e) =>
+                        setNewBlockForm((f) => ({ ...f, insertAfterIdx: Number(e.target.value) }))
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    >
+                      <option value={-1}>At Start of Day (6 AM)</option>
+                      {(schedule[newBlockForm.targetScope === 'single' ? newBlockForm.dayIdx : 0]?.blocks || []).map(
+                        (b, bi) => (
+                          <option key={b.id || bi} value={bi}>
+                            After Block {bi + 1} ({b.timeLabel})
+                          </option>
+                        )
+                      )}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Duration (Hours, Auto-Rebalances)</label>
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={8}
+                      step={0.5}
+                      value={newBlockForm.hours}
+                      onChange={(e) =>
+                        setNewBlockForm((f) => ({ ...f, hours: Number(e.target.value) || 1 }))
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold mb-1">Block Activity Text</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Describe activity for this new block..."
+                      value={newBlockForm.activity}
+                      onChange={(e) =>
+                        setNewBlockForm((f) => ({ ...f, activity: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Category</label>
+                    <input
+                      type="text"
+                      list="akrmna-schedule-categories"
+                      value={newBlockForm.category}
+                      onChange={(e) =>
+                        setNewBlockForm((f) => ({ ...f, category: e.target.value }))
+                      }
+                      className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                    />
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewBlockForm((f) => ({ ...f, showWeekPlans: !f.showWeekPlans }))
+                      }
+                      className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold cursor-pointer"
+                    >
+                      {newBlockForm.showWeekPlans ? 'Hide 1st–4th Week' : '+ Optional Week 1–4'}
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-lg ak-gold-btn font-semibold cursor-pointer"
+                    >
+                      Insert &amp; Auto-Time
+                    </button>
+                  </div>
+
+                  {newBlockForm.showWeekPlans && (
+                    <div className="sm:col-span-2 lg:col-span-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+                      <input
+                        type="text"
+                        placeholder="Optional 1st Week Plan..."
+                        value={newBlockForm.week1}
+                        onChange={(e) => setNewBlockForm((f) => ({ ...f, week1: e.target.value }))}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Optional 2nd Week Plan..."
+                        value={newBlockForm.week2}
+                        onChange={(e) => setNewBlockForm((f) => ({ ...f, week2: e.target.value }))}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Optional 3rd Week Plan..."
+                        value={newBlockForm.week3}
+                        onChange={(e) => setNewBlockForm((f) => ({ ...f, week3: e.target.value }))}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Optional 4th Week Plan..."
+                        value={newBlockForm.week4}
+                        onChange={(e) => setNewBlockForm((f) => ({ ...f, week4: e.target.value }))}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                      />
+                    </div>
+                  )}
+                </form>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={swapBlocks2And5}
-                className="px-3 py-2 rounded-lg ak-gold-btn inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <ArrowLeftRight className="w-3.5 h-3.5" /> Swap Block 2 & 5 (Shift Mode)
-              </button>
-              <button
-                type="button"
-                onClick={() => setExpandAllDays((v) => !v)}
-                className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold cursor-pointer"
-              >
-                {expandAllDays ? 'Group Working Days (Sun–Thu)' : 'Expand All 7 Days'}
-              </button>
-              <select
-                value={exportFormat}
-                onChange={(e) => setExportFormat(e.target.value as 'desktop' | 'mobile')}
-                className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 font-medium"
-              >
-                <option value="desktop">Desktop Image (16:9)</option>
-                <option value="mobile">Mobile Image (9:16)</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => exportScheduleImage(true)}
-                className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" /> Default / Previous (Free)
-              </button>
-              {isCustomizedSinceDefault && (
+
+            <datalist id="akrmna-schedule-categories">
+              {MASTERY_CATEGORIES_8.map((c) => (
+                <option key={c.id} value={c.name} />
+              ))}
+            </datalist>
+
+            {/* Day / Column Header Inline Editor */}
+            {editingDayCol && (
+              <div className="no-print ak-gold-container rounded-xl p-4 flex flex-wrap items-center gap-3 text-xs">
+                <span className="font-bold">Edit Day / Column Label:</span>
+                <input
+                  type="text"
+                  value={editingDayCol.dayName}
+                  onChange={(e) =>
+                    setEditingDayCol((dc) => (dc ? { ...dc, dayName: e.target.value } : null))
+                  }
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 text-sm"
+                />
+                {editingDayCol.kind === 'day' && (
+                  <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingDayCol.isWorkday}
+                      onChange={(e) =>
+                        setEditingDayCol((dc) => (dc ? { ...dc, isWorkday: e.target.checked } : null))
+                      }
+                    />
+                    Working Day (Sun–Thu group)
+                  </label>
+                )}
                 <button
                   type="button"
-                  onClick={() => exportScheduleImage(false)}
-                  className="px-3 py-2 rounded-lg ak-gold-btn inline-flex items-center gap-1 cursor-pointer"
+                  onClick={saveDayHeaderEdit}
+                  className="px-4 py-2 rounded-lg ak-gold-btn font-semibold cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" /> Save New Version (4 Karam)
+                  Save Header
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" /> Print
-              </button>
-            </div>
-          </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingDayCol(null)}
+                  className="px-3 py-2 rounded-lg border border-[#C5A059] cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
 
-          {/* Unified Column Schedule (Matching 5 working days in 1 column for crisp mobile & print clarity) */}
-          <div className="overflow-x-auto rounded-xl border border-[var(--ak-border)]">
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr className="ak-gold-container">
-                  <th className="p-3 border-b border-[#C5A059] w-36">Time Block</th>
-                  {!expandAllDays ? (
-                    <>
-                      <th className="p-3 border-b border-[#C5A059]">Sunday – Thursday (5 Working Days)</th>
-                      <th className="p-3 border-b border-[#C5A059]">{schedule[5].day}</th>
-                      <th className="p-3 border-b border-[#C5A059]">{schedule[6].day}</th>
-                    </>
-                  ) : (
-                    schedule.map((d) => (
-                      <th key={d.day} className="p-3 border-b border-[#C5A059] min-w-[200px]">
-                        {d.day}
-                      </th>
-                    ))
+            {/* Comprehensive Block Editor (All Text, Timing, Auto-Ripple, Switch Block, Add/Remove, Week 1-4) */}
+            {editingBlock && schedule[editingBlock.dayIdx] && (
+              <div className="no-print ak-gold-container rounded-2xl p-4 sm:p-5 space-y-4 text-xs border-2 border-[#C5A059]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C5A059]/40 pb-3">
+                  <div>
+                    <div className="font-cinzel font-bold text-base">
+                      Edit Block #{editingBlock.blockIdx + 1} · {schedule[editingBlock.dayIdx].day}
+                    </div>
+                    <div className="ak-container-muted">
+                      Edit all text, adjust timing automatically, add optional 1st–4th week plans, or switch/remove blocks.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="Apply changes scope"
+                      value={editingBlock.applyScope}
+                      onChange={(e) =>
+                        setEditingBlock((eb) =>
+                          eb ? { ...eb, applyScope: e.target.value as 'single' | 'workdays' | 'all' } : null
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-neutral-900 font-semibold"
+                    >
+                      <option value="single">This Day Only ({schedule[editingBlock.dayIdx].day})</option>
+                      <option value="workdays">All Working Days (Sun–Thu)</option>
+                      <option value="all">All 7 Days</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setEditingBlock(null)}
+                      className="p-1.5 rounded-lg border border-[#C5A059] hover:bg-black/5 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Activity Text & Category */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="md:col-span-2">
+                    <label className="block font-semibold mb-1">Block Activity Text</label>
+                    <textarea
+                      rows={3}
+                      value={editingBlock.activity}
+                      onChange={(e) =>
+                        setEditingBlock((eb) => (eb ? { ...eb, activity: e.target.value } : null))
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <div>
+                      <label className="block font-semibold mb-1">Category (Select or Type Custom)</label>
+                      <input
+                        type="text"
+                        list="akrmna-schedule-categories"
+                        value={editingBlock.category}
+                        onChange={(e) =>
+                          setEditingBlock((eb) => (eb ? { ...eb, category: e.target.value } : null))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Custom Time Text</label>
+                      <input
+                        type="text"
+                        value={editingBlock.timeLabel}
+                        onChange={(e) =>
+                          setEditingBlock((eb) => (eb ? { ...eb, timeLabel: e.target.value } : null))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 font-mono-num"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Timing Adjuster (Start, End, Hours, Auto-Ripple) */}
+                <div className="rounded-xl bg-white/75 border border-[#C5A059]/60 p-3 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end text-[#1A1610]">
+                  <div>
+                    <label className="block font-semibold mb-1">Start Time</label>
+                    <select
+                      value={editingBlock.startHour}
+                      onChange={(e) => {
+                        const nextStart = Number(e.target.value);
+                        setEditingBlock((eb) => {
+                          if (!eb) return null;
+                          const nextEnd = Math.max(nextStart + 0.5, eb.endHour);
+                          return {
+                            ...eb,
+                            startHour: nextStart,
+                            endHour: nextEnd,
+                            hours: Number((nextEnd - nextStart).toFixed(2)),
+                            timeLabel: formatCycleRange(nextStart, nextEnd),
+                          };
+                        });
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white"
+                    >
+                      {TIMELINE_HOUR_OPTIONS.slice(0, -1).map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">End Time</label>
+                    <select
+                      value={editingBlock.endHour}
+                      onChange={(e) => {
+                        const nextEnd = Number(e.target.value);
+                        setEditingBlock((eb) => {
+                          if (!eb) return null;
+                          const safeEnd = Math.max(eb.startHour + 0.5, nextEnd);
+                          return {
+                            ...eb,
+                            endHour: safeEnd,
+                            hours: Number((safeEnd - eb.startHour).toFixed(2)),
+                            timeLabel: formatCycleRange(eb.startHour, safeEnd),
+                          };
+                        });
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white"
+                    >
+                      {TIMELINE_HOUR_OPTIONS.filter((opt) => opt.value > editingBlock.startHour).map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Hours</label>
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={24}
+                      step={0.5}
+                      value={editingBlock.hours}
+                      onChange={(e) => {
+                        const h = Math.max(0.5, Number(e.target.value) || 0.5);
+                        setEditingBlock((eb) => {
+                          if (!eb) return null;
+                          const nextEnd = Math.min(30, eb.startHour + h);
+                          return {
+                            ...eb,
+                            hours: h,
+                            endHour: nextEnd,
+                            timeLabel: formatCycleRange(eb.startHour, nextEnd),
+                          };
+                        });
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white font-mono-num"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer pb-2">
+                    <input
+                      type="checkbox"
+                      checked={editingBlock.autoRippleTiming}
+                      onChange={(e) =>
+                        setEditingBlock((eb) => (eb ? { ...eb, autoRippleTiming: e.target.checked } : null))
+                      }
+                    />
+                    Auto-adjust neighbor block timings
+                  </label>
+                </div>
+
+                {/* Switch With Another Block (Auto-Adjust Timing) */}
+                {schedule[editingBlock.dayIdx].blocks.length > 1 && (
+                  <div className="rounded-xl bg-white/75 border border-[#C5A059]/60 p-3 flex flex-wrap items-end justify-between gap-3 text-[#1A1610]">
+                    <div className="flex flex-wrap items-end gap-2 flex-1">
+                      <div>
+                        <label className="block font-semibold mb-1">Switch With Another Block</label>
+                        <select
+                          value={editingBlock.switchTargetIdx}
+                          onChange={(e) =>
+                            setEditingBlock((eb) => (eb ? { ...eb, switchTargetIdx: Number(e.target.value) } : null))
+                          }
+                          className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white"
+                        >
+                          {schedule[editingBlock.dayIdx].blocks.map((b, bi) =>
+                            bi === editingBlock.blockIdx ? null : (
+                              <option key={b.id || bi} value={bi}>
+                                Block {bi + 1} ({b.timeLabel}) — {b.activity.slice(0, 36)}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">Timing Behavior</label>
+                        <select
+                          value={editingBlock.switchMode}
+                          onChange={(e) =>
+                            setEditingBlock((eb) =>
+                              eb
+                                ? { ...eb, switchMode: e.target.value as 'swap_slots' | 'keep_durations_reflow' }
+                                : null
+                            )
+                          }
+                          className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white"
+                        >
+                          <option value="swap_slots">Switch &amp; Adopt Slot Timings</option>
+                          <option value="keep_durations_reflow">Switch &amp; Reflow by Durations</option>
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleQuickSwapExecute(
+                            editingBlock.blockIdx,
+                            editingBlock.switchTargetIdx,
+                            editingBlock.applyScope,
+                            editingBlock.dayIdx,
+                            editingBlock.switchMode
+                          );
+                          setEditingBlock(null);
+                        }}
+                        className="px-3 py-2 rounded-lg ak-gold-btn font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <ArrowLeftRight className="w-3.5 h-3.5" /> Switch Now
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={editingBlock.blockIdx === 0}
+                        onClick={() => {
+                          handleQuickSwapExecute(
+                            editingBlock.blockIdx,
+                            editingBlock.blockIdx - 1,
+                            editingBlock.applyScope,
+                            editingBlock.dayIdx,
+                            editingBlock.switchMode
+                          );
+                          setEditingBlock(null);
+                        }}
+                        className="px-2.5 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" /> Earlier
+                      </button>
+                      <button
+                        type="button"
+                        disabled={editingBlock.blockIdx >= schedule[editingBlock.dayIdx].blocks.length - 1}
+                        onClick={() => {
+                          handleQuickSwapExecute(
+                            editingBlock.blockIdx,
+                            editingBlock.blockIdx + 1,
+                            editingBlock.applyScope,
+                            editingBlock.dayIdx,
+                            editingBlock.switchMode
+                          );
+                          setEditingBlock(null);
+                        }}
+                        className="px-2.5 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" /> Later
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Optional 1st, 2nd, 3rd, and 4th Week Plans */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold">
+                      Optional Monthly Week Plans (1st, 2nd, 3rd &amp; 4th Week of the Month)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingBlock((eb) => (eb ? { ...eb, showWeekPlans: !eb.showWeekPlans } : null))
+                      }
+                      className="underline font-semibold cursor-pointer"
+                    >
+                      {editingBlock.showWeekPlans ? 'Hide Week 1–4 Inputs' : '+ Add / Edit Week 1–4 Plans'}
+                    </button>
+                  </div>
+
+                  {editingBlock.showWeekPlans && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {(
+                        [
+                          { key: 'week1', label: '1st Week Plan (Days 1–7)' },
+                          { key: 'week2', label: '2nd Week Plan (Days 8–14)' },
+                          { key: 'week3', label: '3rd Week Plan (Days 15–21)' },
+                          { key: 'week4', label: '4th Week Plan (Days 22–End)' },
+                        ] as const
+                      ).map((wk) => (
+                        <div key={wk.key}>
+                          <label className="block font-semibold mb-1">{wk.label}</label>
+                          <input
+                            type="text"
+                            placeholder={`Optional ${wk.label.split(' (')[0]}...`}
+                            value={editingBlock[wk.key]}
+                            onChange={(e) =>
+                              setEditingBlock((eb) => (eb ? { ...eb, [wk.key]: e.target.value } : null))
+                            }
+                            className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                          />
+                        </div>
+                      ))}
+                    </div>
                   )}
-                </tr>
-              </thead>
-              <tbody>
-                {TIME_BLOCKS.map((timeLabel, bIdx) => (
-                  <tr key={timeLabel} className="border-b border-[var(--ak-border)] align-top">
-                    <td className="p-3 font-mono-num font-semibold whitespace-nowrap">{schedule[0].blocks[bIdx].timeLabel}</td>
-                    {!expandAllDays ? (
-                      [0, 5, 6].map((dayIdx) => {
-                        const blk = schedule[dayIdx].blocks[bIdx];
-                        return (
-                          <td
-                            key={dayIdx}
-                            onClick={() => setEditingBlock({ dayIdx, blockIdx: bIdx, text: blk.activity })}
-                            className="p-3 cursor-pointer hover:bg-[#C5A059]/10 transition-colors"
-                          >
-                            <div className="text-[11px] font-semibold text-[#B89246] mb-0.5">
-                              {blk.category} · {blk.hours}h
-                            </div>
-                            <div className="leading-snug">{blk.activity}</div>
-                          </td>
-                        );
-                      })
-                    ) : (
-                      schedule.map((d, dayIdx) => {
-                        const blk = d.blocks[bIdx];
-                        return (
-                          <td
-                            key={d.day}
-                            onClick={() => setEditingBlock({ dayIdx, blockIdx: bIdx, text: blk.activity })}
-                            className="p-3 cursor-pointer hover:bg-[#C5A059]/10 transition-colors"
-                          >
-                            <div className="text-[11px] font-semibold text-[#B89246] mb-0.5">
-                              {blk.category} · {blk.hours}h
-                            </div>
-                            <div className="leading-snug">{blk.activity}</div>
-                          </td>
-                        );
-                      })
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </div>
 
-          {editingBlock && (
-            <div className="ak-gold-container rounded-xl p-4 flex flex-wrap items-center gap-3">
-              <input
-                type="text"
-                value={editingBlock.text}
-                onChange={(e) => setEditingBlock((eb) => (eb ? { ...eb, text: e.target.value } : null))}
-                className="w-full sm:w-auto sm:flex-1 sm:min-w-[220px] px-3 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 text-sm"
-              />
-              <button type="button" onClick={saveBlockEdit} className="px-4 py-2 rounded-lg ak-gold-btn text-xs cursor-pointer">
-                Save Block
-              </button>
-              <button type="button" onClick={() => setEditingBlock(null)} className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer">
-                Cancel
-              </button>
+                {/* Editor Footer Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#C5A059]/40">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewBlockForm((f) => ({
+                          ...f,
+                          targetScope: editingBlock.applyScope,
+                          dayIdx: editingBlock.dayIdx,
+                          insertAfterIdx: editingBlock.blockIdx,
+                        }));
+                        setShowAddBlockPanel(true);
+                        setEditingBlock(null);
+                      }}
+                      className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Block Below
+                    </button>
+                    <button
+                      type="button"
+                      disabled={schedule[editingBlock.dayIdx].blocks.length <= 1}
+                      onClick={() =>
+                        handleRemoveBlock(
+                          editingBlock.dayIdx,
+                          editingBlock.blockIdx,
+                          editingBlock.applyScope,
+                          'absorb_gap'
+                        )
+                      }
+                      className="px-3 py-2 rounded-lg border border-red-400 text-red-700 font-semibold inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Remove Block (Auto-Adjust Timing)
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingBlock(null)}
+                      className="px-3 py-2 rounded-lg border border-[#C5A059] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={saveBlockEdit}
+                      className="px-4 py-2 rounded-lg ak-gold-btn font-semibold cursor-pointer"
+                    >
+                      Save Block Changes
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Mobile Card Layout (Zero horizontal table squeeze on small viewports) */}
+            <div className="md:hidden space-y-4">
+              {visibleColumns.map((col) => (
+                <div key={col.key} className="ak-surface border border-[var(--ak-border)] rounded-xl overflow-hidden">
+                  <div className="ak-gold-container px-4 py-3 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingDayCol({
+                          kind: col.isGroupedWorkdays ? 'workdays_group' : 'day',
+                          dayIdx: col.dayIdx,
+                          dayName: col.headerLabel,
+                          isWorkday: col.day.isWorkday,
+                        })
+                      }
+                      className="font-cinzel font-bold text-sm text-left flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>{col.headerLabel}</span>
+                      <Pencil className="w-3 h-3 opacity-70" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewBlockForm((f) => ({
+                          ...f,
+                          targetScope: col.isGroupedWorkdays ? 'workdays' : 'single',
+                          dayIdx: col.dayIdx,
+                          insertAfterIdx: col.day.blocks.length - 1,
+                        }));
+                        setShowAddBlockPanel(true);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-white/80 text-[#1A1610] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Add Block
+                    </button>
+                  </div>
+                  <div className="divide-y divide-[var(--ak-border)]">
+                    {col.day.blocks.map((blk, bIdx) => (
+                      <div key={blk.id || bIdx} className="p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-mono-num font-bold text-[#96722D]">
+                            {bIdx + 1}. {blk.timeLabel} ({blk.hours}h)
+                          </span>
+                          <span className="font-semibold text-[#B89246]">{blk.category}</span>
+                        </div>
+                        <div
+                          onClick={() =>
+                            openBlockEditor(col.dayIdx, bIdx, col.isGroupedWorkdays ? 'workdays' : 'single')
+                          }
+                          className="text-xs leading-snug cursor-pointer"
+                        >
+                          {blk.activity}
+                        </div>
+                        {hasAnyWeekPlans(blk) && (
+                          <div className="grid grid-cols-2 gap-1 text-[10px]">
+                            {(['week1', 'week2', 'week3', 'week4'] as const).map((wk, wi) => {
+                              const val = blk.weeklyPlans?.[wk];
+                              if (!val) return null;
+                              const isCurrent = wk === activeTodayWeekKey;
+                              return (
+                                <div
+                                  key={wk}
+                                  className={`px-2 py-1 rounded border ${
+                                    isCurrent
+                                      ? 'ak-gold-container font-bold border-[#96722D]'
+                                      : 'border-[var(--ak-border)] opacity-85'
+                                  }`}
+                                >
+                                  W{wi + 1}: {val}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <div className="no-print flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openBlockEditor(col.dayIdx, bIdx, col.isGroupedWorkdays ? 'workdays' : 'single')
+                            }
+                            className="px-2 py-1 rounded border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" /> Edit / Timing / Weeks
+                          </button>
+                          {bIdx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleQuickSwapExecute(
+                                  bIdx,
+                                  bIdx - 1,
+                                  col.isGroupedWorkdays ? 'workdays' : 'single',
+                                  col.dayIdx,
+                                  'swap_slots'
+                                )
+                              }
+                              className="px-2 py-1 rounded border border-[var(--ak-border)] inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <ArrowUp className="w-3 h-3" /> Up
+                            </button>
+                          )}
+                          {bIdx < col.day.blocks.length - 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleQuickSwapExecute(
+                                  bIdx,
+                                  bIdx + 1,
+                                  col.isGroupedWorkdays ? 'workdays' : 'single',
+                                  col.dayIdx,
+                                  'swap_slots'
+                                )
+                              }
+                              className="px-2 py-1 rounded border border-[var(--ak-border)] inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <ArrowDown className="w-3 h-3" /> Down
+                            </button>
+                          )}
+                          {col.day.blocks.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRemoveBlock(
+                                  col.dayIdx,
+                                  bIdx,
+                                  col.isGroupedWorkdays ? 'workdays' : 'single',
+                                  'absorb_gap'
+                                )
+                              }
+                              className="px-2 py-1 rounded border border-red-300 text-red-600 inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
-          )}
-        </div>
-      )}
+
+            {/* Desktop Full Grid Table (Editable Columns, Editable Time Column, Add/Remove/Swap per cell) */}
+            <div className="hidden md:block overflow-x-auto rounded-xl border border-[var(--ak-border)]">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="ak-gold-container">
+                    <th className="p-3 border-b border-[#C5A059] w-44">Days / Time</th>
+                    {visibleColumns.map((col) => (
+                      <th
+                        key={col.key}
+                        onClick={() =>
+                          setEditingDayCol({
+                            kind: col.isGroupedWorkdays ? 'workdays_group' : 'day',
+                            dayIdx: col.dayIdx,
+                            dayName: col.headerLabel,
+                            isWorkday: col.day.isWorkday,
+                          })
+                        }
+                        className="p-3 border-b border-[#C5A059] min-w-[220px] cursor-pointer hover:bg-[#C5A059]/20 transition-colors"
+                        title="Click to edit day header"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span>{col.headerLabel}</span>
+                          <Pencil className="w-3 h-3 opacity-60 no-print" />
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: maxBlockRows }, (_, bIdx) => {
+                    const refBlk = referenceBlocks[bIdx];
+                    return (
+                      <tr key={bIdx} className="border-b border-[var(--ak-border)] align-top">
+                        <td
+                          onClick={() => refBlk && openBlockEditor(0, bIdx, 'all')}
+                          className="p-3 font-mono-num font-semibold whitespace-nowrap cursor-pointer hover:bg-[#C5A059]/10"
+                          title="Click to adjust time slot across all days"
+                        >
+                          <div className="text-[11px] text-[#B89246]">Block {bIdx + 1}</div>
+                          <div>{refBlk?.timeLabel || `Slot ${bIdx + 1}`}</div>
+                          {refBlk && <div className="text-[11px] opacity-70">{refBlk.hours}h</div>}
+                        </td>
+                        {visibleColumns.map((col) => {
+                          const blk = col.day.blocks[bIdx];
+                          const scopeForCell: 'workdays' | 'single' = col.isGroupedWorkdays ? 'workdays' : 'single';
+                          if (!blk) {
+                            return (
+                              <td key={col.key} className="p-3 text-center align-middle opacity-75">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setNewBlockForm((f) => ({
+                                      ...f,
+                                      targetScope: scopeForCell,
+                                      dayIdx: col.dayIdx,
+                                      insertAfterIdx: col.day.blocks.length - 1,
+                                    }));
+                                    setShowAddBlockPanel(true);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg border border-dashed border-[#C5A059] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#C5A059]/10"
+                                >
+                                  <Plus className="w-3.5 h-3.5" /> Add Block
+                                </button>
+                              </td>
+                            );
+                          }
+
+                          return (
+                            <td
+                              key={col.key}
+                              className="p-3 hover:bg-[#C5A059]/10 transition-colors group"
+                            >
+                              <div
+                                onClick={() => openBlockEditor(col.dayIdx, bIdx, scopeForCell)}
+                                className="cursor-pointer space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#B89246]">
+                                  <span>
+                                    {blk.category} · {blk.hours}h
+                                  </span>
+                                  {blk.timeLabel !== refBlk?.timeLabel && (
+                                    <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-[#C5A059]/15">
+                                      {blk.timeLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="leading-snug text-xs sm:text-sm">{blk.activity}</div>
+
+                                {hasAnyWeekPlans(blk) && (
+                                  <div className="space-y-1 pt-1">
+                                    {(['week1', 'week2', 'week3', 'week4'] as const).map((wk, wi) => {
+                                      const val = blk.weeklyPlans?.[wk];
+                                      if (!val) return null;
+                                      const isCurrent = wk === activeTodayWeekKey;
+                                      return (
+                                        <div
+                                          key={wk}
+                                          className={`text-[11px] px-2 py-0.5 rounded border ${
+                                            isCurrent
+                                              ? 'ak-gold-container font-bold border-[#96722D]'
+                                              : 'border-[var(--ak-border)] opacity-85'
+                                          }`}
+                                        >
+                                          <span className="font-semibold">
+                                            {wi === 0 ? '1st' : wi === 1 ? '2nd' : wi === 2 ? '3rd' : '4th'} Wk:{' '}
+                                          </span>
+                                          {val}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="no-print flex flex-wrap items-center gap-1 pt-2 opacity-80 group-hover:opacity-100 text-[10px]">
+                                <button
+                                  type="button"
+                                  onClick={() => openBlockEditor(col.dayIdx, bIdx, scopeForCell)}
+                                  className="px-1.5 py-0.5 rounded border border-[#C5A059] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
+                                  title="Edit text, timing, weeks, or switch block"
+                                >
+                                  <Pencil className="w-2.5 h-2.5" /> Edit
+                                </button>
+                                {bIdx > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleQuickSwapExecute(bIdx, bIdx - 1, scopeForCell, col.dayIdx, 'swap_slots')
+                                    }
+                                    className="px-1.5 py-0.5 rounded border border-[var(--ak-border)] cursor-pointer"
+                                    title="Switch with previous block & auto-adjust timing"
+                                  >
+                                    ↑
+                                  </button>
+                                )}
+                                {bIdx < col.day.blocks.length - 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleQuickSwapExecute(bIdx, bIdx + 1, scopeForCell, col.dayIdx, 'swap_slots')
+                                    }
+                                    className="px-1.5 py-0.5 rounded border border-[var(--ak-border)] cursor-pointer"
+                                    title="Switch with next block & auto-adjust timing"
+                                  >
+                                    ↓
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setNewBlockForm((f) => ({
+                                      ...f,
+                                      targetScope: scopeForCell,
+                                      dayIdx: col.dayIdx,
+                                      insertAfterIdx: bIdx,
+                                    }));
+                                    setShowAddBlockPanel(true);
+                                  }}
+                                  className="px-1.5 py-0.5 rounded border border-[var(--ak-border)] cursor-pointer"
+                                  title="Add block below"
+                                >
+                                  +
+                                </button>
+                                {col.day.blocks.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveBlock(col.dayIdx, bIdx, scopeForCell, 'absorb_gap')}
+                                    className="px-1.5 py-0.5 rounded border border-red-300 text-red-600 cursor-pointer"
+                                    title="Remove block & adjust neighbor timing"
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {subTab === 'mastery' && (
         <div className="space-y-6">

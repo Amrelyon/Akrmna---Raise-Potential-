@@ -271,18 +271,38 @@ export interface MapPin {
   respondedAt?: string;
 }
 
+export interface ScheduleWeekPlans {
+  week1?: string;
+  week2?: string;
+  week3?: string;
+  week4?: string;
+}
+
 export interface ScheduleBlock {
-  blockIndex: number; // 0..5
+  id?: string;
+  blockIndex: number; // 0..N
   timeLabel: string;
+  startHour?: number; // Timeline hour in [6..30] cycle (6 = 6 AM, 24 = 12 AM, 30 = 6 AM next day)
+  endHour?: number;   // Timeline hour in [6..30] cycle
   activity: string;
   category: string;
   hours: number;
+  weeklyPlans?: ScheduleWeekPlans;
 }
 
 export interface DaySchedule {
   day: string;
   isWorkday: boolean;
   blocks: ScheduleBlock[];
+}
+
+export interface ScheduleMeta {
+  pageTitle: string;
+  pageSubtitle: string;
+  controlsTitle: string;
+  mealNote: string;
+  workdaysGroupLabel: string;
+  todayPlanTitle: string;
 }
 
 export interface GroupRoom {
