@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
+  Clock,
   MapPin,
+  ShieldCheck,
   ThumbsDown,
   ThumbsUp,
   Video,
@@ -26,8 +29,8 @@ import { ServiceLogMatcher } from './ServiceLogMatcher';
 import { CertificatePreviewModal } from './CertificatePreviewModal';
 import { sanitizeHttpUrl } from './MediaBlock';
 import {
-  applyConfirmationVote,
   computeAvailabilityMatch,
+  evaluateRecognitionAntiCheat,
   parseThreeWords,
   resolveAppreciationConfirmation,
 } from '../lib/serviceMatcher';
@@ -84,8 +87,11 @@ export const ProfileModal: React.FC = () => {
     marketplaceListings,
     educationLessons,
     peaceCandidates,
+    peaceTasks,
     notifyTaggedUsers,
     payKaram,
+    voteServiceRecognition,
+    claimVerifiedKaram,
     submitReport,
     syncRecordToFirestore,
     showToast,
@@ -314,7 +320,25 @@ export const ProfileModal: React.FC = () => {
     });
 
     const clampedHours = Math.min(12, Math.max(0.5, workHours));
-    const karamVal = sentiment === 'good' ? Number(((clampedHours * appreciation) / Math.max(1, matchedAvail)).toFixed(2)) : 0;
+    const antiCheat = evaluateRecognitionAntiCheat({
+      fromUser: currentUser,
+      toUser: user,
+      appreciationScore: appreciation,
+      workHours: clampedHours,
+      availabilityScore: matchedAvail,
+      sentiment,
+      confirmationRes: confirmRes,
+      recognitions,
+      peaceTasks,
+      users,
+      peaceCandidates,
+    });
+    if (!antiCheat.allowed) {
+      showToast(antiCheat.blockReason || 'Anti-cheat policy blocked this submission.', 'error');
+      return;
+    }
+
+    const karamVal = antiCheat.karamVal;
     const rec: typeof recognitions[number] = {
       id: `rec-${Date.now()}`,
       fromUid: currentUser.uid,
@@ -336,12 +360,15 @@ export const ProfileModal: React.FC = () => {
       matchedMeaningTerms: availMatch.matchedMeaningTerms,
       confirmationTargetType: confirmRes.targetType,
       confirmationRuleLabel: confirmRes.ruleLabel,
-      taggedConfirmationIds: confirmRes.targetUids,
-      taggedConfirmationLabels: confirmRes.targetLabels,
-      notifiedUids: confirmRes.notifyUids,
+      taggedConfirmationIds: antiCheat.taggedUids,
+      taggedConfirmationLabels: antiCheat.taggedLabels,
+      notifiedUids: antiCheat.notifyUids,
       confirmedByUids: [],
       deniedByUids: [],
       requiresMajority: confirmRes.majorityRequired,
+      minConfirmationsRequired: antiCheat.minConfirmationsRequired,
+      collusionFlagReason: antiCheat.collusionFlagReason,
+      recipientCredited: false,
       noConfirmationNeeded: confirmRes.noConfirmationNeeded,
       confirmationStatus: confirmRes.noConfirmationNeeded
         ? 'Help Requested (No Confirmation Needed)'
@@ -358,27 +385,20 @@ export const ProfileModal: React.FC = () => {
       false,
       rec.fromUid
     );
-    if (karamVal > 0) {
-      setUsers((prev) =>
-        prev.map((u) =>
-          u.uid === user.uid
-            ? { ...u, balanceKaram: Number((u.balanceKaram + karamVal).toFixed(2)) }
-            : u
-        )
-      );
-    }
-    if (confirmRes.notifyUids.length > 0) {
+    if (antiCheat.notifyUids.length > 0) {
       notifyTaggedUsers(
-        confirmRes.notifyUids,
+        antiCheat.notifyUids,
         `Service Log (${parsed.normalized})`,
-        `${confirmRes.ruleLabel} · ${karamVal} Karam`
+        `${confirmRes.ruleLabel} · ${karamVal} Karam (Awaiting Confirmation)`
       );
     }
     setRecComment('');
     showToast(
-      karamVal > 0
-        ? `Service Log posted! ${karamVal} Karam credited (${clampedHours}h × ${appreciation} ÷ ${matchedAvail}).`
-        : 'Recognition feedback posted.',
+      confirmRes.noConfirmationNeeded
+        ? 'Work help request broadcast to area entities.'
+        : karamVal > 0
+          ? `Service Log posted for Pending Confirmation (${karamVal} K escrowed until confirmed).`
+          : 'Recognition feedback posted for confirmation.',
       'success'
     );
   };
@@ -527,6 +547,17 @@ export const ProfileModal: React.FC = () => {
         <div className="p-5 overflow-y-auto space-y-5 flex-1">
           {editing ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              {currentUser.locationCooldownUntil &&
+                !isAdminUser &&
+                Date.now() < new Date(currentUser.locationCooldownUntil).getTime() && (
+                  <div className="sm:col-span-2 p-3 rounded-lg border border-amber-500/60 bg-amber-500/10 text-xs flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      <strong>30-Day Location Lock Active:</strong> Country, City, District, and Family Group can be changed again on{' '}
+                      <strong>{new Date(currentUser.locationCooldownUntil).toLocaleDateString()}</strong>.
+                    </span>
+                  </div>
+                )}
               {[
                 { key: 'displayName', label: 'Full Name' },
                 { key: 'nationality', label: 'Nationality (Peace Election Eligibility)' },
@@ -608,6 +639,14 @@ export const ProfileModal: React.FC = () => {
                   <div className="text-xl font-bold font-mono-num">
                     {Object.values(user.masteryHours).reduce((a, b) => a + b, 0).toLocaleString()} h
                   </div>
+                  {isSelf && (
+                    <div className="text-[11px] font-mono-num ak-container-muted pt-1">
+                      Spendable: <strong>{user.balanceKaram.toLocaleString()} K</strong>
+                      {(user.lockedTrialKaram || 0) > 0 && (
+                        <span> · Trial (Fees Only): <strong>{user.lockedTrialKaram} K</strong></span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1372,10 +1411,19 @@ export const ProfileModal: React.FC = () => {
                     const isTaggedVoter = r.taggedConfirmationIds
                       ? r.taggedConfirmationIds.includes(currentUser.uid)
                       : r.toUid === currentUser.uid;
+                    const canVoteNow =
+                      !r.noConfirmationNeeded &&
+                      isSignedIn &&
+                      isTaggedVoter &&
+                      r.fromUid !== currentUser.uid &&
+                      r.confirmationStatus === 'Pending Confirmation';
                     const hasConfirmed = r.confirmedByUids?.includes(currentUser.uid);
                     const hasDenied = r.deniedByUids?.includes(currentUser.uid);
                     const totalVoters = Math.max(1, r.taggedConfirmationIds?.length || 1);
-                    const majorityNeeded = r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1;
+                    const majorityNeeded =
+                      r.minConfirmationsRequired || (r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1);
+                    const holdMs = r.claimableAfter ? new Date(r.claimableAfter).getTime() : 0;
+                    const isEscrowHeld = Number.isFinite(holdMs) && Date.now() < holdMs;
                     return (
                       <div key={r.id} className="p-3 rounded-lg border border-[var(--ak-border)] space-y-2 text-sm">
                         <div className="flex justify-between items-center text-xs">
@@ -1408,10 +1456,16 @@ export const ProfileModal: React.FC = () => {
                             )}
                           </div>
                         )}
-                        {r.requiresMajority && (
+                        {(r.requiresMajority || (r.minConfirmationsRequired && r.minConfirmationsRequired > 1)) && (
                           <p className="text-[11px] font-mono-num ak-text-muted">
-                            Majority Vote: {r.confirmedByUids?.length || 0} Confirm / {r.deniedByUids?.length || 0} Deny (Need {majorityNeeded}/{totalVoters})
+                            Quorum Vote: {r.confirmedByUids?.length || 0} Confirm / {r.deniedByUids?.length || 0} Deny (Need {majorityNeeded}/{totalVoters})
                           </p>
+                        )}
+                        {r.collusionFlagReason && (
+                          <div className="p-2 rounded border border-amber-500/50 bg-amber-500/10 text-[11px] flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                            <span>{r.collusionFlagReason}</span>
+                          </div>
                         )}
                         {r.taggedConfirmationLabels && r.taggedConfirmationLabels.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1 text-[11px]">
@@ -1424,28 +1478,11 @@ export const ProfileModal: React.FC = () => {
                           </div>
                         )}
                         <p>{r.comment}</p>
-                        {!r.noConfirmationNeeded && isSignedIn && isTaggedVoter && (
+                        {canVoteNow && (
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                setRecognitions((prev) =>
-                                  prev.map((x) => {
-                                    if (x.id !== r.id) return x;
-                                    const updated = applyConfirmationVote(x, currentUser.uid, 'confirm');
-                                    void syncRecordToFirestore(
-                                      'recognition_record',
-                                      updated.id,
-                                      updated.serviceWords || updated.comment.slice(0, 40),
-                                      updated,
-                                      Boolean(updated.isMock),
-                                      updated.fromUid
-                                    );
-                                    return updated;
-                                  })
-                                );
-                                showToast('Recorded your confirmation vote.', 'success');
-                              }}
+                              onClick={() => void voteServiceRecognition(r.id, 'confirm')}
                               className={`px-2.5 py-1 rounded text-xs inline-flex items-center gap-1 cursor-pointer ${
                                 hasConfirmed ? 'bg-emerald-600 text-white font-semibold' : 'ak-gold-btn'
                               }`}
@@ -1454,30 +1491,34 @@ export const ProfileModal: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                setRecognitions((prev) =>
-                                  prev.map((x) => {
-                                    if (x.id !== r.id) return x;
-                                    const updated = applyConfirmationVote(x, currentUser.uid, 'deny');
-                                    void syncRecordToFirestore(
-                                      'recognition_record',
-                                      updated.id,
-                                      updated.serviceWords || updated.comment.slice(0, 40),
-                                      updated,
-                                      Boolean(updated.isMock),
-                                      updated.fromUid
-                                    );
-                                    return updated;
-                                  })
-                                );
-                                showToast('Recorded your denial vote.', 'info');
-                              }}
+                              onClick={() => void voteServiceRecognition(r.id, 'deny')}
                               className={`px-2.5 py-1 rounded text-xs inline-flex items-center gap-1 cursor-pointer border ${
                                 hasDenied ? 'bg-red-600 text-white border-red-600 font-semibold' : 'border-red-400 text-red-500'
                               }`}
                             >
                               {hasDenied ? 'Denied' : 'Deny'}
                             </button>
+                          </div>
+                        )}
+                        {isSelf && r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0 && (
+                          <div className="flex items-center gap-2 pt-1">
+                            {r.recipientCredited ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Claimed +{r.karamGenerated} K
+                              </span>
+                            ) : isEscrowHeld ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
+                                <Clock className="w-3.5 h-3.5" /> 24h Escrow Hold · Claimable {new Date(holdMs).toLocaleString()}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void claimVerifiedKaram(r.id)}
+                                className="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" /> Claim +{r.karamGenerated} K
+                              </button>
+                            )}
                           </div>
                         )}
                         {r.reply && (

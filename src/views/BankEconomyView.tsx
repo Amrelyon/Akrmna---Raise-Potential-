@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Calculator,
   CheckCircle2,
+  Clock,
   Code2,
   Copy,
   Download,
@@ -13,6 +14,7 @@ import {
   Layers,
   Plus,
   Printer,
+  RefreshCw,
   Send,
   ShieldCheck,
   Trash2,
@@ -33,8 +35,8 @@ import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { ServiceLogMatcher } from '../components/ServiceLogMatcher';
 import { sanitizeHttpUrl } from '../components/MediaBlock';
 import {
-  applyConfirmationVote,
   computeAvailabilityMatch,
+  evaluateRecognitionAntiCheat,
   parseThreeWords,
   resolveAppreciationConfirmation,
 } from '../lib/serviceMatcher';
@@ -62,7 +64,11 @@ export const BankEconomyView: React.FC = () => {
     marketplaceListings,
     mapPins,
     peaceCandidates,
+    peaceTasks,
     notifyTaggedUsers,
+    voteServiceRecognition,
+    claimVerifiedKaram,
+    reconcilePendingKaram,
     setActiveSection,
     showToast,
     globalSearch,
@@ -212,7 +218,7 @@ export const BankEconomyView: React.FC = () => {
   };
 
   const handleMintRecognition = async () => {
-    if (!requireAuth('submit a service log and credit Karam')) return;
+    if (!requireAuth('submit a service log for confirmation')) return;
     const parsed = parseThreeWords(serviceWords);
     if (!parsed.isValid || !parsed.hasValidScope || !parsed.hasValidIndustry) {
       showToast('Use 3 words: <Scope: Global/Country/City/District/House> <One-Word Industry> <Action>.', 'error');
@@ -242,7 +248,6 @@ export const BankEconomyView: React.FC = () => {
     });
     const finalAvail = availMatch.computedScore;
     const clampedHours = Math.min(12, Math.max(0.5, workHours));
-    const finalKaram = Number(((clampedHours * appreciation) / Math.max(1, finalAvail)).toFixed(2));
     setAvailability(finalAvail);
 
     const confirmRes = resolveAppreciationConfirmation({
@@ -259,16 +264,25 @@ export const BankEconomyView: React.FC = () => {
       selectedDoctorUid,
     });
 
-    const ok = await payKaram({
-      toUin: target.uin,
-      toName: target.displayName,
-      amountKaram: finalKaram,
-      type: 'Transfer',
-      description: `Service Log "${parsed.normalized}" (${clampedHours}h × ${appreciation} ÷ ${finalAvail})`,
-      scope: availMatch.areaScope,
+    const antiCheat = evaluateRecognitionAntiCheat({
+      fromUser: currentUser,
+      toUser: target,
+      appreciationScore: appreciation,
+      workHours: clampedHours,
+      availabilityScore: finalAvail,
+      sentiment: 'good',
+      confirmationRes: confirmRes,
+      recognitions,
+      peaceTasks,
+      users,
+      peaceCandidates,
     });
-    if (!ok) return;
+    if (!antiCheat.allowed) {
+      showToast(antiCheat.blockReason || 'Anti-cheat policy blocked this submission.', 'error');
+      return;
+    }
 
+    const finalKaram = antiCheat.karamVal;
     const createdRec = {
       id: `rec-${Date.now()}`,
       fromUid: currentUser.uid,
@@ -290,18 +304,22 @@ export const BankEconomyView: React.FC = () => {
       matchedMeaningTerms: availMatch.matchedMeaningTerms,
       confirmationTargetType: confirmRes.targetType,
       confirmationRuleLabel: confirmRes.ruleLabel,
-      taggedConfirmationIds: confirmRes.targetUids,
-      taggedConfirmationLabels: confirmRes.targetLabels,
-      notifiedUids: confirmRes.notifyUids,
+      taggedConfirmationIds: antiCheat.taggedUids,
+      taggedConfirmationLabels: antiCheat.taggedLabels,
+      notifiedUids: antiCheat.notifyUids,
       confirmedByUids: [],
       deniedByUids: [],
       requiresMajority: confirmRes.majorityRequired,
+      minConfirmationsRequired: antiCheat.minConfirmationsRequired,
+      collusionFlagReason: antiCheat.collusionFlagReason,
+      recipientCredited: false,
       noConfirmationNeeded: confirmRes.noConfirmationNeeded,
       confirmationStatus: (confirmRes.noConfirmationNeeded
         ? 'Help Requested (No Confirmation Needed)'
         : 'Pending Confirmation') as 'Help Requested (No Confirmation Needed)' | 'Pending Confirmation',
       comment: calcComment,
       createdAt: new Date().toISOString(),
+      isMock: false,
     };
     setRecognitions((prev) => [createdRec, ...prev]);
     void syncRecordToFirestore(
@@ -313,38 +331,23 @@ export const BankEconomyView: React.FC = () => {
       createdRec.fromUid
     );
 
-    if (confirmRes.notifyUids.length > 0) {
+    if (antiCheat.notifyUids.length > 0) {
       notifyTaggedUsers(
-        confirmRes.notifyUids,
+        antiCheat.notifyUids,
         `Service Log (${parsed.normalized})`,
-        `${confirmRes.ruleLabel} · ${finalKaram} Karam (${clampedHours}h × ${appreciation} ÷ ${finalAvail})`
+        `${confirmRes.ruleLabel} · ${finalKaram} Karam (Awaiting Confirmation)`
       );
     }
+    showToast(
+      confirmRes.noConfirmationNeeded
+        ? 'Work help request broadcast to city entities.'
+        : `Submitted Service Log (${finalKaram} K) for Pending Confirmation.`,
+      'success'
+    );
   };
 
   const handleVoteServiceLog = (recId: string, decision: 'confirm' | 'deny') => {
-    if (!requireAuth('confirm or deny a service log')) return;
-    setRecognitions((prev) =>
-      prev.map((r) => {
-        if (r.id !== recId) return r;
-        const updated = applyConfirmationVote(r, currentUser.uid, decision);
-        void syncRecordToFirestore(
-          'recognition_record',
-          updated.id,
-          updated.serviceWords || updated.comment.slice(0, 40),
-          updated,
-          Boolean(updated.isMock),
-          updated.fromUid
-        );
-        return updated;
-      })
-    );
-    showToast(
-      decision === 'confirm'
-        ? 'Recorded your confirmation vote.'
-        : 'Recorded your denial vote.',
-      decision === 'confirm' ? 'success' : 'info'
-    );
+    void voteServiceRecognition(recId, decision);
   };
 
   const handleSaveBatch = () => {
@@ -500,9 +503,23 @@ export const BankEconomyView: React.FC = () => {
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="ak-gold-container rounded-2xl p-4">
-          <p className="text-xs uppercase tracking-wider opacity-70">Available Balance</p>
+          <p className="text-xs uppercase tracking-wider opacity-70">Spendable Balance</p>
           <p className="text-3xl font-bold font-mono-num mt-1">{currentUser.balanceKaram.toLocaleString()} K</p>
           <p className="text-xs font-mono-num opacity-75 mt-1">${usdVal} USD · {sarVal} SAR</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-2 pt-2 border-t border-[#C5A059]/40">
+            <span className="text-[11px] font-mono-num opacity-80">
+              Locked Trial: <strong>{(currentUser.lockedTrialKaram || 0).toLocaleString()} K</strong> (Fees Only)
+            </span>
+            {isSignedIn && (
+              <button
+                type="button"
+                onClick={() => void reconcilePendingKaram()}
+                className="px-2 py-1 rounded-md ak-gold-btn text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" /> Sync &amp; Claim Payouts
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4">
@@ -620,7 +637,7 @@ export const BankEconomyView: React.FC = () => {
                   onClick={() => void handleMintRecognition()}
                   className="w-full ak-gold-btn py-2.5 rounded-lg text-sm cursor-pointer flex items-center justify-center gap-2"
                 >
-                  <ArrowUpRight className="w-4 h-4" /> Submit Authenticated Service Log & Send Karam
+                  <ArrowUpRight className="w-4 h-4" /> Submit Service Log for Confirmation
                 </button>
               </div>
             </div>
@@ -667,10 +684,18 @@ export const BankEconomyView: React.FC = () => {
                     const isTaggedVoter = r.taggedConfirmationIds
                       ? r.taggedConfirmationIds.includes(currentUser.uid)
                       : r.toUid === currentUser.uid;
+                    const canVoteNow =
+                      !r.noConfirmationNeeded &&
+                      isTaggedVoter &&
+                      r.fromUid !== currentUser.uid &&
+                      r.confirmationStatus === 'Pending Confirmation';
                     const hasConfirmed = r.confirmedByUids?.includes(currentUser.uid);
                     const hasDenied = r.deniedByUids?.includes(currentUser.uid);
                     const totalVoters = Math.max(1, r.taggedConfirmationIds?.length || 1);
-                    const majorityNeeded = r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1;
+                    const majorityNeeded =
+                      r.minConfirmationsRequired || (r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1);
+                    const holdMs = r.claimableAfter ? new Date(r.claimableAfter).getTime() : 0;
+                    const isEscrowHeld = Number.isFinite(holdMs) && Date.now() < holdMs;
                     return (
                       <div key={r.id} className="p-3 rounded-xl border border-[var(--ak-border)] space-y-1.5 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -697,6 +722,12 @@ export const BankEconomyView: React.FC = () => {
                           </span>
                         </div>
                         <p className="opacity-85">{r.comment}</p>
+                        {r.collusionFlagReason && (
+                          <div className="p-2 rounded border border-amber-500/50 bg-amber-500/10 text-[11px] flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                            <span>{r.collusionFlagReason}</span>
+                          </div>
+                        )}
                         {r.matchedMeaningTerms && r.matchedMeaningTerms.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1 text-[10px] opacity-75">
                             <span>Same-meaning match:</span>
@@ -712,9 +743,9 @@ export const BankEconomyView: React.FC = () => {
                             {r.workHours}h × App {r.appreciationScore} ÷ Avail {r.availabilityScore}
                             {r.areaScope ? ` (${r.areaScope}: ${r.matchedProviderCount ?? 0} matched)` : ''}
                           </span>
-                          {r.requiresMajority && (
+                          {(r.requiresMajority || (r.minConfirmationsRequired && r.minConfirmationsRequired > 1)) && (
                             <span>
-                              Majority Vote: {(r.confirmedByUids?.length || 0)} Confirm / {(r.deniedByUids?.length || 0)} Deny (Need {majorityNeeded}/{totalVoters})
+                              Quorum Vote: {(r.confirmedByUids?.length || 0)} Confirm / {(r.deniedByUids?.length || 0)} Deny (Need {majorityNeeded}/{totalVoters})
                             </span>
                           )}
                         </div>
@@ -726,7 +757,7 @@ export const BankEconomyView: React.FC = () => {
                                 {lbl}
                               </span>
                             ))}
-                            {!r.noConfirmationNeeded && isTaggedVoter && (
+                            {canVoteNow && (
                               <div className="ml-auto flex items-center gap-1">
                                 <button
                                   type="button"
@@ -746,6 +777,27 @@ export const BankEconomyView: React.FC = () => {
                                 >
                                   {hasDenied ? 'Denied' : 'Deny'}
                                 </button>
+                              </div>
+                            )}
+                            {r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0 && (
+                              <div className="ml-auto flex items-center gap-1.5">
+                                {r.recipientCredited ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
+                                    <CheckCircle2 className="w-3 h-3" /> Claimed +{r.karamGenerated} K
+                                  </span>
+                                ) : isEscrowHeld ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
+                                    <Clock className="w-3 h-3" /> 24h Escrow Hold · {new Date(holdMs).toLocaleString()}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => void claimVerifiedKaram(r.id)}
+                                    className="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3 h-3" /> Claim +{r.karamGenerated} K
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>

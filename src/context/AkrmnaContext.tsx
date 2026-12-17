@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
 import {
+  Timestamp,
   collection,
   doc,
   getDoc,
@@ -11,8 +12,10 @@ import {
   updateDoc,
   deleteDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType, testFirestoreConnection } from '../lib/firebase';
+import { applyConfirmationVote } from '../lib/serviceMatcher';
 import {
   ASSETS,
   DEFAULT_ADMIN_CONFIG,
@@ -106,6 +109,7 @@ export const GUEST_USER: AkrmnaUser = {
   isBlocked: false,
   isMock: false,
   balanceKaram: 0,
+  lockedTrialKaram: 0,
   monthlyIncomeKaram: 0,
   monthlyObligationsKaram: 0,
   inactivityDaysThreshold: 365,
@@ -268,10 +272,41 @@ interface AkrmnaContextValue {
   // Actions
   payKaram: (params: PayParams) => Promise<boolean>;
   creditKaramReward: (params: { toUid: string; toUin: string; toName: string; amountKaram: number; description: string; scope?: AreaScope }) => Promise<void>;
+  voteServiceRecognition: (recId: string, decision: 'confirm' | 'deny') => Promise<boolean>;
+  claimVerifiedKaram: (recId: string) => Promise<boolean>;
+  reconcilePendingKaram: () => Promise<number>;
+  adminApproveDoctor: (doctorProfileId: string, decision: 'Approved' | 'Rejected') => Promise<void>;
+  adminGraduateTrialCredit: (targetUid: string) => Promise<void>;
   adminDeleteAllMockData: () => Promise<void>;
   adminAddMockData: () => Promise<void>;
   syncRecordToFirestore: (domain: string, id: string, title: string, payload: unknown, isMock?: boolean, ownerUid?: string) => Promise<void>;
   deleteRecordFromFirestore: (collectionName: 'platform_records' | 'map_pins' | 'reports', id: string) => Promise<void>;
+}
+
+const TREASURY_FEE_TYPES = new Set<LedgerTransaction['type']>([
+  'CertificateUnlock',
+  'RoomAdUnlock',
+  'ScheduleExport',
+]);
+
+const CLAIMABLE_LEDGER_TYPES = new Set<LedgerTransaction['type']>([
+  'Transfer',
+  'BatchPay',
+  'MarketplaceOrder',
+  'LogisticsDelivery',
+  'Investment',
+  'DoctorConsult',
+  'NewsDonation',
+  'TechSubscription',
+]);
+
+function toIsoDate(val: unknown): string | undefined {
+  if (!val) return undefined;
+  if (typeof val === 'string') return val;
+  if (typeof (val as { toDate?: () => Date }).toDate === 'function') {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  return undefined;
 }
 
 const AkrmnaContext = createContext<AkrmnaContextValue | null>(null);
@@ -514,6 +549,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const usersRef = useRef<AkrmnaUser[]>(users);
   const adminConfigRef = useRef<AdminConfig>(adminConfig);
   const peaceForcesRef = useRef<PeaceForceMember[]>(peaceForces);
+  const peaceTasksRef = useRef<PeaceForceTask[]>(peaceTasks);
+  const doctorProfilesRef = useRef<DoctorProfile[]>(doctorProfiles);
+  const recognitionsRef = useRef<RecognitionRecord[]>(recognitions);
   const newsPostsRef = useRef<NewsPost[]>(newsPosts);
   const physicalProductsRef = useRef<PhysicalEngineeringProduct[]>(physicalProducts);
   const engineeringOrdersRef = useRef<EngineeringOrder[]>(engineeringOrders);
@@ -521,6 +559,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   usersRef.current = users;
   adminConfigRef.current = adminConfig;
   peaceForcesRef.current = peaceForces;
+  peaceTasksRef.current = peaceTasks;
+  doctorProfilesRef.current = doctorProfiles;
+  recognitionsRef.current = recognitions;
   newsPostsRef.current = newsPosts;
   physicalProductsRef.current = physicalProducts;
   engineeringOrdersRef.current = engineeringOrders;
@@ -952,7 +993,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             else if (rec.domain === 'engineering_order') engOrdersLoaded.push(rec.payload as EngineeringOrder);
             else if (rec.domain === 'aol_device') aolDevicesLoaded.push(rec.payload as AOLDevice);
             else if (rec.domain === 'aol_workflow') aolWorkflowsLoaded.push(rec.payload as AOLWorkflowRun);
-            else if (rec.domain === 'recognition_record') recLoaded.push(rec.payload as RecognitionRecord);
+            else if (rec.domain === 'recognition_record') {
+              const rPayload = rec.payload as RecognitionRecord & { claimableAfterTs?: unknown };
+              recLoaded.push({
+                ...rPayload,
+                claimableAfter: toIsoDate(rPayload.claimableAfterTs) || rPayload.claimableAfter,
+              });
+            }
             else if (rec.domain === 'interest_post') intPostsLoaded.push(rec.payload as InterestPost);
             else if (rec.domain === 'interest_response') intRespLoaded.push(rec.payload as InterestResponse);
             else if (rec.domain === 'logistics_provider') logProvLoaded.push(rec.payload as LogisticsProvider);
@@ -1028,6 +1075,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 roles: Array.isArray(pub.roles) ? pub.roles : ['member'],
                 socialLinks: Array.isArray(pub.socialLinks) ? pub.socialLinks : [],
                 isEmergencyRespondent: Boolean(pub.isEmergencyRespondent),
+                locationCooldownUntil: toIsoDate(pub.locationCooldownUntil),
                 isMock: Boolean(pub.isMock || d.id === 'admin-1' || d.id === 'user-2'),
                 pictureHistory: [],
                 savedHealthGuideIds: [],
@@ -1096,10 +1144,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           cachedLocal = null;
         }
 
+        let hydratedUser: AkrmnaUser;
         if (pubSnap.exists() && privSnap.exists()) {
-          const pub = pubSnap.data() as Partial<AkrmnaUser>;
+          const pub = pubSnap.data() as Partial<AkrmnaUser> & { locationCooldownUntil?: unknown };
           const priv = privSnap.data() as Partial<AkrmnaUser>;
-          const hydrated: AkrmnaUser = {
+          hydratedUser = {
             ...GUEST_USER,
             ...(cachedLocal || {}),
             ...pub,
@@ -1116,6 +1165,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               : ((Array.isArray(pub.roles) && pub.roles.length > 0 ? pub.roles : ['member']).filter((r) => r !== 'admin')),
             isEmergencyRespondent: Boolean(pub.isEmergencyRespondent),
             isVerified: isFounder ? true : Boolean(pub.isVerified),
+            isBlocked: Boolean(pub.isBlocked),
+            frozenUntil: pub.frozenUntil,
+            subscriptionUntil: pub.subscriptionUntil,
+            locationCooldownUntil: toIsoDate(pub.locationCooldownUntil),
+            balanceKaram: Math.max(0, Number(priv.balanceKaram ?? 0)),
+            lockedTrialKaram: Math.max(0, Number(priv.lockedTrialKaram ?? 0)),
+            lastCreditClaimId: priv.lastCreditClaimId,
             isMock: false,
             pictureHistory: Array.isArray(priv.pictureHistory)
               ? priv.pictureHistory
@@ -1169,7 +1225,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               },
           };
           _setUsers((prev) => [
-            hydrated,
+            hydratedUser,
             ...prev.filter((u) => u.uid !== uid && !(isFounder && u.uid === 'admin-1')),
           ]);
           _setCurrentUid(uid);
@@ -1180,7 +1236,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }, 1);
           const nextUin = isFounder ? 'UIN-1' : `UIN-${Math.max(2, highestUinNum + 1)}`;
           const nowIso = new Date().toISOString();
-          const newProfile: AkrmnaUser = {
+          const initialCooldownTs = Timestamp.fromMillis(Date.now() + 30 * 86400 * 1000);
+          hydratedUser = {
             uid,
             uin: nextUin,
             email: fbUser.email || '',
@@ -1201,7 +1258,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             isVerified: isFounder,
             isBlocked: false,
             isMock: false,
-            balanceKaram: 100,
+            balanceKaram: isFounder ? 100 : 0,
+            lockedTrialKaram: isFounder ? 0 : 100,
+            locationCooldownUntil: initialCooldownTs.toDate().toISOString(),
             monthlyIncomeKaram: 1000,
             monthlyObligationsKaram: 0,
             inactivityDaysThreshold: 365,
@@ -1214,7 +1273,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               {
                 id: `welcome-${Date.now()}`,
                 title: `Assigned ${nextUin}`,
-                body: 'Welcome to Akrmna — Raise Potential. Your UIN is active across all bank, governance, and mastery rooms.',
+                body: isFounder
+                  ? 'Welcome to Akrmna — Founder UIN-1 Governance Console is active.'
+                  : 'Welcome to Akrmna — Raise Potential. You received 100 Locked Trial Credits for platform fees (certificates, room ads, exports). Earn Spendable Karam via confirmed community service or P2P.',
                 type: 'system',
                 read: false,
                 createdAt: nowIso,
@@ -1227,34 +1288,36 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           await setDoc(pubRef, {
             uid,
-            uin: newProfile.uin,
-            displayName: newProfile.displayName,
-            avatarUrl: newProfile.avatarUrl,
-            country: newProfile.country,
-            city: newProfile.city,
-            district: newProfile.district,
-            nationality: newProfile.nationality,
-            familyGroup: newProfile.familyGroup,
-            bio: newProfile.bio,
-            serviceProfile: newProfile.serviceProfile,
-            resumeSummary: newProfile.resumeSummary,
-            publicContact: newProfile.publicContact,
-            socialLinks: newProfile.socialLinks,
-            roles: newProfile.roles,
+            uin: hydratedUser.uin,
+            displayName: hydratedUser.displayName,
+            avatarUrl: hydratedUser.avatarUrl,
+            country: hydratedUser.country,
+            city: hydratedUser.city,
+            district: hydratedUser.district,
+            nationality: hydratedUser.nationality,
+            familyGroup: hydratedUser.familyGroup,
+            bio: hydratedUser.bio,
+            serviceProfile: hydratedUser.serviceProfile,
+            resumeSummary: hydratedUser.resumeSummary,
+            publicContact: hydratedUser.publicContact,
+            socialLinks: hydratedUser.socialLinks,
+            roles: hydratedUser.roles,
             isEmergencyRespondent: false,
             isVerified: isFounder,
             isBlocked: false,
             isMock: false,
             masteryScore: 0,
+            locationCooldownUntil: initialCooldownTs,
             createdAt: nowIso,
             updatedAt: nowIso,
           });
           await setDoc(privRef, {
             uid,
-            uin: newProfile.uin,
-            email: newProfile.email.slice(0, 200),
-            balanceKaram: newProfile.balanceKaram,
-            monthlyIncomeKaram: newProfile.monthlyIncomeKaram,
+            uin: hydratedUser.uin,
+            email: hydratedUser.email.slice(0, 200),
+            balanceKaram: hydratedUser.balanceKaram,
+            lockedTrialKaram: hydratedUser.lockedTrialKaram ?? 0,
+            monthlyIncomeKaram: hydratedUser.monthlyIncomeKaram,
             monthlyObligationsKaram: 0,
             inactivityDaysThreshold: 365,
             wealthSuccessors: [],
@@ -1263,20 +1326,21 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             savedHealthGuideIds: [],
             enrolledCourseIds: [],
             earnedCertificates: [],
-            notifications: newProfile.notifications,
-            masteryHours: newProfile.masteryHours,
-            leadershipHours: newProfile.leadershipHours,
+            notifications: hydratedUser.notifications,
+            masteryHours: hydratedUser.masteryHours,
+            leadershipHours: hydratedUser.leadershipHours,
             updatedAt: nowIso,
           });
 
           _setUsers((prev) => [
-            newProfile,
+            hydratedUser,
             ...prev.filter((u) => u.uid !== uid && !(isFounder && u.uid === 'admin-1')),
           ]);
           _setCurrentUid(uid);
         }
 
-        // Load user's own ledger (or full admin data if primary admin)
+        // Load user's own outgoing & incoming ledger (or full admin data if primary admin)
+        let incomingLedgerLoaded: LedgerTransaction[] = [];
         if (isFounder) {
           const [privConfigSnap, reportsSnap, ledgerSnap] = await Promise.all([
             getDoc(doc(db, 'platform_config', 'admin_private')).catch(() => null),
@@ -1298,131 +1362,244 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
           if (ledgerSnap && !ledgerSnap.empty) {
             const loadedLedger = ledgerSnap.docs.map((d) => d.data() as LedgerTransaction);
+            incomingLedgerLoaded = loadedLedger.filter((t) => t.toUid === uid && t.fromUid !== uid);
             _setLedger((prev) => {
               const ids = new Set(loadedLedger.map((t) => t.id));
               return [...loadedLedger, ...prev.filter((t) => !ids.has(t.id))];
             });
           }
         } else {
-          const myLedgerSnap = await getDocs(
-            query(collection(db, 'ledger'), where('fromUid', '==', uid), limit(100))
-          ).catch(() => null);
-          if (myLedgerSnap && !myLedgerSnap.empty) {
-            const loadedLedger = myLedgerSnap.docs.map((d) => d.data() as LedgerTransaction);
+          const [outSnap, inSnap] = await Promise.all([
+            getDocs(query(collection(db, 'ledger'), where('fromUid', '==', uid), limit(100))).catch(() => null),
+            getDocs(query(collection(db, 'ledger'), where('toUid', '==', uid), limit(100))).catch(() => null),
+          ]);
+          const combined: LedgerTransaction[] = [];
+          if (outSnap && !outSnap.empty) {
+            combined.push(...outSnap.docs.map((d) => d.data() as LedgerTransaction));
+          }
+          if (inSnap && !inSnap.empty) {
+            const inList = inSnap.docs.map((d) => d.data() as LedgerTransaction);
+            incomingLedgerLoaded = inList;
+            combined.push(...inList);
+          }
+          if (combined.length > 0) {
+            const seen = new Set<string>();
+            const unique = combined.filter((t) => {
+              if (seen.has(t.id)) return false;
+              seen.add(t.id);
+              return true;
+            });
             _setLedger((prev) => {
-              const ids = new Set(loadedLedger.map((t) => t.id));
-              return [...loadedLedger, ...prev.filter((t) => !ids.has(t.id))];
+              const ids = new Set(unique.map((t) => t.id));
+              return [...unique, ...prev.filter((t) => !ids.has(t.id))];
             });
           }
         }
 
-        // Reconcile any settled or completed P2P Karam Exchange credits/refunds for signed-in user
-        const p2pSnap = await getDocs(
-          query(collection(db, 'platform_records'), where('domain', '==', 'p2p_exchange'), limit(150))
-        ).catch(() => null);
-        if (p2pSnap && !p2pSnap.empty) {
-          const loadedP2P = p2pSnap.docs
-            .map((d) => d.data()?.payload as P2PExchangeOrder | undefined)
-            .filter((x): x is P2PExchangeOrder => Boolean(x));
-          if (loadedP2P.length > 0) {
-            let balanceDelta = 0;
-            const settledUpdates: P2PExchangeOrder[] = [];
-            for (const ord of loadedP2P) {
-              if (
-                (ord.status === 'Completed' || ord.status === 'SettledReleaseBuyer') &&
-                ord.buyerUid === uid &&
-                !ord.buyerPrivCredited
-              ) {
-                balanceDelta += ord.karamAmount;
-                settledUpdates.push({ ...ord, buyerPrivCredited: true });
-              } else if (
-                ord.status === 'SettledRefundSeller' &&
-                ord.sellerUid === uid &&
-                !ord.sellerPrivRefunded
-              ) {
-                balanceDelta += ord.karamAmount;
-                settledUpdates.push({ ...ord, sellerPrivRefunded: true });
-              }
+        // Load P2P, Engineering, and existing karam_claims to atomically reconcile pending server-verified payouts
+        const [p2pSnap, engSnap, myClaimsSnap] = await Promise.all([
+          getDocs(query(collection(db, 'platform_records'), where('domain', '==', 'p2p_exchange'), limit(150))).catch(() => null),
+          getDocs(query(collection(db, 'platform_records'), where('domain', '==', 'engineering_order'), limit(150))).catch(() => null),
+          getDocs(query(collection(db, 'karam_claims'), where('claimantUid', '==', uid), limit(200))).catch(() => null),
+        ]);
+
+        const claimedIds = new Set<string>(
+          myClaimsSnap && !myClaimsSnap.empty ? myClaimsSnap.docs.map((d) => d.id) : []
+        );
+
+        const loadedP2P = p2pSnap && !p2pSnap.empty
+          ? p2pSnap.docs.map((d) => d.data()?.payload as P2PExchangeOrder | undefined).filter((x): x is P2PExchangeOrder => Boolean(x))
+          : [];
+        if (loadedP2P.length > 0) {
+          _setP2pOrders((prev) => {
+            const ids = new Set(loadedP2P.map((x) => x.id));
+            return [...loadedP2P, ...prev.filter((x) => !ids.has(x.id))];
+          });
+        }
+
+        const loadedEng = engSnap && !engSnap.empty
+          ? engSnap.docs.map((d) => d.data()?.payload as EngineeringOrder | undefined).filter((x): x is EngineeringOrder => Boolean(x))
+          : [];
+        if (loadedEng.length > 0) {
+          _setEngineeringOrders((prev) => {
+            const ids = new Set(loadedEng.map((x) => x.id));
+            return [...loadedEng, ...prev.filter((x) => !ids.has(x.id))];
+          });
+        }
+
+        // Atomic writeBatch claim queue (1 batch = 1 karam_claims doc + users_private delta + optional source flag)
+        interface PendingClaimJob {
+          claimId: string;
+          sourceType: 'recognition' | 'ledger_transfer' | 'p2p_release' | 'p2p_refund' | 'engineering_release' | 'forces_reward';
+          sourceId: string;
+          amountKaram: number;
+          recordPatch?: { domain: 'p2p_exchange' | 'engineering_order' | 'recognition_record' | 'peace_task'; updatedPayload: unknown };
+        }
+        const pendingJobs: PendingClaimJob[] = [];
+
+        for (const ord of loadedP2P) {
+          if ((ord.status === 'Completed' || ord.status === 'SettledReleaseBuyer') && ord.buyerUid === uid && !ord.buyerPrivCredited) {
+            const cid = `claim_p2prel_${ord.id}_${uid}`;
+            if (!claimedIds.has(cid)) {
+              pendingJobs.push({
+                claimId: cid,
+                sourceType: 'p2p_release',
+                sourceId: ord.id,
+                amountKaram: ord.karamAmount,
+                recordPatch: { domain: 'p2p_exchange', updatedPayload: { ...ord, buyerPrivCredited: true } },
+              });
             }
-            const mergedP2P = loadedP2P.map((o) => settledUpdates.find((u) => u.id === o.id) || o);
-            _setP2pOrders((prev) => {
-              const ids = new Set(mergedP2P.map((x) => x.id));
-              return [...mergedP2P, ...prev.filter((x) => !ids.has(x.id))];
-            });
-            if (balanceDelta > 0) {
-              const curU = usersRef.current.find((u) => u.uid === uid);
-              const nextBal = Number(((curU?.balanceKaram ?? 100) + balanceDelta).toFixed(2));
-              _setUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, balanceKaram: nextBal } : u)));
-              await setDoc(
-                doc(db, 'users_private', uid),
-                {
-                  uid,
-                  uin: curU?.uin || (isFounder ? 'UIN-1' : 'UIN-2'),
-                  email: (fbUser.email || curU?.email || '').slice(0, 200),
-                  balanceKaram: nextBal,
-                  updatedAt: new Date().toISOString(),
-                },
-                { merge: true }
-              ).catch(() => {});
-              await Promise.all(
-                settledUpdates.map((u) =>
-                  updateDoc(doc(db, 'platform_records', u.id), {
-                    payload: u,
-                    updatedAt: new Date().toISOString(),
-                  }).catch(() => {})
-                )
-              );
+          } else if (ord.status === 'SettledRefundSeller' && ord.sellerUid === uid && !ord.sellerPrivRefunded) {
+            const cid = `claim_p2pref_${ord.id}_${uid}`;
+            if (!claimedIds.has(cid)) {
+              pendingJobs.push({
+                claimId: cid,
+                sourceType: 'p2p_refund',
+                sourceId: ord.id,
+                amountKaram: ord.karamAmount,
+                recordPatch: { domain: 'p2p_exchange', updatedPayload: { ...ord, sellerPrivRefunded: true } },
+              });
             }
           }
         }
 
-        // Reconcile any confirmed Engineering Fulfillment payouts for signed-in engineer
-        const engSnap = await getDocs(
-          query(collection(db, 'platform_records'), where('domain', '==', 'engineering_order'), limit(150))
-        ).catch(() => null);
-        if (engSnap && !engSnap.empty) {
-          const loadedEng = engSnap.docs
-            .map((d) => d.data()?.payload as EngineeringOrder | undefined)
-            .filter((x): x is EngineeringOrder => Boolean(x));
-          if (loadedEng.length > 0) {
-            let engDelta = 0;
-            const creditedUpdates: EngineeringOrder[] = [];
-            for (const ord of loadedEng) {
-              if (ord.status === 'FulfillmentConfirmed' && ord.engineerUid === uid && !ord.engineerPrivCredited) {
-                engDelta += ord.priceKaram;
-                creditedUpdates.push({ ...ord, engineerPrivCredited: true });
-              }
-            }
-            const mergedEng = loadedEng.map((o) => creditedUpdates.find((u) => u.id === o.id) || o);
-            _setEngineeringOrders((prev) => {
-              const ids = new Set(mergedEng.map((x) => x.id));
-              return [...mergedEng, ...prev.filter((x) => !ids.has(x.id))];
-            });
-            if (engDelta > 0) {
-              const curU = usersRef.current.find((u) => u.uid === uid);
-              const nextBal = Number(((curU?.balanceKaram ?? 100) + engDelta).toFixed(2));
-              _setUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, balanceKaram: nextBal } : u)));
-              await setDoc(
-                doc(db, 'users_private', uid),
-                {
-                  uid,
-                  uin: curU?.uin || (isFounder ? 'UIN-1' : 'UIN-2'),
-                  email: (fbUser.email || curU?.email || '').slice(0, 200),
-                  balanceKaram: nextBal,
-                  updatedAt: new Date().toISOString(),
-                },
-                { merge: true }
-              ).catch(() => {});
-              await Promise.all(
-                creditedUpdates.map((u) =>
-                  updateDoc(doc(db, 'platform_records', u.id), {
-                    payload: u,
-                    updatedAt: new Date().toISOString(),
-                  }).catch(() => {})
-                )
-              );
+        for (const ord of loadedEng) {
+          if (ord.status === 'FulfillmentConfirmed' && ord.engineerUid === uid && !ord.engineerPrivCredited) {
+            const cid = `claim_eng_${ord.id}_${uid}`;
+            if (!claimedIds.has(cid)) {
+              pendingJobs.push({
+                claimId: cid,
+                sourceType: 'engineering_release',
+                sourceId: ord.id,
+                amountKaram: ord.priceKaram,
+                recordPatch: { domain: 'engineering_order', updatedPayload: { ...ord, engineerPrivCredited: true } },
+              });
             }
           }
+        }
+
+        for (const tx of incomingLedgerLoaded) {
+          if (
+            tx.toUid === uid &&
+            tx.fromUid !== uid &&
+            tx.amountKaram > 0 &&
+            !tx.isMock &&
+            CLAIMABLE_LEDGER_TYPES.has(tx.type)
+          ) {
+            const cid = `claim_ledger_${tx.id}_${uid}`;
+            if (!claimedIds.has(cid)) {
+              pendingJobs.push({
+                claimId: cid,
+                sourceType: 'ledger_transfer',
+                sourceId: tx.id,
+                amountKaram: tx.amountKaram,
+              });
+            }
+          }
+        }
+
+        const nowMs = Date.now();
+        for (const rec of recognitionsRef.current) {
+          if (
+            !rec.isMock &&
+            rec.toUid === uid &&
+            rec.confirmationStatus === 'Authenticated' &&
+            !rec.recipientCredited &&
+            rec.karamGenerated > 0 &&
+            (!rec.claimableAfter || nowMs >= new Date(rec.claimableAfter).getTime())
+          ) {
+            const cid = `claim_recognition_${rec.id}_${uid}`;
+            if (!claimedIds.has(cid)) {
+              pendingJobs.push({
+                claimId: cid,
+                sourceType: 'recognition',
+                sourceId: rec.id,
+                amountKaram: rec.karamGenerated,
+                recordPatch: { domain: 'recognition_record', updatedPayload: { ...rec, recipientCredited: true } },
+              });
+            }
+          }
+        }
+
+        for (const task of peaceTasksRef.current) {
+          if (
+            !task.isMock &&
+            task.status === 'Rewarded' &&
+            task.assigneeUid === uid &&
+            task.leaderUid !== uid &&
+            !task.assigneePrivCredited &&
+            typeof task.rewardKaram === 'number' &&
+            task.rewardKaram > 0
+          ) {
+            const cid = `claim_force_${task.id}_${uid}`;
+            if (!claimedIds.has(cid)) {
+              pendingJobs.push({
+                claimId: cid,
+                sourceType: 'forces_reward',
+                sourceId: task.id,
+                amountKaram: task.rewardKaram,
+                recordPatch: { domain: 'peace_task', updatedPayload: { ...task, assigneePrivCredited: true } },
+              });
+            }
+          }
+        }
+
+        let runningBal = hydratedUser.balanceKaram;
+        const userEmailSafe = (fbUser.email || hydratedUser.email || '').slice(0, 200);
+        for (const job of pendingJobs) {
+          try {
+            const batch = writeBatch(db);
+            const nowIso = new Date().toISOString();
+            const nextBal = Number((runningBal + job.amountKaram).toFixed(2));
+            batch.set(doc(db, 'karam_claims', job.claimId), {
+              id: job.claimId,
+              claimantUid: uid,
+              sourceType: job.sourceType,
+              sourceId: job.sourceId,
+              amountKaram: job.amountKaram,
+              createdAt: nowIso,
+            });
+            batch.set(
+              doc(db, 'users_private', uid),
+              {
+                uid,
+                uin: hydratedUser.uin,
+                email: userEmailSafe,
+                balanceKaram: nextBal,
+                lastCreditClaimId: job.claimId,
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            );
+            if (job.recordPatch) {
+              batch.update(doc(db, 'platform_records', job.sourceId), {
+                payload: job.recordPatch.updatedPayload,
+                updatedAt: nowIso,
+              });
+            }
+            await batch.commit();
+            runningBal = nextBal;
+            claimedIds.add(job.claimId);
+
+            if (job.recordPatch?.domain === 'p2p_exchange') {
+              const pOrd = job.recordPatch.updatedPayload as P2PExchangeOrder;
+              _setP2pOrders((prev) => prev.map((o) => (o.id === pOrd.id ? pOrd : o)));
+            } else if (job.recordPatch?.domain === 'engineering_order') {
+              const eOrd = job.recordPatch.updatedPayload as EngineeringOrder;
+              _setEngineeringOrders((prev) => prev.map((o) => (o.id === eOrd.id ? eOrd : o)));
+            } else if (job.recordPatch?.domain === 'recognition_record') {
+              const rUpd = job.recordPatch.updatedPayload as RecognitionRecord;
+              _setRecognitions((prev) => prev.map((r) => (r.id === rUpd.id ? rUpd : r)));
+            } else if (job.recordPatch?.domain === 'peace_task') {
+              const tUpd = job.recordPatch.updatedPayload as PeaceForceTask;
+              _setPeaceTasks((prev) => prev.map((t) => (t.id === tUpd.id ? tUpd : t)));
+            }
+          } catch {
+            // Skip any claim rejected by server cooldown / validation until ready
+          }
+        }
+        if (runningBal !== hydratedUser.balanceKaram) {
+          _setUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, balanceKaram: runningBal } : u)));
         }
 
         // Load signed-in user's personalized schedule from Firestore or local cache
@@ -1496,9 +1673,70 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!requireAuth('update your profile')) return;
       const fb = firebaseUserRef.current!;
       const latest = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
-      const nextUser: AkrmnaUser = { ...latest, ...patch };
+      const isFounder = fb.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL;
+
+      const sanitizedPatch: Partial<AkrmnaUser> = { ...patch };
+      delete sanitizedPatch.uid;
+      delete sanitizedPatch.uin;
+      if (!isFounder) {
+        delete sanitizedPatch.balanceKaram;
+        delete sanitizedPatch.lockedTrialKaram;
+        delete sanitizedPatch.lastCreditClaimId;
+        delete sanitizedPatch.isVerified;
+        delete sanitizedPatch.isBlocked;
+        delete sanitizedPatch.frozenUntil;
+        delete sanitizedPatch.subscriptionUntil;
+        delete sanitizedPatch.locationCooldownUntil;
+      }
+
+      const locationChanged =
+        (sanitizedPatch.country !== undefined && sanitizedPatch.country !== latest.country) ||
+        (sanitizedPatch.city !== undefined && sanitizedPatch.city !== latest.city) ||
+        (sanitizedPatch.district !== undefined && sanitizedPatch.district !== latest.district) ||
+        (sanitizedPatch.familyGroup !== undefined && sanitizedPatch.familyGroup !== latest.familyGroup);
+
+      if (locationChanged && !isFounder && latest.locationCooldownUntil) {
+        const unlockAtMs = new Date(latest.locationCooldownUntil).getTime();
+        if (Number.isFinite(unlockAtMs) && Date.now() < unlockAtMs) {
+          showToast(
+            `30-Day Residency Cooldown: You cannot change Country/City/District/Family until ${new Date(unlockAtMs).toLocaleDateString()}.`,
+            'error'
+          );
+          sanitizedPatch.country = latest.country;
+          sanitizedPatch.city = latest.city;
+          sanitizedPatch.district = latest.district;
+          sanitizedPatch.familyGroup = latest.familyGroup;
+        }
+      }
+
+      const nextLocationChanged =
+        (sanitizedPatch.country !== undefined && sanitizedPatch.country !== latest.country) ||
+        (sanitizedPatch.city !== undefined && sanitizedPatch.city !== latest.city) ||
+        (sanitizedPatch.district !== undefined && sanitizedPatch.district !== latest.district) ||
+        (sanitizedPatch.familyGroup !== undefined && sanitizedPatch.familyGroup !== latest.familyGroup);
+
+      const newCooldownTs =
+        nextLocationChanged && !isFounder ? Timestamp.fromMillis(Date.now() + 30 * 86400 * 1000) : undefined;
+
+      const allowedSelfRoles = ['member', 'developer', 'engineer', 'logistics', 'mentor', 'educator'];
+      if (latest.roles.includes('doctor')) {
+        allowedSelfRoles.push('doctor');
+      }
+      const nextRolesRaw = sanitizedPatch.roles ?? latest.roles;
+      const safeRoles = isFounder
+        ? Array.from(new Set(['admin', 'member', ...(nextRolesRaw || [])])).slice(0, 10)
+        : (nextRolesRaw || ['member']).filter((r) => allowedSelfRoles.includes(r)).slice(0, 10);
+      if (safeRoles.length === 0) safeRoles.push('member');
+
+      const nextUser: AkrmnaUser = {
+        ...latest,
+        ...sanitizedPatch,
+        roles: safeRoles,
+        ...(newCooldownTs ? { locationCooldownUntil: newCooldownTs.toDate().toISOString() } : {}),
+      };
+
       usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? nextUser : u));
-      _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, ...patch } : u)));
+      _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? nextUser : u)));
 
       try {
         localStorage.setItem(`akrmna_user_cache_${fb.uid}`, JSON.stringify(nextUser));
@@ -1508,14 +1746,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       try {
         const nowIso = new Date().toISOString();
-        const isFounder = fb.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL;
         const safeUin = /^UIN-[0-9]+$/.test(nextUser.uin) ? nextUser.uin : isFounder ? 'UIN-1' : 'UIN-2';
-        const allowedSelfRoles = ['member', 'doctor', 'developer', 'engineer', 'logistics', 'mentor', 'educator'];
-        const safeRoles = isFounder
-          ? Array.from(new Set(['admin', 'member', ...(nextUser.roles || [])])).slice(0, 10)
-          : (nextUser.roles || ['member']).filter((r) => allowedSelfRoles.includes(r)).slice(0, 10);
-        if (safeRoles.length === 0) safeRoles.push('member');
-
         const nextResume = sanitizeResumeForFirestore(nextUser.resume);
         const masteryTotal = Object.values(nextUser.masteryHours || {}).reduce((s, v) => s + Number(v || 0), 0);
 
@@ -1539,6 +1770,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           roles: safeRoles,
           isEmergencyRespondent: Boolean(nextUser.isEmergencyRespondent),
           masteryScore: Number(masteryTotal.toFixed(2)),
+          ...(newCooldownTs ? { locationCooldownUntil: newCooldownTs } : {}),
           updatedAt: nowIso,
         };
 
@@ -1548,7 +1780,6 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           uid: fb.uid,
           uin: safeUin,
           email: (fb.email || nextUser.email || '').slice(0, 200),
-          balanceKaram: Math.max(0, Number(nextUser.balanceKaram ?? 0)),
           monthlyIncomeKaram: Number(nextUser.monthlyIncomeKaram ?? 1000),
           monthlyObligationsKaram: Number(nextUser.monthlyObligationsKaram ?? 0),
           inactivityDaysThreshold: Number(nextUser.inactivityDaysThreshold ?? 365),
@@ -1587,7 +1818,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         handleFirestoreError(err, OperationType.UPDATE, `users_public/${fb.uid}`);
       }
     },
-    [currentUser, requireAuth]
+    [currentUser, requireAuth, showToast]
   );
 
   const addOrUpdateMapPin = useCallback(
@@ -2144,13 +2375,18 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }) => {
       if (!requireAuth('reward Karam for Peace Force task completion')) return;
       const fb = firebaseUserRef.current!;
-      const rounded = Number(Math.max(0.1, amountKaram).toFixed(2));
+      if (toUid === fb.uid && !isAdminRef.current) {
+        showToast('Security Policy: You cannot issue a Forces Reward to yourself.', 'error');
+        return;
+      }
+      const rounded = Number(Math.min(120, Math.max(0.1, amountKaram)).toFixed(2));
       const nowIso = new Date().toISOString();
       const txId = `tx-reward-${Date.now()}`;
       const tx: LedgerTransaction = {
         id: txId,
         fromUid: fb.uid,
         fromUin: currentUser.uin,
+        toUid,
         toUin: toUin.slice(0, 32),
         toName: toName.slice(0, 120),
         amountKaram: rounded,
@@ -2186,23 +2422,28 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         )
       );
       _setLedger((prev) => [tx, ...prev]);
-      try {
-        await setDoc(doc(db, 'ledger', txId), tx);
-        if (toUid === fb.uid) {
-          await setDoc(
-            doc(db, 'users_private', fb.uid),
+
+      // Only Admin writes ForcesReward ledger directly; non-admin Leaders reward via peace_task record so assignee claims atomically via karam_claims.
+      if (isAdminRef.current) {
+        try {
+          const targetObj = usersRef.current.find((u) => u.uid === toUid);
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'ledger', txId), tx);
+          batch.set(
+            doc(db, 'users_private', toUid),
             {
-              uid: fb.uid,
-              uin: currentUser.uin,
-              email: (fb.email || currentUser.email).slice(0, 200),
-              balanceKaram: Number((currentUser.balanceKaram + rounded).toFixed(2)),
+              uid: toUid,
+              uin: toUin,
+              email: (targetObj?.email || '').slice(0, 200),
+              balanceKaram: Number(((targetObj?.balanceKaram ?? 0) + rounded).toFixed(2)),
               updatedAt: nowIso,
             },
             { merge: true }
           );
+          await batch.commit();
+        } catch (err) {
+          console.error('Admin reward ledger warning:', err);
         }
-      } catch (err) {
-        console.error('Reward ledger warning:', err);
       }
       showToast(`Rewarded +${rounded} Karam to ${toName} (${toUin}) via Karam Equation.`, 'success');
     },
@@ -2212,7 +2453,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const payKaram = useCallback(
     async ({ toUin, toName, amountKaram, feeKaram = 0, type, description, scope = 'Global', monthlyObligationAdd = 0 }: PayParams): Promise<boolean> => {
       if (!requireAuth('send Karam or complete transactions')) return false;
-      if (currentUser.isBlocked) {
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      if (actor.isBlocked) {
         showToast('Account is blocked. Contact Admin.', 'error');
         return false;
       }
@@ -2221,13 +2464,29 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Amount must be greater than zero.', 'error');
         return false;
       }
-      if (currentUser.balanceKaram < totalOut) {
-        showToast(`Insufficient Karam balance (need ${totalOut} Karam).`, 'error');
+
+      const isTreasuryFee = TREASURY_FEE_TYPES.has(type);
+      const currentSpendable = Number(actor.balanceKaram || 0);
+      const currentTrial = Number(actor.lockedTrialKaram || 0);
+
+      if (isTreasuryFee) {
+        if (currentSpendable + currentTrial < totalOut) {
+          showToast(`Insufficient Balance + Trial Credits (need ${totalOut} K).`, 'error');
+          return false;
+        }
+      } else if (currentSpendable < totalOut) {
+        showToast(
+          currentTrial > 0
+            ? `Need ${totalOut} Spendable Karam (your ${currentTrial} Locked Trial Credits can only pay platform fees).`
+            : `Insufficient Spendable Karam balance (need ${totalOut} Karam).`,
+          'error'
+        );
         return false;
       }
+
       if (monthlyObligationAdd > 0) {
-        const cap = currentUser.monthlyIncomeKaram * 0.5;
-        if (currentUser.monthlyObligationsKaram + monthlyObligationAdd > cap) {
+        const cap = actor.monthlyIncomeKaram * 0.5;
+        if (actor.monthlyObligationsKaram + monthlyObligationAdd > cap) {
           showToast(
             `Obligation Cap Exceeded: Monthly obligations cannot exceed 50% of monthly income (${cap.toFixed(1)} Karam).`,
             'error'
@@ -2236,65 +2495,87 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      const fb = firebaseUserRef.current!;
+      const trialUsed = isTreasuryFee ? Math.min(currentTrial, totalOut) : 0;
+      const spendableUsed = Number((totalOut - trialUsed).toFixed(2));
+      const nextTrial = Number((currentTrial - trialUsed).toFixed(2));
+      const nextSpendable = Number((currentSpendable - spendableUsed).toFixed(2));
+      const nextOblig = Number((actor.monthlyObligationsKaram + monthlyObligationAdd).toFixed(2));
+
+      const recipientUser = usersRef.current.find(
+        (u) => u.uin.toUpperCase() === toUin.trim().toUpperCase() || u.uid === toUin.trim()
+      );
+      const recipientUid =
+        recipientUser && !recipientUser.isMock && recipientUser.uid !== fb.uid ? recipientUser.uid : undefined;
+
+      const nowIso = new Date().toISOString();
       const txId = `tx-${Date.now()}`;
       const tx: LedgerTransaction = {
         id: txId,
         fromUid: fb.uid,
-        fromUin: currentUser.uin,
+        fromUin: actor.uin,
+        ...(recipientUid ? { toUid: recipientUid } : {}),
         toUin: toUin.slice(0, 32),
-        toName: (toName || toUin).slice(0, 120),
+        toName: (toName || recipientUser?.displayName || toUin).slice(0, 120),
         amountKaram,
         feeKaram,
         type: type.slice(0, 64) as LedgerTransaction['type'],
         description: description.slice(0, 400),
         scope,
-        country: currentUser.country.slice(0, 80),
-        city: currentUser.city.slice(0, 80),
-        district: currentUser.district.slice(0, 80),
-        createdAt: new Date().toISOString(),
+        country: actor.country.slice(0, 80),
+        city: actor.city.slice(0, 80),
+        district: actor.district.slice(0, 80),
+        createdAt: nowIso,
         isMock: false,
       };
 
-      _setUsers((prev) =>
-        prev.map((u) => {
-          if (u.uid === currentUser.uid) {
-            return {
-              ...u,
-              balanceKaram: Number((u.balanceKaram - totalOut).toFixed(2)),
-              monthlyObligationsKaram: Number((u.monthlyObligationsKaram + monthlyObligationAdd).toFixed(2)),
-            };
-          }
-          if (u.uin === toUin) {
-            return {
-              ...u,
-              balanceKaram: Number((u.balanceKaram + amountKaram).toFixed(2)),
-            };
-          }
-          return u;
-        })
-      );
-      _setLedger((prev) => [tx, ...prev]);
-
       try {
-        await setDoc(doc(db, 'ledger', txId), tx);
-        await setDoc(
-          doc(db, 'users_private', fb.uid),
-          {
-            uid: fb.uid,
-            uin: currentUser.uin,
-            email: (fb.email || currentUser.email).slice(0, 200),
-            balanceKaram: Number((currentUser.balanceKaram - totalOut).toFixed(2)),
-            monthlyObligationsKaram: Number((currentUser.monthlyObligationsKaram + monthlyObligationAdd).toFixed(2)),
-            updatedAt: new Date().toISOString(),
-          },
-          { merge: true }
-        );
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'ledger', txId), tx);
+        const privPatch: Record<string, unknown> = {
+          uid: fb.uid,
+          uin: actor.uin,
+          email: (fb.email || actor.email).slice(0, 200),
+          balanceKaram: nextSpendable,
+          monthlyObligationsKaram: nextOblig,
+          updatedAt: nowIso,
+        };
+        if (trialUsed > 0) {
+          privPatch.lockedTrialKaram = nextTrial;
+        }
+        batch.set(doc(db, 'users_private', fb.uid), privPatch, { merge: true });
+        await batch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `ledger/${txId}`);
+        return false;
       }
 
-      showToast(`Confirmed ${amountKaram} Karam (${type}) to ${toUin}.`, 'success');
+      const updatedUsers = usersRef.current.map((u) => {
+        if (u.uid === fb.uid) {
+          return {
+            ...u,
+            balanceKaram: nextSpendable,
+            lockedTrialKaram: nextTrial,
+            monthlyObligationsKaram: nextOblig,
+          };
+        }
+        if (u.uin === toUin && u.isMock) {
+          return {
+            ...u,
+            balanceKaram: Number((u.balanceKaram + amountKaram).toFixed(2)),
+          };
+        }
+        return u;
+      });
+      usersRef.current = updatedUsers;
+      _setUsers(updatedUsers);
+      _setLedger((prev) => [tx, ...prev]);
+
+      showToast(
+        trialUsed > 0
+          ? `Confirmed ${amountKaram} K fee (${trialUsed} Trial Credit${spendableUsed > 0 ? ` + ${spendableUsed} Spendable` : ''}).`
+          : `Confirmed ${amountKaram} Karam (${type}) to ${toUin}.`,
+        'success'
+      );
       return true;
     },
     [currentUser, requireAuth, showToast]
@@ -2441,14 +2722,21 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           createdAt: nowIso,
           isMock: false,
         };
+        try {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'ledger', txId), tx);
+          batch.set(
+            doc(db, 'users_private', fb.uid),
+            { uid: fb.uid, uin: activeUser.uin, email: (fb.email || activeUser.email).slice(0, 200), balanceKaram: nextBal, updatedAt: nowIso },
+            { merge: true }
+          );
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `ledger/${txId}`);
+          return null;
+        }
         _setUsers((prev) => prev.map((u) => (u.uid === activeUser.uid ? { ...u, balanceKaram: nextBal } : u)));
         _setLedger((prev) => [tx, ...prev]);
-        void setDoc(doc(db, 'ledger', txId), tx).catch(() => {});
-        void setDoc(
-          doc(db, 'users_private', fb.uid),
-          { uid: fb.uid, uin: activeUser.uin, balanceKaram: nextBal, updatedAt: nowIso },
-          { merge: true }
-        ).catch(() => {});
       }
 
       _setP2pOrders((prev) => [order, ...prev]);
@@ -2513,14 +2801,21 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           createdAt: nowIso,
           isMock: false,
         };
+        try {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'ledger', txId), tx);
+          batch.set(
+            doc(db, 'users_private', fb.uid),
+            { uid: fb.uid, uin: actor.uin, email: (fb.email || actor.email).slice(0, 200), balanceKaram: nextBal, updatedAt: nowIso },
+            { merge: true }
+          );
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `ledger/${txId}`);
+          return false;
+        }
         _setUsers((prev) => prev.map((u) => (u.uid === actor.uid ? { ...u, balanceKaram: nextBal } : u)));
         _setLedger((prev) => [tx, ...prev]);
-        void setDoc(doc(db, 'ledger', txId), tx).catch(() => {});
-        void setDoc(
-          doc(db, 'users_private', fb.uid),
-          { uid: fb.uid, uin: actor.uin, balanceKaram: nextBal, updatedAt: nowIso },
-          { merge: true }
-        ).catch(() => {});
       }
 
       const updatedOrder: P2PExchangeOrder = {
@@ -2620,12 +2915,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       const nowIso = new Date().toISOString();
-      const canWriteBuyerPriv = isAdminRef.current || order.buyerUid === fb.uid;
+      const canAdminCredit = isAdminRef.current;
       const updatedOrder: P2PExchangeOrder = {
         ...order,
         status: 'Completed',
         completedAt: nowIso,
-        buyerPrivCredited: canWriteBuyerPriv,
+        buyerPrivCredited: canAdminCredit,
       };
 
       const buyerObj = usersRef.current.find((u) => u.uid === order.buyerUid);
@@ -2639,6 +2934,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: txId,
         fromUid: fb.uid,
         fromUin: order.sellerUin || currentUser.uin,
+        toUid: order.buyerUid,
         toUin: order.buyerUin || 'BUYER',
         toName: order.buyerName || order.buyerUin,
         amountKaram: order.karamAmount,
@@ -2655,18 +2951,21 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       _setLedger((prev) => [tx, ...prev]);
       _setP2pOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
 
-      void setDoc(doc(db, 'ledger', txId), tx).catch(() => {});
-      if (canWriteBuyerPriv) {
-        void setDoc(
+      if (canAdminCredit) {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'ledger', txId), tx);
+        batch.set(
           doc(db, 'users_private', order.buyerUid),
           {
             uid: order.buyerUid,
             uin: order.buyerUin || 'UIN-BUYER',
+            email: (buyerObj?.email || '').slice(0, 200),
             balanceKaram: nextBuyerBal,
             updatedAt: nowIso,
           },
           { merge: true }
-        ).catch(() => {});
+        );
+        void batch.commit().catch(() => {});
       }
 
       notifyTaggedUsers(
@@ -2920,22 +3219,29 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         isMock: false,
       };
 
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'ledger', txId), tx);
+        batch.set(
+          doc(db, 'users_private', fb.uid),
+          {
+            uid: fb.uid,
+            uin: buyer.uin,
+            email: (fb.email || buyer.email).slice(0, 200),
+            balanceKaram: nextBuyerBal,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `ledger/${txId}`);
+        return null;
+      }
+
       _setUsers((prev) => prev.map((u) => (u.uid === buyer.uid ? { ...u, balanceKaram: nextBuyerBal } : u)));
       _setLedger((prev) => [tx, ...prev]);
       _setEngineeringOrders((prev) => [order, ...prev]);
-
-      void setDoc(doc(db, 'ledger', txId), tx).catch(() => {});
-      void setDoc(
-        doc(db, 'users_private', fb.uid),
-        {
-          uid: fb.uid,
-          uin: buyer.uin,
-          email: (fb.email || buyer.email).slice(0, 200),
-          balanceKaram: nextBuyerBal,
-          updatedAt: nowIso,
-        },
-        { merge: true }
-      ).catch(() => {});
 
       await syncRecordToFirestore(
         'engineering_order',
@@ -3017,13 +3323,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       const nowIso = new Date().toISOString();
-      const canWriteEngPriv = isAdminRef.current || order.engineerUid === fb.uid;
+      const canAdminCredit = isAdminRef.current;
       const updatedOrder: EngineeringOrder = {
         ...order,
         status: 'FulfillmentConfirmed',
         confirmedAt: nowIso,
         updatedAt: nowIso,
-        engineerPrivCredited: canWriteEngPriv,
+        engineerPrivCredited: canAdminCredit,
       };
 
       const engUser = usersRef.current.find((u) => u.uid === order.engineerUid);
@@ -3037,6 +3343,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: txId,
         fromUid: fb.uid,
         fromUin: 'AKRMNA-ESCROW',
+        toUid: order.engineerUid,
         toUin: order.engineerUin,
         toName: order.engineerName,
         amountKaram: order.priceKaram,
@@ -3053,18 +3360,21 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       _setLedger((prev) => [tx, ...prev]);
       _setEngineeringOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
 
-      void setDoc(doc(db, 'ledger', txId), tx).catch(() => {});
-      if (canWriteEngPriv) {
-        void setDoc(
+      if (canAdminCredit) {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'ledger', txId), tx);
+        batch.set(
           doc(db, 'users_private', order.engineerUid),
           {
             uid: order.engineerUid,
             uin: order.engineerUin,
+            email: (engUser?.email || '').slice(0, 200),
             balanceKaram: nextEngBal,
             updatedAt: nowIso,
           },
           { merge: true }
-        ).catch(() => {});
+        );
+        void batch.commit().catch(() => {});
       }
 
       // Unlock the blueprint / deliverable for the buyer on the PhysicalEngineeringProduct
@@ -3120,6 +3430,451 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return true;
     },
     [currentUser.city, currentUser.country, currentUser.district, notifyTaggedUsers, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const voteServiceRecognition = useCallback(
+    async (recId: string, decision: 'confirm' | 'deny'): Promise<boolean> => {
+      if (!requireAuth('confirm or deny a service log')) return false;
+      const fb = firebaseUserRef.current!;
+      const rec = recognitionsRef.current.find((r) => r.id === recId);
+      if (!rec) return false;
+      if (rec.noConfirmationNeeded) return false;
+      if (rec.fromUid === fb.uid) {
+        showToast('Security Policy: You cannot vote on a service log you submitted.', 'error');
+        return false;
+      }
+      if (rec.confirmationStatus === 'Authenticated' || rec.confirmationStatus === 'Denied') {
+        showToast(`This service log is locked as ${rec.confirmationStatus}.`, 'info');
+        return false;
+      }
+      if (Array.isArray(rec.taggedConfirmationIds) && !rec.taggedConfirmationIds.includes(fb.uid)) {
+        showToast('Only designated tagged verifiers can vote on this service log.', 'error');
+        return false;
+      }
+
+      const updated = applyConfirmationVote(rec, fb.uid, decision);
+      const nowIso = new Date().toISOString();
+      const voteId = `${recId}_${fb.uid}`;
+
+      const firestorePayload: Record<string, unknown> = {
+        ...updated,
+      };
+      if (
+        updated.confirmationStatus === 'Authenticated' &&
+        updated.claimableAfter &&
+        updated.claimableAfter !== updated.authenticatedAt
+      ) {
+        const ms = new Date(updated.claimableAfter).getTime();
+        if (Number.isFinite(ms)) {
+          firestorePayload.claimableAfterTs = Timestamp.fromMillis(ms);
+        }
+      }
+
+      if (!rec.isMock) {
+        try {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'service_votes', voteId), {
+            id: voteId,
+            recId,
+            voterUid: fb.uid,
+            decision,
+            createdAt: nowIso,
+          });
+          batch.update(doc(db, 'platform_records', recId), {
+            payload: firestorePayload,
+            updatedAt: nowIso,
+          });
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `platform_records/${recId}`);
+          return false;
+        }
+      }
+
+      _setRecognitions((prev) => prev.map((r) => (r.id === recId ? updated : r)));
+      showToast(
+        updated.confirmationStatus === 'Authenticated'
+          ? `Authenticated! ${updated.toName} can now claim +${updated.karamGenerated} K${updated.claimableAfter && updated.claimableAfter !== updated.authenticatedAt ? ' after the 24h hold.' : '.'}`
+          : updated.confirmationStatus === 'Denied'
+            ? 'Service log denied & locked.'
+            : decision === 'confirm'
+              ? 'Recorded your confirmation vote.'
+              : 'Recorded your denial vote.',
+        decision === 'confirm' ? 'success' : 'info'
+      );
+      return true;
+    },
+    [requireAuth, showToast]
+  );
+
+  const claimVerifiedKaram = useCallback(
+    async (recId: string): Promise<boolean> => {
+      if (!requireAuth('claim verified Karam payout')) return false;
+      const fb = firebaseUserRef.current!;
+      const rec = recognitionsRef.current.find((r) => r.id === recId);
+      if (!rec) return false;
+      if (rec.toUid !== fb.uid) {
+        showToast('Only the verified recipient can claim this Karam payout.', 'error');
+        return false;
+      }
+      if (rec.confirmationStatus !== 'Authenticated' || rec.karamGenerated <= 0) {
+        showToast('This log must reach Authenticated confirmation before claiming Karam.', 'error');
+        return false;
+      }
+      if (rec.recipientCredited) {
+        showToast('This Karam reward has already been claimed.', 'info');
+        return false;
+      }
+      if (rec.claimableAfter && Date.now() < new Date(rec.claimableAfter).getTime()) {
+        showToast(
+          `24h Escrow Hold active. Claimable after ${new Date(rec.claimableAfter).toLocaleString()}.`,
+          'info'
+        );
+        return false;
+      }
+
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nextBal = Number((actor.balanceKaram + rec.karamGenerated).toFixed(2));
+      const claimId = `claim_recognition_${rec.id}_${fb.uid}`;
+      const nowIso = new Date().toISOString();
+      const updatedRec: RecognitionRecord = { ...rec, recipientCredited: true };
+
+      if (!rec.isMock) {
+        try {
+          const existingClaim = await getDoc(doc(db, 'karam_claims', claimId)).catch(() => null);
+          if (existingClaim && existingClaim.exists()) {
+            _setRecognitions((prev) => prev.map((r) => (r.id === recId ? updatedRec : r)));
+            showToast('This reward was already claimed.', 'info');
+            return false;
+          }
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'karam_claims', claimId), {
+            id: claimId,
+            claimantUid: fb.uid,
+            sourceType: 'recognition',
+            sourceId: rec.id,
+            amountKaram: rec.karamGenerated,
+            createdAt: nowIso,
+          });
+          batch.set(
+            doc(db, 'users_private', fb.uid),
+            {
+              uid: fb.uid,
+              uin: actor.uin,
+              email: (fb.email || actor.email).slice(0, 200),
+              balanceKaram: nextBal,
+              lastCreditClaimId: claimId,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+          batch.update(doc(db, 'platform_records', rec.id), {
+            payload: updatedRec,
+            updatedAt: nowIso,
+          });
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `karam_claims/${claimId}`);
+          return false;
+        }
+      }
+
+      usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u));
+      _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u)));
+      _setRecognitions((prev) => prev.map((r) => (r.id === recId ? updatedRec : r)));
+      showToast(`Claimed +${rec.karamGenerated} Spendable Karam!`, 'success');
+      return true;
+    },
+    [currentUser, requireAuth, showToast]
+  );
+
+  const reconcilePendingKaram = useCallback(async (): Promise<number> => {
+    if (!requireAuth('sync and claim verified Karam payouts')) return 0;
+    const fb = firebaseUserRef.current!;
+    const uid = fb.uid;
+    const actor = usersRef.current.find((u) => u.uid === uid) || currentUser;
+
+    const [myClaimsSnap, inLedgerSnap] = await Promise.all([
+      getDocs(query(collection(db, 'karam_claims'), where('claimantUid', '==', uid), limit(200))).catch(() => null),
+      getDocs(query(collection(db, 'ledger'), where('toUid', '==', uid), limit(100))).catch(() => null),
+    ]);
+    const claimedIds = new Set<string>(
+      myClaimsSnap && !myClaimsSnap.empty ? myClaimsSnap.docs.map((d) => d.id) : []
+    );
+    const inLedger = inLedgerSnap && !inLedgerSnap.empty
+      ? inLedgerSnap.docs.map((d) => d.data() as LedgerTransaction)
+      : [];
+
+    if (inLedger.length > 0) {
+      _setLedger((prev) => {
+        const ids = new Set(inLedger.map((t) => t.id));
+        return [...inLedger, ...prev.filter((t) => !ids.has(t.id))];
+      });
+    }
+
+    interface ClaimJob {
+      claimId: string;
+      sourceType: 'recognition' | 'ledger_transfer' | 'p2p_release' | 'p2p_refund' | 'engineering_release' | 'forces_reward';
+      sourceId: string;
+      amountKaram: number;
+      recordPatch?: { domain: 'p2p_exchange' | 'engineering_order' | 'recognition_record' | 'peace_task'; updatedPayload: unknown };
+    }
+    const jobs: ClaimJob[] = [];
+    const nowMs = Date.now();
+
+    for (const rec of recognitionsRef.current) {
+      if (
+        !rec.isMock &&
+        rec.toUid === uid &&
+        rec.confirmationStatus === 'Authenticated' &&
+        !rec.recipientCredited &&
+        rec.karamGenerated > 0 &&
+        (!rec.claimableAfter || nowMs >= new Date(rec.claimableAfter).getTime())
+      ) {
+        const cid = `claim_recognition_${rec.id}_${uid}`;
+        if (!claimedIds.has(cid)) {
+          jobs.push({
+            claimId: cid,
+            sourceType: 'recognition',
+            sourceId: rec.id,
+            amountKaram: rec.karamGenerated,
+            recordPatch: { domain: 'recognition_record', updatedPayload: { ...rec, recipientCredited: true } },
+          });
+        }
+      }
+    }
+    for (const tx of inLedger) {
+      if (tx.toUid === uid && tx.fromUid !== uid && tx.amountKaram > 0 && !tx.isMock && CLAIMABLE_LEDGER_TYPES.has(tx.type)) {
+        const cid = `claim_ledger_${tx.id}_${uid}`;
+        if (!claimedIds.has(cid)) {
+          jobs.push({ claimId: cid, sourceType: 'ledger_transfer', sourceId: tx.id, amountKaram: tx.amountKaram });
+        }
+      }
+    }
+    for (const ord of p2pOrdersRef.current) {
+      if ((ord.status === 'Completed' || ord.status === 'SettledReleaseBuyer') && ord.buyerUid === uid && !ord.buyerPrivCredited) {
+        const cid = `claim_p2prel_${ord.id}_${uid}`;
+        if (!claimedIds.has(cid)) {
+          jobs.push({
+            claimId: cid,
+            sourceType: 'p2p_release',
+            sourceId: ord.id,
+            amountKaram: ord.karamAmount,
+            recordPatch: { domain: 'p2p_exchange', updatedPayload: { ...ord, buyerPrivCredited: true } },
+          });
+        }
+      } else if (ord.status === 'SettledRefundSeller' && ord.sellerUid === uid && !ord.sellerPrivRefunded) {
+        const cid = `claim_p2pref_${ord.id}_${uid}`;
+        if (!claimedIds.has(cid)) {
+          jobs.push({
+            claimId: cid,
+            sourceType: 'p2p_refund',
+            sourceId: ord.id,
+            amountKaram: ord.karamAmount,
+            recordPatch: { domain: 'p2p_exchange', updatedPayload: { ...ord, sellerPrivRefunded: true } },
+          });
+        }
+      }
+    }
+    for (const ord of engineeringOrdersRef.current) {
+      if (ord.status === 'FulfillmentConfirmed' && ord.engineerUid === uid && !ord.engineerPrivCredited) {
+        const cid = `claim_eng_${ord.id}_${uid}`;
+        if (!claimedIds.has(cid)) {
+          jobs.push({
+            claimId: cid,
+            sourceType: 'engineering_release',
+            sourceId: ord.id,
+            amountKaram: ord.priceKaram,
+            recordPatch: { domain: 'engineering_order', updatedPayload: { ...ord, engineerPrivCredited: true } },
+          });
+        }
+      }
+    }
+    for (const task of peaceTasksRef.current) {
+      if (
+        !task.isMock &&
+        task.status === 'Rewarded' &&
+        task.assigneeUid === uid &&
+        task.leaderUid !== uid &&
+        !task.assigneePrivCredited &&
+        typeof task.rewardKaram === 'number' &&
+        task.rewardKaram > 0
+      ) {
+        const cid = `claim_force_${task.id}_${uid}`;
+        if (!claimedIds.has(cid)) {
+          jobs.push({
+            claimId: cid,
+            sourceType: 'forces_reward',
+            sourceId: task.id,
+            amountKaram: task.rewardKaram,
+            recordPatch: { domain: 'peace_task', updatedPayload: { ...task, assigneePrivCredited: true } },
+          });
+        }
+      }
+    }
+
+    let runningBal = actor.balanceKaram;
+    let totalClaimed = 0;
+    for (const job of jobs) {
+      try {
+        const nowIso = new Date().toISOString();
+        const nextBal = Number((runningBal + job.amountKaram).toFixed(2));
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'karam_claims', job.claimId), {
+          id: job.claimId,
+          claimantUid: uid,
+          sourceType: job.sourceType,
+          sourceId: job.sourceId,
+          amountKaram: job.amountKaram,
+          createdAt: nowIso,
+        });
+        batch.set(
+          doc(db, 'users_private', uid),
+          {
+            uid,
+            uin: actor.uin,
+            email: (fb.email || actor.email).slice(0, 200),
+            balanceKaram: nextBal,
+            lastCreditClaimId: job.claimId,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+        if (job.recordPatch) {
+          batch.update(doc(db, 'platform_records', job.sourceId), {
+            payload: job.recordPatch.updatedPayload,
+            updatedAt: nowIso,
+          });
+        }
+        await batch.commit();
+        runningBal = nextBal;
+        totalClaimed = Number((totalClaimed + job.amountKaram).toFixed(2));
+        if (job.recordPatch?.domain === 'recognition_record') {
+          const rUpd = job.recordPatch.updatedPayload as RecognitionRecord;
+          _setRecognitions((prev) => prev.map((r) => (r.id === rUpd.id ? rUpd : r)));
+        } else if (job.recordPatch?.domain === 'p2p_exchange') {
+          const pUpd = job.recordPatch.updatedPayload as P2PExchangeOrder;
+          _setP2pOrders((prev) => prev.map((o) => (o.id === pUpd.id ? pUpd : o)));
+        } else if (job.recordPatch?.domain === 'engineering_order') {
+          const eUpd = job.recordPatch.updatedPayload as EngineeringOrder;
+          _setEngineeringOrders((prev) => prev.map((o) => (o.id === eUpd.id ? eUpd : o)));
+        } else if (job.recordPatch?.domain === 'peace_task') {
+          const tUpd = job.recordPatch.updatedPayload as PeaceForceTask;
+          _setPeaceTasks((prev) => prev.map((t) => (t.id === tUpd.id ? tUpd : t)));
+        }
+      } catch {
+        // skip held / invalid items
+      }
+    }
+
+    if (totalClaimed > 0) {
+      usersRef.current = usersRef.current.map((u) => (u.uid === uid ? { ...u, balanceKaram: runningBal } : u));
+      _setUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, balanceKaram: runningBal } : u)));
+      showToast(`Synced & claimed +${totalClaimed} verified Spendable Karam!`, 'success');
+    } else {
+      showToast('Wallet synced — no new ready Karam payouts pending right now.', 'info');
+    }
+    return totalClaimed;
+  }, [currentUser, requireAuth, showToast]);
+
+  const adminApproveDoctor = useCallback(
+    async (doctorProfileId: string, decision: 'Approved' | 'Rejected') => {
+      if (!isAdminRef.current) {
+        showToast(`Restricted: Only administrator (${PRIMARY_ADMIN_EMAIL}) can approve doctor licenses.`, 'error');
+        return;
+      }
+      const fb = firebaseUserRef.current!;
+      const docProf = doctorProfilesRef.current.find((d) => d.id === doctorProfileId);
+      if (!docProf) return;
+      const nowIso = new Date().toISOString();
+      const updatedDoc: DoctorProfile = {
+        ...docProf,
+        verificationStatus: decision,
+        verifiedByAdminEmail: fb.email || PRIMARY_ADMIN_EMAIL,
+      };
+      _setDoctorProfiles((prev) => prev.map((d) => (d.id === doctorProfileId ? updatedDoc : d)));
+      await syncRecordToFirestore(
+        'doctor_profile',
+        updatedDoc.id,
+        updatedDoc.doctorName,
+        updatedDoc,
+        Boolean(updatedDoc.isMock),
+        updatedDoc.doctorUid
+      );
+
+      const docUser = usersRef.current.find((u) => u.uid === docProf.doctorUid);
+      if (docUser) {
+        const nextRoles =
+          decision === 'Approved'
+            ? Array.from(new Set([...(docUser.roles || ['member']), 'doctor']))
+            : (docUser.roles || ['member']).filter((r) => r !== 'doctor');
+        _setUsers((prev) => prev.map((u) => (u.uid === docProf.doctorUid ? { ...u, roles: nextRoles } : u)));
+        if (!docUser.isMock) {
+          void setDoc(
+            doc(db, 'users_public', docProf.doctorUid),
+            { roles: nextRoles, updatedAt: nowIso },
+            { merge: true }
+          ).catch(() => {});
+        }
+      }
+      notifyTaggedUsers(
+        [docProf.doctorUid],
+        `Medical Certification ${decision}`,
+        `Admin reviewed your medical license (${docProf.certification?.licenseNumber || 'Registry'}): ${decision}.`
+      );
+      showToast(`${docProf.doctorName} doctor certification ${decision.toLowerCase()}.`, decision === 'Approved' ? 'success' : 'info');
+    },
+    [notifyTaggedUsers, showToast, syncRecordToFirestore]
+  );
+
+  const adminGraduateTrialCredit = useCallback(
+    async (targetUid: string) => {
+      if (!isAdminRef.current) {
+        showToast(`Restricted: Only administrator (${PRIMARY_ADMIN_EMAIL}) can graduate trial credits.`, 'error');
+        return;
+      }
+      const target = usersRef.current.find((u) => u.uid === targetUid);
+      if (!target) return;
+      const trialAmt = Number(target.lockedTrialKaram || 0);
+      if (trialAmt <= 0) {
+        showToast(`${target.displayName} has 0 locked trial credits remaining.`, 'info');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const nextSpendable = Number((target.balanceKaram + trialAmt).toFixed(2));
+      _setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === targetUid ? { ...u, balanceKaram: nextSpendable, lockedTrialKaram: 0, isVerified: true } : u
+        )
+      );
+      if (!target.isMock) {
+        try {
+          const batch = writeBatch(db);
+          batch.set(
+            doc(db, 'users_private', targetUid),
+            {
+              uid: targetUid,
+              uin: target.uin,
+              email: (target.email || '').slice(0, 200),
+              balanceKaram: nextSpendable,
+              lockedTrialKaram: 0,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+          batch.set(
+            doc(db, 'users_public', targetUid),
+            { isVerified: true, updatedAt: nowIso },
+            { merge: true }
+          );
+          await batch.commit();
+        } catch (err) {
+          console.error('Trial graduation error:', err);
+        }
+      }
+      showToast(`Graduated ${trialAmt} Trial Credits -> Spendable Karam & Verified ${target.displayName}.`, 'success');
+    },
+    [showToast]
   );
 
   const adminDeleteAllMockData = useCallback(async () => {
@@ -3516,6 +4271,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         adminSettleP2PDispute,
         payKaram,
         creditKaramReward,
+        voteServiceRecognition,
+        claimVerifiedKaram,
+        reconcilePendingKaram,
+        adminApproveDoctor,
+        adminGraduateTrialCredit,
         adminDeleteAllMockData,
         adminAddMockData,
         syncRecordToFirestore,

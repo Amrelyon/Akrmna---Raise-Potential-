@@ -117,7 +117,12 @@ export interface RecognitionRecord {
   deniedByUids?: string[];
   requiresMajority?: boolean;
   noConfirmationNeeded?: boolean;
+  minConfirmationsRequired?: number;
   confirmationStatus?: 'Pending Confirmation' | 'Authenticated' | 'Denied' | 'Help Requested (No Confirmation Needed)';
+  authenticatedAt?: string;
+  claimableAfter?: string;
+  recipientCredited?: boolean;
+  collusionFlagReason?: string;
   comment: string;
   media?: MediaAttachment;
   editLog?: EditLogEntry[];
@@ -209,8 +214,11 @@ export interface AkrmnaUser {
   isBlocked: boolean;
   frozenUntil?: string;
   subscriptionUntil?: string;
+  locationCooldownUntil?: string;
   isMock?: boolean;
   balanceKaram: number;
+  lockedTrialKaram?: number;
+  lastCreditClaimId?: string;
   monthlyIncomeKaram: number;
   monthlyObligationsKaram: number;
   inactivityDaysThreshold: number;
@@ -334,6 +342,7 @@ export interface LedgerTransaction {
   id: string;
   fromUid: string;
   fromUin: string;
+  toUid?: string;
   toUin: string;
   toName?: string;
   amountKaram: number;
@@ -435,6 +444,7 @@ export interface PeaceForceTask {
   rewardKaram?: number;
   rewardedByName?: string;
   rewardedAt?: string;
+  assigneePrivCredited?: boolean;
   createdAt: string;
   isMock?: boolean;
 }
@@ -885,6 +895,8 @@ export interface DoctorProfile {
   isGovtVerifiedFree: boolean;
   country: string;
   city: string;
+  verificationStatus?: 'Pending' | 'Approved' | 'Rejected';
+  verifiedByAdminEmail?: string;
   certification?: {
     licenseNumber: string;
     authority: string;

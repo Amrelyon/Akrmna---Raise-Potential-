@@ -604,161 +604,196 @@ export const HealthView: React.FC = () => {
 
       {tab === 'doctors' && (
         <div className="space-y-5">
-          {/* Certified Doctor Registration & Credential Editor */}
+          {/* Certified Doctor License Application & Verification Status */}
           <div className="ak-gold-container rounded-2xl p-5 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-bold text-base">Doctor Certification &amp; Consultation Profile</h2>
                 <p className="opacity-80">
-                  Register as a Certified Doctor with verifiable medical license credentials to author treatment guides, peer-vote, and accept bookings.
+                  Submit your verifiable medical license credentials for Admin verification to author treatment guides, peer-vote, and accept bookings.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!requireAuth('register or update your Certified Doctor status')) return;
-                  const hasDoc = currentUser.roles.includes('doctor');
-                  const next = hasDoc ? currentUser.roles.filter((r) => r !== 'doctor') : [...currentUser.roles, 'doctor'];
-                  void updateCurrentUser({ roles: next });
-                  showToast(hasDoc ? 'Removed Certified Doctor role.' : 'Registered as Certified Doctor. Save your license details below.', 'success');
-                }}
-                className="ak-gold-btn px-3 py-1.5 rounded-lg cursor-pointer"
+              <span
+                className={`px-3 py-1.5 rounded-lg font-bold inline-flex items-center gap-1 ${
+                  isDoctor || existingDocProfile?.verificationStatus === 'Approved'
+                    ? 'bg-emerald-600 text-white'
+                    : existingDocProfile?.verificationStatus === 'Pending'
+                      ? 'bg-amber-600 text-white'
+                      : existingDocProfile?.verificationStatus === 'Rejected'
+                        ? 'bg-red-600 text-white'
+                        : 'ak-gold-btn'
+                }`}
               >
-                {currentUser.roles.includes('doctor') ? 'Certified Doctor Active ✓' : '+ Register as Certified Doctor'}
-              </button>
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {isDoctor || existingDocProfile?.verificationStatus === 'Approved'
+                  ? 'Certified Doctor Active ✓'
+                  : existingDocProfile?.verificationStatus === 'Pending'
+                    ? 'Pending Admin Verification'
+                    : existingDocProfile?.verificationStatus === 'Rejected'
+                      ? 'Rejected — Resubmit License'
+                      : 'Admin License Verification Required'}
+              </span>
             </div>
-            {isDoctor && (
-              <div className="space-y-2.5 pt-3 border-t border-[#C5A059]/40">
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <input
-                    type="text"
-                    value={docLicenseNum}
-                    onChange={(e) => setDocLicenseNum(e.target.value)}
-                    placeholder="Medical License Number (e.g. SCFHS-MED-2026)"
-                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                  />
-                  <input
-                    type="text"
-                    value={docAuthority}
-                    onChange={(e) => setDocAuthority(e.target.value)}
-                    placeholder="Licensing Authority / Medical Board"
-                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                  />
-                  <input
-                    type="text"
-                    value={docSpecialtyCert}
-                    onChange={(e) => setDocSpecialtyCert(e.target.value)}
-                    placeholder="Board / Specialty Certification"
-                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                  />
-                  <input
-                    type="url"
-                    value={docCertUrl}
-                    onChange={(e) => setDocCertUrl(e.target.value)}
-                    placeholder="Verification Doc / Registry URL"
-                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <input
-                    type="text"
-                    value={docSpec}
-                    onChange={(e) => setDocSpec(e.target.value)}
-                    placeholder="Medical Specialty"
-                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                  />
-                  <input
-                    type="text"
-                    value={docSlotsText}
-                    onChange={(e) => setDocSlotsText(e.target.value)}
-                    placeholder="Slots (comma separated)"
-                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    value={docPrice}
-                    onChange={(e) => setDocPrice(Number(e.target.value))}
-                    placeholder="Fee (Karam)"
-                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                  />
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input type="checkbox" checked={docGovFree} onChange={(e) => setDocGovFree(e.target.checked)} />
-                      <span>Gov Free</span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!requireAuth('save your doctor certification profile')) return;
-                        if (!docLicenseNum.trim() || !docAuthority.trim()) {
-                          showToast('Enter your Medical License Number and Licensing Authority.', 'error');
-                          return;
+            <div className="space-y-2.5 pt-3 border-t border-[#C5A059]/40">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  value={docLicenseNum}
+                  onChange={(e) => setDocLicenseNum(e.target.value)}
+                  placeholder="Medical License Number (e.g. SCFHS-MED-2026)"
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                />
+                <input
+                  type="text"
+                  value={docAuthority}
+                  onChange={(e) => setDocAuthority(e.target.value)}
+                  placeholder="Licensing Authority / Medical Board"
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                />
+                <input
+                  type="text"
+                  value={docSpecialtyCert}
+                  onChange={(e) => setDocSpecialtyCert(e.target.value)}
+                  placeholder="Board / Specialty Certification"
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                />
+                <input
+                  type="url"
+                  value={docCertUrl}
+                  onChange={(e) => setDocCertUrl(e.target.value)}
+                  placeholder="Verification Doc / Registry URL"
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  value={docSpec}
+                  onChange={(e) => setDocSpec(e.target.value)}
+                  placeholder="Medical Specialty"
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                />
+                <input
+                  type="text"
+                  value={docSlotsText}
+                  onChange={(e) => setDocSlotsText(e.target.value)}
+                  placeholder="Slots (comma separated)"
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={docPrice}
+                  onChange={(e) => setDocPrice(Number(e.target.value))}
+                  placeholder="Fee (Karam)"
+                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={docGovFree} onChange={(e) => setDocGovFree(e.target.checked)} />
+                    <span>Gov Free</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!requireAuth('submit medical license credentials for verification')) return;
+                      if (!docLicenseNum.trim() || !docAuthority.trim()) {
+                        showToast('Enter your Medical License Number and Licensing Authority.', 'error');
+                        return;
+                      }
+                      const slots = docSlotsText.split(',').map((s) => s.trim()).filter(Boolean);
+                      const certData = {
+                        licenseNumber: docLicenseNum.trim(),
+                        authority: docAuthority.trim(),
+                        specialtyCert: docSpecialtyCert.trim() || docSpec.trim(),
+                        verifiedAt: existingDocProfile?.certification?.verifiedAt || new Date().toISOString().slice(0, 10),
+                        documentUrl: docCertUrl.trim() || undefined,
+                      };
+                      const nextVerificationStatus: DoctorProfile['verificationStatus'] =
+                        existingDocProfile?.verificationStatus === 'Approved' && isDoctor ? 'Approved' : 'Pending';
+                      setDoctorProfiles((prev) => {
+                        const exists = prev.some((d) => d.doctorUid === currentUser.uid);
+                        if (exists) {
+                          return prev.map((d) => {
+                            if (d.doctorUid !== currentUser.uid) return d;
+                            const updated: DoctorProfile = {
+                              ...d,
+                              specialty: docSpec,
+                              availableSlots: slots,
+                              consultationPriceKaram: docPrice,
+                              isGovtVerifiedFree: docGovFree,
+                              verificationStatus: nextVerificationStatus,
+                              certification: certData,
+                            };
+                            void syncRecordToFirestore('doctor_profile', updated.id, updated.doctorName, updated, false, currentUser.uid);
+                            return updated;
+                          });
                         }
-                        const slots = docSlotsText.split(',').map((s) => s.trim()).filter(Boolean);
-                        const certData = {
-                          licenseNumber: docLicenseNum.trim(),
-                          authority: docAuthority.trim(),
-                          specialtyCert: docSpecialtyCert.trim() || docSpec.trim(),
-                          verifiedAt: existingDocProfile?.certification?.verifiedAt || new Date().toISOString().slice(0, 10),
-                          documentUrl: docCertUrl.trim() || undefined,
+                        const createdDoc: DoctorProfile = {
+                          id: `doc-${Date.now()}`,
+                          doctorUid: currentUser.uid,
+                          doctorUin: currentUser.uin,
+                          doctorName: currentUser.displayName,
+                          specialty: docSpec,
+                          linkedGuideIds: healthGuides.filter((g) => g.doctorUid === currentUser.uid).map((g) => g.id),
+                          availableSlots: slots,
+                          consultationPriceKaram: docPrice,
+                          isGovtVerifiedFree: docGovFree,
+                          verificationStatus: 'Pending',
+                          country: currentUser.country,
+                          city: currentUser.city,
+                          certification: certData,
+                          bookings: [],
+                          isMock: false,
                         };
-                        setDoctorProfiles((prev) => {
-                          const exists = prev.some((d) => d.doctorUid === currentUser.uid);
-                          if (exists) {
-                            return prev.map((d) => {
-                              if (d.doctorUid !== currentUser.uid) return d;
-                              const updated: DoctorProfile = {
-                                ...d,
-                                specialty: docSpec,
-                                availableSlots: slots,
-                                consultationPriceKaram: docPrice,
-                                isGovtVerifiedFree: docGovFree,
-                                certification: certData,
-                              };
-                              void syncRecordToFirestore('doctor_profile', updated.id, updated.doctorName, updated, false, currentUser.uid);
-                              return updated;
-                            });
-                          }
-                          const createdDoc: DoctorProfile = {
-                            id: `doc-${Date.now()}`,
-                            doctorUid: currentUser.uid,
-                            doctorUin: currentUser.uin,
-                            doctorName: currentUser.displayName,
-                            specialty: docSpec,
-                            linkedGuideIds: healthGuides.filter((g) => g.doctorUid === currentUser.uid).map((g) => g.id),
-                            availableSlots: slots,
-                            consultationPriceKaram: docPrice,
-                            isGovtVerifiedFree: docGovFree,
-                            country: currentUser.country,
-                            city: currentUser.city,
-                            certification: certData,
-                            bookings: [],
-                            isMock: false,
-                          };
-                          void syncRecordToFirestore('doctor_profile', createdDoc.id, createdDoc.doctorName, createdDoc, false, currentUser.uid);
-                          return [createdDoc, ...prev];
-                        });
-                        showToast('Saved Certified Doctor profile & license credentials.', 'success');
-                      }}
-                      className="ak-gold-btn px-3 py-2 rounded-lg cursor-pointer"
-                    >
-                      Save Certification
-                    </button>
-                  </div>
+                        void syncRecordToFirestore('doctor_profile', createdDoc.id, createdDoc.doctorName, createdDoc, false, currentUser.uid);
+                        return [createdDoc, ...prev];
+                      });
+                      showToast(
+                        nextVerificationStatus === 'Approved'
+                          ? 'Updated your verified Certified Doctor profile.'
+                          : 'Medical license submitted with Pending status. Admin will review and activate your Certified Doctor role.',
+                        'success'
+                      );
+                    }}
+                    className="ak-gold-btn px-3 py-2 rounded-lg cursor-pointer"
+                  >
+                    {isDoctor ? 'Update License Profile' : 'Submit for Admin Approval'}
+                  </button>
                 </div>
               </div>
-            )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {doctorProfiles.map((doc) => (
+            {doctorProfiles.map((doc) => {
+              const docUser = users.find((u) => u.uid === doc.doctorUid);
+              const isApprovedDoc =
+                doc.verificationStatus === 'Approved' ||
+                Boolean(doc.isMock) ||
+                Boolean(docUser?.roles.includes('doctor'));
+              return (
               <div key={doc.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <UserBadge uid={doc.doctorUid} name={doc.doctorName} uin={doc.doctorUin} subtitle={doc.specialty} />
                     <div className="flex flex-wrap items-center gap-2 mt-2">
                       <span className="text-xs opacity-70">{doc.city}, {doc.country}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          doc.verificationStatus === 'Rejected'
+                            ? 'bg-red-600/15 text-red-600'
+                            : isApprovedDoc
+                              ? 'bg-emerald-600/15 text-emerald-600'
+                              : 'bg-amber-500/15 text-amber-600'
+                        }`}
+                      >
+                        {doc.verificationStatus === 'Rejected'
+                          ? 'Verification Rejected'
+                          : isApprovedDoc
+                            ? 'Admin Verified ✓'
+                            : 'Pending Admin Review'}
+                      </span>
                       <button
                         type="button"
                         onClick={() => openCertificationDialog(doc.doctorUid, doc.doctorUin, doc.doctorName)}
@@ -1005,8 +1040,9 @@ export const HealthView: React.FC = () => {
                     );
                   })}
                 </div>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1233,7 +1269,10 @@ export const HealthView: React.FC = () => {
             {(() => {
               const member = users.find((u) => u.uid === inspectCertDoctor.uid || u.uin === inspectCertDoctor.uin);
               const prof = inspectCertDoctor.profile;
-              const hasDocRole = member ? member.roles.includes('doctor') : Boolean(prof);
+              const hasDocRole =
+                prof?.verificationStatus === 'Approved' ||
+                Boolean(prof?.isMock) ||
+                (member ? member.roles.includes('doctor') : false);
               const cert = prof?.certification;
               const docHref = sanitizeHttpUrl(cert?.documentUrl);
               return (
@@ -1241,8 +1280,22 @@ export const HealthView: React.FC = () => {
                   <div className="ak-gold-container rounded-xl p-3 space-y-1.5">
                     <div className="flex items-center justify-between font-bold">
                       <span>Platform Role Status</span>
-                      <span className={hasDocRole ? 'text-emerald-700' : 'text-amber-700'}>
-                        {hasDocRole ? 'Certified Doctor Active ✓' : 'Unverified Role'}
+                      <span
+                        className={
+                          prof?.verificationStatus === 'Rejected'
+                            ? 'text-red-700'
+                            : hasDocRole
+                              ? 'text-emerald-700'
+                              : 'text-amber-700'
+                        }
+                      >
+                        {prof?.verificationStatus === 'Rejected'
+                          ? 'Verification Rejected'
+                          : prof?.verificationStatus === 'Pending'
+                            ? 'Pending Admin Verification'
+                            : hasDocRole
+                              ? 'Certified Doctor Active ✓'
+                              : 'Unverified Role'}
                       </span>
                     </div>
                     <div>

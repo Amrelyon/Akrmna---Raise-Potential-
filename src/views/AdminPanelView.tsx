@@ -66,6 +66,8 @@ export const AdminPanelView: React.FC = () => {
     associations,
     setAssociations,
     p2pOrders,
+    adminApproveDoctor,
+    adminGraduateTrialCredit,
     adminSettleP2PDispute,
     adminDeleteAllMockData,
     adminAddMockData,
@@ -1081,6 +1083,154 @@ export const AdminPanelView: React.FC = () => {
         </div>
       </div>
 
+      {/* Doctor License Verification Queue */}
+      {(() => {
+        const pendingDoctors = [...doctorProfiles]
+          .filter((d) => d.verificationStatus === 'Pending' || d.verificationStatus === 'Rejected' || d.verificationStatus === 'Approved')
+          .sort((a, b) => (a.verificationStatus === 'Pending' ? -1 : b.verificationStatus === 'Pending' ? 1 : 0));
+        const unflaggedQueue = doctorProfiles.filter((d) => !d.isMock && !d.verificationStatus);
+        const queue = [...pendingDoctors, ...unflaggedQueue];
+        const pendingCount = queue.filter((d) => d.verificationStatus !== 'Approved').length;
+        return (
+          <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-lg flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#C5A059]" /> Certified Doctor License Queue ({pendingCount} Pending)
+              </h2>
+              <span className="text-xs opacity-70">
+                Verify medical board licenses before granting the Doctor role &amp; patient fee minting privileges.
+              </span>
+            </div>
+            {queue.length === 0 ? (
+              <p className="text-xs opacity-65">No pending or submitted doctor license applications.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {queue.map((d) => {
+                  const certHref = sanitizeHttpUrl(d.certification?.documentUrl);
+                  return (
+                    <div key={d.id} className="p-3 rounded-xl border border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm">{d.doctorName} ({d.doctorUin})</span>
+                          <span
+                            className={`px-2 py-0.5 rounded font-semibold ${
+                              d.verificationStatus === 'Approved'
+                                ? 'bg-emerald-600/15 text-emerald-600'
+                                : d.verificationStatus === 'Rejected'
+                                  ? 'bg-red-600/15 text-red-600'
+                                  : 'bg-amber-500/15 text-amber-600'
+                            }`}
+                          >
+                            {d.verificationStatus || 'Pending'}
+                          </span>
+                        </div>
+                        <p className="opacity-80">
+                          Specialty: <strong>{d.specialty}</strong> · {d.city}, {d.country}
+                        </p>
+                        {d.certification && (
+                          <p className="font-mono-num opacity-75">
+                            License: {d.certification.licenseNumber} · Board: {d.certification.authority}
+                            {certHref && (
+                              <>
+                                {' · '}
+                                <a href={certHref} target="_blank" rel="noopener noreferrer" className="text-[#C5A059] underline inline-flex items-center gap-0.5">
+                                  Registry Doc <ExternalLink className="w-3 h-3" />
+                                </a>
+                              </>
+                            )}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {d.verificationStatus !== 'Approved' && (
+                          <button
+                            type="button"
+                            onClick={() => void adminApproveDoctor(d.id, 'Approved')}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Approve Doctor
+                          </button>
+                        )}
+                        {d.verificationStatus !== 'Rejected' && (
+                          <button
+                            type="button"
+                            onClick={() => void adminApproveDoctor(d.id, 'Rejected')}
+                            className="px-3 py-1.5 rounded-lg border border-red-500 text-red-500 font-semibold cursor-pointer hover:bg-red-500/10"
+                          >
+                            Reject
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Anti-Cheat Flagged & Escrow-Held Service Logs Audit */}
+      {(() => {
+        const auditLogs = recognitions.filter(
+          (r) =>
+            !r.isMock &&
+            (Boolean(r.collusionFlagReason) || r.confirmationStatus === 'Pending Confirmation')
+        );
+        return (
+          <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-lg flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-[#C5A059]" /> Anti-Cheat &amp; 24h Escrow Service Log Audit ({auditLogs.length})
+              </h2>
+              <span className="text-xs opacity-70">
+                Review high-value, repeat-pair, small-entity, or newly created service logs before claims release.
+              </span>
+            </div>
+            {auditLogs.length === 0 ? (
+              <p className="text-xs opacity-65">No flagged or pending service logs right now.</p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1 text-xs">
+                {auditLogs.map((r) => (
+                  <div key={r.id} className="p-3 rounded-xl border border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1 max-w-3xl">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold">{r.fromName} → {r.toName}</span>
+                        <span className="font-mono-num font-bold text-[#B38834]">+{r.karamGenerated} K</span>
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-600 font-semibold">
+                          {r.confirmationStatus}
+                        </span>
+                      </div>
+                      {r.collusionFlagReason && (
+                        <p className="text-amber-600 font-medium">{r.collusionFlagReason}</p>
+                      )}
+                      <p className="opacity-75">
+                        {r.serviceWords} · Confirmations: {r.confirmedByUids?.length || 0} / {r.minConfirmationsRequired || 1}
+                        {r.claimableAfter ? ` · Claimable After: ${new Date(r.claimableAfter).toLocaleString()}` : ''}
+                      </p>
+                    </div>
+                    {r.confirmationStatus !== 'Denied' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updated = { ...r, confirmationStatus: 'Denied' as const };
+                          setRecognitions((prev) => prev.map((x) => (x.id === r.id ? updated : x)));
+                          void syncRecordToFirestore('recognition_record', updated.id, updated.serviceWords || 'Denied Log', updated, false, updated.fromUid);
+                          showToast(`Denied & froze Karam claim for ${r.toName}.`, 'info');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold cursor-pointer hover:bg-red-700"
+                      >
+                        Force Deny &amp; Freeze
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* User Directory & Verification */}
       <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1104,9 +1254,18 @@ export const AdminPanelView: React.FC = () => {
                   name={u.displayName}
                   uin={u.uin}
                   avatarUrl={u.avatarUrl}
-                  subtitle={`${u.isMock ? '[Mock Account] · ' : '[Google Account] · '}${u.email} · ${u.city}, ${u.country} · ${u.balanceKaram} K${u.subscriptionUntil ? ` · Sub: ${u.subscriptionUntil}` : ''}`}
+                  subtitle={`${u.isMock ? '[Mock Account] · ' : '[Google Account] · '}${u.email} · ${u.city}, ${u.country} · ${u.balanceKaram} K · Trial: ${u.lockedTrialKaram || 0} K${u.subscriptionUntil ? ` · Sub: ${u.subscriptionUntil}` : ''}`}
                 />
                 <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {(u.lockedTrialKaram || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void adminGraduateTrialCredit(u.uid)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" /> Graduate Trial &amp; Verify
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => toggleUserFlag(u.uid, 'isVerified')}

@@ -481,6 +481,15 @@ export const PeaceGovernanceView: React.FC = () => {
 
   const handleReviewForce = async (member: PeaceForceMember, decision: 'Approved' | 'Rejected') => {
     if (!requireAuth('review Forces applications')) return;
+    if (member.uid === currentUser.uid) {
+      showToast('Security Policy: You cannot approve or reject your own Forces application.', 'error');
+      return;
+    }
+    const scopeLeader = getLeaderForLevel(member.level);
+    if (scopeLeader?.uid !== currentUser.uid && !(isAdminUser && !scopeLeader)) {
+      showToast('Only the elected Area Leader (or Admin) can review this Forces application.', 'error');
+      return;
+    }
     const updated: PeaceForceMember = {
       ...member,
       status: decision,
@@ -499,6 +508,10 @@ export const PeaceGovernanceView: React.FC = () => {
     if (!requireAuth('assign a Forces task')) return;
     const targetForce = peaceForces.find((f) => f.id === taskAssigneeId && f.status === 'Approved');
     if (!targetForce || !taskTitle.trim()) return;
+    if (targetForce.uid === currentUser.uid) {
+      showToast('Security Policy: You cannot assign rewardable Forces tasks to yourself.', 'error');
+      return;
+    }
     const task: PeaceForceTask = {
       id: `ftask-${Date.now()}`,
       forceMemberId: targetForce.id,
@@ -557,6 +570,18 @@ export const PeaceGovernanceView: React.FC = () => {
 
   const handleRewardForceTask = async (task: PeaceForceTask) => {
     if (!requireAuth('reward a Forces task')) return;
+    if (task.assigneeUid === currentUser.uid) {
+      showToast('Security Policy: Leaders cannot reward their own task.', 'error');
+      return;
+    }
+    if (task.leaderUid !== currentUser.uid && !isAdminUser) {
+      showToast('Only the assigning Area Leader or Admin can reward this task.', 'error');
+      return;
+    }
+    if (task.status !== 'Reported') {
+      showToast('The assignee must submit a task report before a Karam reward can be released.', 'error');
+      return;
+    }
     const cfg = rewardDrafts[task.id] || { hours: 2, appreciation: 7, availability: 3 };
     const hours = Math.min(12, Math.max(0.5, cfg.hours));
     const appreciation = Math.min(10, Math.max(1, cfg.appreciation));
@@ -1406,7 +1431,7 @@ export const PeaceGovernanceView: React.FC = () => {
                           >
                             <Briefcase className="w-3.5 h-3.5" /> {resumeExpanded ? 'Hide Resume' : 'Inspect Resume'}
                           </button>
-                          {canLeaderReview && member.status !== 'Approved' && (
+                          {canLeaderReview && member.uid !== currentUser.uid && member.status !== 'Approved' && (
                             <button
                               type="button"
                               onClick={() => void handleReviewForce(member, 'Approved')}
@@ -1415,7 +1440,7 @@ export const PeaceGovernanceView: React.FC = () => {
                               <CheckCircle2 className="w-3.5 h-3.5" /> Approve
                             </button>
                           )}
-                          {canLeaderReview && member.status === 'Pending' && (
+                          {canLeaderReview && member.uid !== currentUser.uid && member.status === 'Pending' && (
                             <button
                               type="button"
                               onClick={() => void handleReviewForce(member, 'Rejected')}
@@ -1548,7 +1573,7 @@ export const PeaceGovernanceView: React.FC = () => {
                 >
                   <option value="">Select Approved Force Member...</option>
                   {peaceForces
-                    .filter((f) => f.status === 'Approved' && f.level === level)
+                    .filter((f) => f.status === 'Approved' && f.level === level && f.uid !== currentUser.uid)
                     .map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.name} — {f.role} ({f.areaLabel})
@@ -1581,9 +1606,9 @@ export const PeaceGovernanceView: React.FC = () => {
                 .filter((t) => t.level === level)
                 .map((task) => {
                   const isAssignee = task.assigneeUid === currentUser.uid;
-                  const taskLeader = getLeaderForLevel(task.level);
                   const canLeaderReward =
-                    taskLeader?.uid === currentUser.uid || (isAdminUser && !taskLeader);
+                    task.assigneeUid !== currentUser.uid &&
+                    (task.leaderUid === currentUser.uid || isAdminUser);
                   const rCfg = rewardDrafts[task.id] || { hours: 2, appreciation: 7, availability: 3 };
                   const previewKaram = Number(
                     ((Math.min(12, Math.max(0.5, rCfg.hours)) * Math.min(10, Math.max(1, rCfg.appreciation))) /
@@ -1652,7 +1677,7 @@ export const PeaceGovernanceView: React.FC = () => {
                       )}
 
                       {/* Area Leader Karam Equation Reward Controls */}
-                      {canLeaderReward && task.status !== 'Rewarded' && (
+                      {canLeaderReward && task.status === 'Reported' && (
                         <div className="pt-2 border-t border-[var(--ak-border)] space-y-2">
                           <div className="font-semibold flex items-center gap-1.5">
                             <Coins className="w-3.5 h-3.5 text-[#C5A059]" /> Reward Task via Karam Equation (Hours × Appreciation ÷ Availability)

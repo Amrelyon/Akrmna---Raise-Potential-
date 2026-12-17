@@ -31,7 +31,14 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified() && request.auth.token.email == 'amrelyon@gmail.com';
+      return isVerified() && (
+        request.auth.token.email == 'amrelyon@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function trialBal(data) {
+      return ('lockedTrialKaram' in data && data.lockedTrialKaram is number) ? data.lockedTrialKaram : 0;
     }
 
     function isValidUserResume(resume) {
@@ -51,7 +58,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'uin', 'displayName', 'avatarUrl', 'country', 'city', 'district',
           'nationality', 'familyGroup', 'bio', 'serviceProfile', 'resumeSummary', 'resume', 'publicContact',
-          'socialLinks', 'introVideoUrl', 'roles', 'isEmergencyRespondent', 'isVerified', 'isBlocked', 'isMock', 'masteryScore',
+          'socialLinks', 'introVideoUrl', 'roles', 'isEmergencyRespondent', 'isVerified', 'isBlocked',
+          'frozenUntil', 'subscriptionUntil', 'isMock', 'masteryScore', 'locationCooldownUntil',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
@@ -74,15 +82,20 @@ service cloud.firestore {
         (!('isEmergencyRespondent' in data) || data.isEmergencyRespondent is bool) &&
         (!('isVerified' in data) || data.isVerified is bool) &&
         (!('isBlocked' in data) || data.isBlocked is bool) &&
+        (!('frozenUntil' in data) || (data.frozenUntil is string && data.frozenUntil.size() <= 64)) &&
+        (!('subscriptionUntil' in data) || (data.subscriptionUntil is string && data.subscriptionUntil.size() <= 64)) &&
         (!('isMock' in data) || data.isMock is bool) &&
-        (!('masteryScore' in data) || data.masteryScore is number);
+        (!('masteryScore' in data) || data.masteryScore is number) &&
+        (!('locationCooldownUntil' in data) || data.locationCooldownUntil is timestamp) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
     function isValidUserPrivate(data) {
       return data.keys().hasAll(['uid', 'uin', 'email', 'balanceKaram']) &&
         data.keys().hasOnly([
-          'uid', 'uin', 'email', 'balanceKaram', 'monthlyIncomeKaram',
-          'monthlyObligationsKaram', 'inactivityDaysThreshold', 'wealthSuccessors',
+          'uid', 'uin', 'email', 'balanceKaram', 'lockedTrialKaram', 'lastCreditClaimId',
+          'monthlyIncomeKaram', 'monthlyObligationsKaram', 'inactivityDaysThreshold', 'wealthSuccessors',
           'pictureHistoryCount', 'pictureHistory', 'savedHealthGuideIds',
           'enrolledCourseIds', 'earnedCertificates', 'notifications',
           'masteryHours', 'leadershipHours', 'updatedAt'
@@ -91,6 +104,8 @@ service cloud.firestore {
         data.uin is string && data.uin.size() <= 32 && data.uin.matches('^UIN-[0-9]+$') &&
         data.email is string && data.email.size() <= 200 &&
         data.balanceKaram is number && data.balanceKaram >= 0 &&
+        (!('lockedTrialKaram' in data) || (data.lockedTrialKaram is number && data.lockedTrialKaram >= 0 && data.lockedTrialKaram <= 100)) &&
+        (!('lastCreditClaimId' in data) || isValidId(data.lastCreditClaimId)) &&
         (!('monthlyIncomeKaram' in data) || data.monthlyIncomeKaram is number) &&
         (!('monthlyObligationsKaram' in data) || data.monthlyObligationsKaram is number) &&
         (!('inactivityDaysThreshold' in data) || data.inactivityDaysThreshold is number) &&
@@ -102,7 +117,29 @@ service cloud.firestore {
         (!('earnedCertificates' in data) || (data.earnedCertificates is list && data.earnedCertificates.size() <= 100 && (data.earnedCertificates.size() == 0 || data.earnedCertificates[0] is map))) &&
         (!('notifications' in data) || (data.notifications is list && data.notifications.size() <= 100 && (data.notifications.size() == 0 || data.notifications[0] is map))) &&
         (!('masteryHours' in data) || data.masteryHours is map) &&
-        (!('leadershipHours' in data) || data.leadershipHours is map);
+        (!('leadershipHours' in data) || data.leadershipHours is map) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidKaramClaim(data) {
+      return data.keys().hasAll(['id', 'claimantUid', 'sourceType', 'sourceId', 'amountKaram']) &&
+        data.keys().hasOnly(['id', 'claimantUid', 'sourceType', 'sourceId', 'amountKaram', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.claimantUid) &&
+        data.sourceType in ['recognition', 'ledger_transfer', 'p2p_release', 'p2p_refund', 'engineering_release', 'forces_reward'] &&
+        isValidId(data.sourceId) &&
+        data.amountKaram is number && data.amountKaram > 0 && data.amountKaram <= 100000 &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
+    function isValidServiceVote(data) {
+      return data.keys().hasAll(['id', 'recId', 'voterUid', 'decision']) &&
+        data.keys().hasOnly(['id', 'recId', 'voterUid', 'decision', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.recId) &&
+        isValidId(data.voterUid) &&
+        data.decision in ['confirm', 'deny'] &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
     }
 
     function isValidPinMedia(media) {
@@ -153,17 +190,18 @@ service cloud.firestore {
     function isValidLedgerTx(data) {
       return data.keys().hasAll(['id', 'fromUid', 'fromUin', 'toUin', 'amountKaram', 'type']) &&
         data.keys().hasOnly([
-          'id', 'fromUid', 'fromUin', 'toUin', 'toName', 'amountKaram', 'feeKaram',
+          'id', 'fromUid', 'fromUin', 'toUid', 'toUin', 'toName', 'amountKaram', 'feeKaram',
           'type', 'description', 'scope', 'country', 'city', 'district', 'isMock', 'createdAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.fromUid) &&
+        (!('toUid' in data) || isValidId(data.toUid)) &&
         data.fromUin is string && data.fromUin.size() <= 32 &&
         data.toUin is string && data.toUin.size() <= 32 &&
         (!('toName' in data) || (data.toName is string && data.toName.size() <= 120)) &&
         data.amountKaram is number && data.amountKaram >= 0 &&
         data.type is string && data.type.size() <= 64 &&
-        (!('feeKaram' in data) || data.feeKaram is number) &&
+        (!('feeKaram' in data) || (data.feeKaram is number && data.feeKaram >= 0)) &&
         (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
         (!('scope' in data) || data.scope in ['House', 'District', 'City', 'Country', 'Global']) &&
         (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
@@ -176,10 +214,67 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'domain', 'ownerUid', 'title']) &&
         data.keys().hasOnly(['id', 'domain', 'ownerUid', 'title', 'payload', 'isMock', 'updatedAt']) &&
         isValidId(data.id) &&
-        data.domain is string && data.domain.size() <= 64 &&
+        data.domain is string && data.domain.size() > 0 && data.domain.size() <= 64 &&
         isValidId(data.ownerUid) &&
         data.title is string && data.title.size() > 0 && data.title.size() <= 240 &&
-        (!('isMock' in data) || data.isMock is bool);
+        (!('isMock' in data) || data.isMock is bool) &&
+        (!('payload' in data) || data.payload is map);
+    }
+
+    function isValidRecognitionCreate(p, uid) {
+      return p is map &&
+        p.fromUid == uid &&
+        p.toUid is string && p.toUid.size() > 0 &&
+        (p.toUid != uid || p.confirmationStatus == 'Help Requested (No Confirmation Needed)' || p.confirmationTargetType == 'doctor') &&
+        p.workHours is number && p.workHours >= 0.5 && p.workHours <= 12 &&
+        p.appreciationScore is number && p.appreciationScore >= 1 && p.appreciationScore <= 10 &&
+        p.availabilityScore is number && p.availabilityScore >= 1 && p.availabilityScore <= 10 &&
+        p.karamGenerated is number && p.karamGenerated >= 0 &&
+        p.karamGenerated <= (p.workHours * p.appreciationScore) / p.availabilityScore + 0.02 &&
+        p.confirmedByUids is list && p.confirmedByUids.size() == 0 &&
+        p.deniedByUids is list && p.deniedByUids.size() == 0 &&
+        p.taggedConfirmationIds is list && p.taggedConfirmationIds.size() <= 200 &&
+        (
+          p.confirmationStatus == 'Pending Confirmation' ||
+          (p.confirmationStatus == 'Help Requested (No Confirmation Needed)' && p.karamGenerated == 0)
+        );
+    }
+
+    function isValidRecognitionVoteUpdate(oldP, newP, uid) {
+      let minReq = ('minConfirmationsRequired' in oldP && oldP.minConfirmationsRequired is number && oldP.minConfirmationsRequired >= 1)
+        ? oldP.minConfirmationsRequired
+        : (oldP.requiresMajority == true
+            ? math.floor(oldP.taggedConfirmationIds.size() / 2) + 1
+            : 1);
+      let isConfirming = (uid in newP.confirmedByUids) && !(uid in newP.deniedByUids);
+      let isDenying = (uid in newP.deniedByUids) && !(uid in newP.confirmedByUids);
+      let confirmDeltaOk = isConfirming
+        ? ((!(uid in oldP.confirmedByUids) && newP.confirmedByUids.size() == oldP.confirmedByUids.size() + 1 && newP.confirmedByUids.hasAll(oldP.confirmedByUids)) &&
+           ((uid in oldP.deniedByUids && newP.deniedByUids.size() == oldP.deniedByUids.size() - 1 && oldP.deniedByUids.hasAll(newP.deniedByUids)) ||
+            (!(uid in oldP.deniedByUids) && newP.deniedByUids == oldP.deniedByUids)))
+        : (isDenying &&
+           (!(uid in oldP.deniedByUids) && newP.deniedByUids.size() == oldP.deniedByUids.size() + 1 && newP.deniedByUids.hasAll(oldP.deniedByUids)) &&
+           ((uid in oldP.confirmedByUids && newP.confirmedByUids.size() == oldP.confirmedByUids.size() - 1 && oldP.confirmedByUids.hasAll(newP.confirmedByUids)) ||
+            (!(uid in oldP.confirmedByUids) && newP.confirmedByUids == oldP.confirmedByUids)));
+      let statusOk = (
+        (newP.confirmationStatus == 'Authenticated' && newP.confirmedByUids.size() >= minReq) ||
+        (newP.confirmationStatus == 'Denied' && newP.deniedByUids.size() >= minReq) ||
+        (newP.confirmationStatus == 'Pending Confirmation')
+      );
+      return oldP.confirmationStatus == 'Pending Confirmation' &&
+        uid in oldP.taggedConfirmationIds &&
+        uid != oldP.fromUid &&
+        newP.diff(oldP).affectedKeys().hasOnly(['confirmedByUids', 'deniedByUids', 'confirmationStatus', 'authenticatedAt', 'claimableAfter', 'claimableAfterTs']) &&
+        confirmDeltaOk &&
+        statusOk &&
+        (
+          !('claimableAfterTs' in newP) ||
+          (
+            newP.claimableAfterTs is timestamp &&
+            newP.claimableAfterTs >= request.time + duration.value(23, 'h') &&
+            newP.claimableAfterTs <= request.time + duration.value(25, 'h')
+          )
+        );
     }
 
     function isValidReport(data) {
@@ -205,9 +300,18 @@ service cloud.firestore {
       allow create: if isValidId(userId) && isVerified() && isValidUserPublic(incoming()) && (
         isAdmin() || (
           incoming().uid == request.auth.uid &&
+          incoming().country.size() >= 2 &&
+          incoming().city.size() >= 2 &&
+          incoming().district.size() >= 2 &&
           (!('isBlocked' in incoming()) || incoming().isBlocked == false) &&
           (!('isVerified' in incoming()) || incoming().isVerified == false) &&
-          (!('roles' in incoming()) || incoming().roles.hasOnly(['member', 'doctor', 'mentor', 'educator']))
+          !('frozenUntil' in incoming()) &&
+          !('subscriptionUntil' in incoming()) &&
+          (!('roles' in incoming()) || incoming().roles.hasOnly(['member', 'mentor', 'educator', 'developer', 'engineer', 'logistics'])) &&
+          (
+            !('locationCooldownUntil' in incoming()) ||
+            (incoming().locationCooldownUntil >= request.time + duration.value(29, 'd') && incoming().locationCooldownUntil <= request.time + duration.value(31, 'd'))
+          )
         )
       );
       allow update: if isValidId(userId) && isVerified() && isValidUserPublic(incoming()) && (
@@ -215,12 +319,40 @@ service cloud.firestore {
           isOwner(userId) &&
           incoming().uid == existing().uid &&
           incoming().uin == existing().uin &&
-          (!('roles' in incoming()) || incoming().roles.hasOnly(['member', 'doctor', 'developer', 'engineer', 'logistics', 'mentor', 'educator'])) &&
+          (!('createdAt' in existing()) || (('createdAt' in incoming()) && incoming().createdAt == existing().createdAt)) &&
+          (!('roles' in incoming()) ||
+            incoming().roles.hasOnly(['member', 'mentor', 'educator', 'developer', 'engineer', 'logistics']) ||
+            (existing().roles is list && 'doctor' in existing().roles &&
+             incoming().roles.hasOnly(['member', 'doctor', 'mentor', 'educator', 'developer', 'engineer', 'logistics']))
+          ) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'avatarUrl', 'country', 'city', 'district',
             'nationality', 'familyGroup', 'bio', 'serviceProfile', 'resumeSummary', 'resume',
-            'publicContact', 'socialLinks', 'introVideoUrl', 'roles', 'isEmergencyRespondent', 'masteryScore', 'updatedAt'
-          ])
+            'publicContact', 'socialLinks', 'introVideoUrl', 'roles', 'isEmergencyRespondent',
+            'masteryScore', 'locationCooldownUntil', 'updatedAt'
+          ]) &&
+          (
+            (
+              incoming().country == existing().country &&
+              incoming().city == existing().city &&
+              incoming().district == existing().district &&
+              (('familyGroup' in incoming()) == ('familyGroup' in existing())) &&
+              (!('familyGroup' in incoming()) || incoming().familyGroup == existing().familyGroup) &&
+              (
+                (!('locationCooldownUntil' in incoming()) && !('locationCooldownUntil' in existing())) ||
+                (('locationCooldownUntil' in incoming()) && ('locationCooldownUntil' in existing()) && incoming().locationCooldownUntil == existing().locationCooldownUntil)
+              )
+            ) ||
+            (
+              incoming().country.size() >= 2 &&
+              incoming().city.size() >= 2 &&
+              incoming().district.size() >= 2 &&
+              (!('locationCooldownUntil' in existing()) || request.time >= existing().locationCooldownUntil) &&
+              ('locationCooldownUntil' in incoming()) &&
+              incoming().locationCooldownUntil >= request.time + duration.value(29, 'd') &&
+              incoming().locationCooldownUntil <= request.time + duration.value(31, 'd')
+            )
+          )
         )
       );
       allow delete: if isValidId(userId) && isAdmin();
@@ -230,11 +362,132 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isVerified() && isValidUserPrivate(incoming()) && incoming().uid == userId && (
-        isAdmin() || (isOwner(userId) && incoming().balanceKaram <= 100)
+        isAdmin() || (
+          isOwner(userId) &&
+          incoming().balanceKaram == 0 &&
+          (!('lockedTrialKaram' in incoming()) || (incoming().lockedTrialKaram >= 0 && incoming().lockedTrialKaram <= 100))
+        )
       );
-      allow update: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin()) && isValidUserPrivate(incoming()) &&
-        incoming().uid == existing().uid && incoming().uin == existing().uin;
+      allow update: if isValidId(userId) && isVerified() && isValidUserPrivate(incoming()) &&
+        incoming().uid == existing().uid && incoming().uin == existing().uin && (
+          isAdmin() || (
+            isOwner(userId) &&
+            (
+              !('lockedTrialKaram' in incoming()) ||
+              ('lockedTrialKaram' in existing() && incoming().lockedTrialKaram <= existing().lockedTrialKaram) ||
+              (!('lockedTrialKaram' in existing()) && incoming().lockedTrialKaram == 0)
+            ) &&
+            (
+              incoming().balanceKaram <= existing().balanceKaram ||
+              (
+                (incoming().balanceKaram - existing().balanceKaram) > 0 &&
+                (incoming().balanceKaram - existing().balanceKaram) <= 100000.02 &&
+                ('lastCreditClaimId' in incoming()) &&
+                !exists(/databases/$(database)/documents/karam_claims/$(incoming().lastCreditClaimId)) &&
+                existsAfter(/databases/$(database)/documents/karam_claims/$(incoming().lastCreditClaimId)) &&
+                getAfter(/databases/$(database)/documents/karam_claims/$(incoming().lastCreditClaimId)).data.claimantUid == request.auth.uid &&
+                getAfter(/databases/$(database)/documents/karam_claims/$(incoming().lastCreditClaimId)).data.amountKaram >= (incoming().balanceKaram - existing().balanceKaram) - 0.02 &&
+                getAfter(/databases/$(database)/documents/karam_claims/$(incoming().lastCreditClaimId)).data.amountKaram <= (incoming().balanceKaram - existing().balanceKaram) + 0.02
+              )
+            )
+          )
+        );
       allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /karam_claims/{claimId} {
+      allow get: if isValidId(claimId) && (isAdmin() || (isVerified() && existing().claimantUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.claimantUid == request.auth.uid);
+      allow create: if isValidId(claimId) && isVerified() && isValidKaramClaim(incoming()) &&
+        incoming().claimantUid == request.auth.uid &&
+        incoming().id == claimId && (
+          isAdmin() ||
+          (
+            incoming().sourceType == 'recognition' &&
+            claimId == 'claim_recognition_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.domain == 'recognition_record' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmationStatus == 'Authenticated' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.toUid == request.auth.uid &&
+            (
+              get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.fromUid != request.auth.uid ||
+              (
+                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmationTargetType == 'doctor' &&
+                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmedByUids.size() > 0 &&
+                !(request.auth.uid in get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmedByUids)
+              )
+            ) &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated > 0 &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated <= 120 &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated + 0.02 &&
+            (
+              !('claimableAfterTs' in get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload) ||
+              !(get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.claimableAfterTs is timestamp) ||
+              request.time >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.claimableAfterTs
+            )
+          ) ||
+          (
+            incoming().sourceType == 'ledger_transfer' &&
+            claimId == 'claim_ledger_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.fromUid != request.auth.uid &&
+            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.toUid == request.auth.uid &&
+            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription'] &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram + 0.02
+          ) ||
+          (
+            incoming().sourceType == 'p2p_release' &&
+            claimId == 'claim_p2prel_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.domain == 'p2p_exchange' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.status in ['Completed', 'SettledReleaseBuyer'] &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.buyerUid == request.auth.uid &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamAmount - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamAmount + 0.02
+          ) ||
+          (
+            incoming().sourceType == 'p2p_refund' &&
+            claimId == 'claim_p2pref_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.domain == 'p2p_exchange' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.status == 'SettledRefundSeller' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.sellerUid == request.auth.uid &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamAmount - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamAmount + 0.02
+          ) ||
+          (
+            incoming().sourceType == 'engineering_release' &&
+            claimId == 'claim_eng_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.domain == 'engineering_order' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.status == 'FulfillmentConfirmed' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.engineerUid == request.auth.uid &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.priceKaram - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.priceKaram + 0.02
+          ) ||
+          (
+            incoming().sourceType == 'forces_reward' &&
+            claimId == 'claim_force_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.domain == 'peace_task' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.status == 'Rewarded' &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.assigneeUid == request.auth.uid &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.leaderUid != request.auth.uid &&
+            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.rewardKaram <= 120 &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.rewardKaram - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.rewardKaram + 0.02
+          )
+        );
+      allow update, delete: if isValidId(claimId) && isAdmin();
+    }
+
+    match /service_votes/{voteId} {
+      allow get: if isValidId(voteId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(voteId) && isVerified() && isValidServiceVote(incoming()) &&
+        voteId == incoming().recId + '_' + request.auth.uid &&
+        incoming().voterUid == request.auth.uid &&
+        get(/databases/$(database)/documents/platform_records/$(incoming().recId)).data.domain == 'recognition_record' &&
+        get(/databases/$(database)/documents/platform_records/$(incoming().recId)).data.payload.confirmationStatus == 'Pending Confirmation' &&
+        get(/databases/$(database)/documents/platform_records/$(incoming().recId)).data.payload.fromUid != request.auth.uid &&
+        request.auth.uid in get(/databases/$(database)/documents/platform_records/$(incoming().recId)).data.payload.taggedConfirmationIds;
+      allow update, delete: if isValidId(voteId) && isAdmin();
     }
 
     match /map_pins/{pinId} {
@@ -261,26 +514,235 @@ service cloud.firestore {
     }
 
     match /ledger/{txId} {
-      allow get: if isValidId(txId) && (isAdmin() || (isVerified() && existing().fromUid == request.auth.uid));
-      allow list: if isAdmin() || (isVerified() && resource.data.fromUid == request.auth.uid);
-      allow create: if isValidId(txId) && isVerified() && isValidLedgerTx(incoming()) &&
-        (incoming().fromUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(txId) && (
+        isAdmin() ||
+        (isVerified() && (existing().fromUid == request.auth.uid || ('toUid' in existing() && existing().toUid == request.auth.uid)))
+      );
+      allow list: if isAdmin() || (isVerified() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid));
+      allow create: if isValidId(txId) && isVerified() && isValidLedgerTx(incoming()) && (
+        isAdmin() || (
+          incoming().fromUid == request.auth.uid &&
+          incoming().amountKaram > 0 &&
+          !(incoming().type in ['ForcesReward', 'P2PDisputeSettle', 'P2PRelease', 'EngineeringRelease']) &&
+          existsAfter(/databases/$(database)/documents/users_private/$(request.auth.uid)) &&
+          (
+            (
+              incoming().type in ['CertificateUnlock', 'RoomAdUnlock', 'ScheduleExport'] &&
+              (
+                getAfter(/databases/$(database)/documents/users_private/$(request.auth.uid)).data.balanceKaram +
+                trialBal(getAfter(/databases/$(database)/documents/users_private/$(request.auth.uid)).data)
+              ) <= (
+                get(/databases/$(database)/documents/users_private/$(request.auth.uid)).data.balanceKaram +
+                trialBal(get(/databases/$(database)/documents/users_private/$(request.auth.uid)).data)
+              ) - incoming().amountKaram + 0.02
+            ) ||
+            (
+              getAfter(/databases/$(database)/documents/users_private/$(request.auth.uid)).data.balanceKaram <=
+              get(/databases/$(database)/documents/users_private/$(request.auth.uid)).data.balanceKaram - incoming().amountKaram + 0.02
+            )
+          )
+        )
+      );
       allow update, delete: if isValidId(txId) && isAdmin();
     }
 
     match /platform_records/{recordId} {
       allow get: if isValidId(recordId);
       allow list: if true;
-      allow create: if isValidId(recordId) && isVerified() && isValidPlatformRecord(incoming()) &&
-        (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(recordId) && isVerified() && isValidPlatformRecord(incoming()) && (
+        isAdmin() || (
+          incoming().ownerUid == request.auth.uid &&
+          (
+            (incoming().domain == 'recognition_record' && isValidRecognitionCreate(incoming().payload, request.auth.uid)) ||
+            (incoming().domain == 'peace_task' && incoming().payload.leaderUid == request.auth.uid && incoming().payload.assigneeUid != request.auth.uid && incoming().payload.status == 'Assigned') ||
+            (incoming().domain == 'peace_force' && incoming().payload.uid == request.auth.uid && incoming().payload.status == 'Pending') ||
+            (incoming().domain == 'doctor_profile' && incoming().payload.doctorUid == request.auth.uid && (!('verificationStatus' in incoming().payload) || incoming().payload.verificationStatus == 'Pending')) ||
+            (incoming().domain == 'p2p_exchange' && incoming().payload.ownerUid == request.auth.uid && incoming().payload.status == 'Open') ||
+            (incoming().domain == 'engineering_order' && incoming().payload.buyerUid == request.auth.uid && incoming().payload.status == 'EscrowedPendingFulfillment') ||
+            !(incoming().domain in ['recognition_record', 'peace_task', 'peace_force', 'doctor_profile', 'p2p_exchange', 'engineering_order'])
+          )
+        )
+      );
       allow update: if isValidId(recordId) && isVerified() && isValidPlatformRecord(incoming()) && (
         isAdmin() || (
           incoming().id == existing().id &&
           incoming().domain == existing().domain &&
           incoming().ownerUid == existing().ownerUid &&
-          (
-            existing().ownerUid == request.auth.uid ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
+          (!('isMock' in existing()) || (!('isMock' in incoming()) || incoming().isMock == existing().isMock)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'payload', 'updatedAt']) && (
+            // Domain 1: Service Logs & Recognition (Zero blank overwrites, strict voter-only & anti-self-confirm rules)
+            (
+              existing().domain == 'recognition_record' && (
+                (existing().ownerUid == request.auth.uid && incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['comment', 'media', 'editLog'])) ||
+                (existing().payload.toUid == request.auth.uid && incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['reply', 'replyMedia', 'replyEditLog'])) ||
+                (
+                  existing().payload.toUid == request.auth.uid &&
+                  existing().payload.confirmationStatus == 'Authenticated' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['recipientCredited']) &&
+                  incoming().payload.recipientCredited == true
+                ) ||
+                isValidRecognitionVoteUpdate(existing().payload, incoming().payload, request.auth.uid)
+              )
+            ) ||
+            // Domain 2: Peace Force Tasks (No self-rewarding, bounded formula)
+            (
+              existing().domain == 'peace_task' && (
+                (
+                  existing().payload.assigneeUid == request.auth.uid &&
+                  existing().payload.status == 'Assigned' &&
+                  incoming().payload.status == 'Reported' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['status', 'reportText', 'reportMedia', 'reportedAt'])
+                ) ||
+                (
+                  existing().payload.assigneeUid == request.auth.uid &&
+                  existing().payload.status == 'Rewarded' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['assigneePrivCredited']) &&
+                  incoming().payload.assigneePrivCredited == true
+                ) ||
+                (
+                  existing().payload.leaderUid == request.auth.uid &&
+                  existing().payload.assigneeUid != request.auth.uid &&
+                  existing().payload.status == 'Reported' &&
+                  incoming().payload.status == 'Rewarded' &&
+                  incoming().payload.rewardHours is number && incoming().payload.rewardHours >= 0.5 && incoming().payload.rewardHours <= 12 &&
+                  incoming().payload.rewardAppreciation is number && incoming().payload.rewardAppreciation >= 1 && incoming().payload.rewardAppreciation <= 10 &&
+                  incoming().payload.rewardAvailability is number && incoming().payload.rewardAvailability >= 1 && incoming().payload.rewardAvailability <= 10 &&
+                  incoming().payload.rewardKaram is number && incoming().payload.rewardKaram > 0 && incoming().payload.rewardKaram <= 120 &&
+                  incoming().payload.rewardKaram <= (incoming().payload.rewardHours * incoming().payload.rewardAppreciation) / incoming().payload.rewardAvailability + 0.02 &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['status', 'rewardHours', 'rewardAppreciation', 'rewardAvailability', 'rewardKaram', 'rewardedByName', 'rewardedAt'])
+                )
+              )
+            ) ||
+            // Domain 3: Peace Force Membership (Cannot self-approve)
+            (
+              existing().domain == 'peace_force' && (
+                (
+                  existing().payload.uid != request.auth.uid &&
+                  existing().payload.status == 'Pending' &&
+                  incoming().payload.status in ['Approved', 'Rejected'] &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['status', 'reviewedByName', 'reviewedByUin', 'reviewedAt'])
+                ) ||
+                (
+                  existing().ownerUid == request.auth.uid &&
+                  existing().payload.status == 'Pending' &&
+                  incoming().payload.status == 'Pending'
+                )
+              )
+            ) ||
+            // Domain 4: P2P Exchange Orders (Strict escrow participant transitions)
+            (
+              existing().domain == 'p2p_exchange' && (
+                (
+                  existing().payload.status == 'Open' &&
+                  existing().payload.ownerUid != request.auth.uid &&
+                  incoming().payload.status == 'DealActive' &&
+                  incoming().payload.karamAmount == existing().payload.karamAmount &&
+                  incoming().payload.ownerUid == existing().payload.ownerUid &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['status', 'karamEscrowed', 'dealStartedAt', 'sellerUid', 'sellerUin', 'sellerName', 'buyerUid', 'buyerUin', 'buyerName'])
+                ) ||
+                (
+                  existing().payload.status == 'DealActive' &&
+                  existing().payload.buyerUid == request.auth.uid &&
+                  incoming().payload.status == 'InvoiceAttached' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['status', 'invoiceUrl', 'invoiceNote', 'invoiceAttachedAt'])
+                ) ||
+                (
+                  existing().payload.status in ['DealActive', 'InvoiceAttached'] &&
+                  existing().payload.sellerUid == request.auth.uid &&
+                  incoming().payload.status == 'Completed' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['status', 'completedAt', 'buyerPrivCredited'])
+                ) ||
+                (
+                  existing().payload.status in ['Open', 'DealActive', 'InvoiceAttached'] &&
+                  (existing().payload.buyerUid == request.auth.uid || existing().payload.sellerUid == request.auth.uid) &&
+                  incoming().payload.status == 'Disputed' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
+                    'status', 'disputeReportedByUid', 'disputeReportedByUin', 'disputeReportedByName',
+                    'disputeReason', 'disputeEvidenceUrl', 'disputeReportedAt', 'disputeReportId'
+                  ])
+                ) ||
+                (
+                  existing().payload.status in ['Completed', 'SettledReleaseBuyer'] &&
+                  existing().payload.buyerUid == request.auth.uid &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['buyerPrivCredited']) &&
+                  incoming().payload.buyerPrivCredited == true
+                ) ||
+                (
+                  existing().payload.status == 'SettledRefundSeller' &&
+                  existing().payload.sellerUid == request.auth.uid &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['sellerPrivRefunded']) &&
+                  incoming().payload.sellerPrivRefunded == true
+                )
+              )
+            ) ||
+            // Domain 5: Engineering Orders (Strict escrow participant transitions)
+            (
+              existing().domain == 'engineering_order' && (
+                (
+                  existing().payload.status == 'EscrowedPendingFulfillment' &&
+                  existing().payload.engineerUid == request.auth.uid &&
+                  incoming().payload.status == 'DeliveredAwaitingConfirmation' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['status', 'deliveryNote', 'updatedAt'])
+                ) ||
+                (
+                  existing().payload.status in ['EscrowedPendingFulfillment', 'DeliveredAwaitingConfirmation'] &&
+                  existing().payload.buyerUid == request.auth.uid &&
+                  incoming().payload.status == 'FulfillmentConfirmed' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['status', 'confirmedAt', 'updatedAt', 'engineerPrivCredited'])
+                ) ||
+                (
+                  existing().payload.status == 'FulfillmentConfirmed' &&
+                  existing().payload.engineerUid == request.auth.uid &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['engineerPrivCredited']) &&
+                  incoming().payload.engineerPrivCredited == true
+                )
+              )
+            ) ||
+            // Domain 6: Doctor Profiles (Cannot self-approve verificationStatus)
+            (
+              existing().domain == 'doctor_profile' && (
+                (
+                  existing().payload.doctorUid == request.auth.uid &&
+                  (
+                    (!('verificationStatus' in existing().payload) && !('verificationStatus' in incoming().payload)) ||
+                    (('verificationStatus' in existing().payload) && ('verificationStatus' in incoming().payload) && incoming().payload.verificationStatus == existing().payload.verificationStatus)
+                  )
+                ) ||
+                (
+                  incoming().payload.doctorUid == existing().payload.doctorUid &&
+                  (
+                    (!('verificationStatus' in existing().payload) && !('verificationStatus' in incoming().payload)) ||
+                    (('verificationStatus' in existing().payload) && ('verificationStatus' in incoming().payload) && incoming().payload.verificationStatus == existing().payload.verificationStatus)
+                  ) &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['bookings'])
+                )
+              )
+            ) ||
+            // Domain 7: Collaborative community records (Owner or verified participant interaction only)
+            (
+              existing().domain in [
+                'news_post', 'group_room', 'interest_post', 'interest_response', 'peace_record',
+                'education_lesson', 'ai_function', 'physical_product', 'aol_device', 'aol_workflow',
+                'health_guide', 'association', 'marketplace_listing', 'logistics_provider',
+                'delivery_order', 'user_schedule', 'saved_batch'
+              ] && (
+                existing().ownerUid == request.auth.uid ||
+                (
+                  existing().domain == 'association' &&
+                  incoming().payload.leaderUid == existing().payload.leaderUid &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
+                    'pendingRequestUids', 'memberUids', 'leaderVotes', 'scopeChat', 'projects', 'totalIncomeKaram', 'totalSpendingKaram'
+                  ])
+                ) ||
+                (
+                  existing().domain != 'association' &&
+                  existing().domain != 'user_schedule' &&
+                  existing().domain != 'saved_batch' &&
+                  (!('ownerUid' in existing().payload) || incoming().payload.ownerUid == existing().payload.ownerUid) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
+                )
+              )
+            )
           )
         )
       );

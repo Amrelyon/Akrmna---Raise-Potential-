@@ -27,6 +27,7 @@
         "isBlocked": { "type": "boolean" },
         "isMock": { "type": "boolean" },
         "masteryScore": { "type": "number" },
+        "locationCooldownUntil": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -34,13 +35,15 @@
     },
     "UserPrivate": {
       "title": "UserPrivate",
-      "description": "Private PII, Akrmna Bank balance, monthly income/obligations, certificates, mastery hours, live picture verification log, and wealth successors.",
+      "description": "Private PII, Akrmna Bank spendable balance, non-transferable trial credit, claim pointer, monthly income/obligations, certificates, mastery hours, live picture verification log, and wealth successors.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "uin": { "type": "string", "maxLength": 32, "pattern": "^UIN-[0-9]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 200 },
         "balanceKaram": { "type": "number" },
+        "lockedTrialKaram": { "type": "number" },
+        "lastCreditClaimId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "monthlyIncomeKaram": { "type": "number" },
         "monthlyObligationsKaram": { "type": "number" },
         "inactivityDaysThreshold": { "type": "number" },
@@ -101,7 +104,9 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "fromUid": { "type": "string", "maxLength": 128 },
         "fromUin": { "type": "string", "maxLength": 32 },
+        "toUid": { "type": "string", "maxLength": 128 },
         "toUin": { "type": "string", "maxLength": 32 },
+        "toName": { "type": "string", "maxLength": 120 },
         "amountKaram": { "type": "number" },
         "feeKaram": { "type": "number" },
         "type": { "type": "string", "maxLength": 64 },
@@ -111,6 +116,33 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fromUid", "fromUin", "toUin", "amountKaram", "type"]
+    },
+    "KaramClaim": {
+      "title": "KaramClaim",
+      "description": "Immutable one-time receipt proving a user's balanceKaram increase corresponds to an authenticated recognition, P2P release/refund, engineering release, Peace Force reward, or incoming ledger transfer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceType": { "type": "string", "enum": ["recognition", "ledger_transfer", "p2p_release", "p2p_refund", "engineering_release", "forces_reward"] },
+        "sourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amountKaram": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "claimantUid", "sourceType", "sourceId", "amountKaram"]
+    },
+    "ServiceVote": {
+      "title": "ServiceVote",
+      "description": "Immutable per-voter receipt for Service Log confirmation or denial votes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "decision": { "type": "string", "enum": ["confirm", "deny"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recId", "voterUid", "decision"]
     },
     "PlatformRecord": {
       "title": "PlatformRecord",
@@ -151,7 +183,15 @@
     },
     "/users_private/{userId}": {
       "schema": { "$ref": "#/entities/UserPrivate" },
-      "description": "Strict PII, wallet balances, and wealth successor configuration."
+      "description": "Strict PII, wallet balances, trial credits, and wealth successor configuration."
+    },
+    "/karam_claims/{claimId}": {
+      "schema": { "$ref": "#/entities/KaramClaim" },
+      "description": "One-time cryptographic/rule-verified claim receipts authorizing Karam balance increments."
+    },
+    "/service_votes/{voteId}": {
+      "schema": { "$ref": "#/entities/ServiceVote" },
+      "description": "Per-voter immutable receipts for Service Log confirmations and denials."
     },
     "/map_pins/{pinId}": {
       "schema": { "$ref": "#/entities/MapPin" },
