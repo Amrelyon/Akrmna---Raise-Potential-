@@ -25,7 +25,20 @@ import {
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { ECONOMIC_CATEGORIES_22, MAP_PIN_COLORS } from '../data/seedData';
-import type { AreaScope, MapPin, MapPinKind, NewsPost } from '../types/akrmna';
+import type {
+  AreaScope,
+  Association,
+  HealthGuide,
+  InterestPost,
+  LogisticsProvider,
+  MapPin,
+  MapPinKind,
+  MarketplaceListing,
+  NewsPost,
+  PeaceLevel,
+  PeaceRecord,
+  PeaceSectionType,
+} from '../types/akrmna';
 import { UserBadge } from '../components/UserBadge';
 import {
   MediaAttachmentFields,
@@ -234,6 +247,20 @@ export const FrontMapView: React.FC = () => {
     rooms,
     setRooms,
     openRoomById,
+    marketplaceListings,
+    setMarketplaceListings,
+    associations,
+    setAssociations,
+    peaceRecords,
+    setPeaceRecords,
+    openPeaceSection,
+    interestPosts,
+    setInterestPosts,
+    logisticsProviders,
+    setLogisticsProviders,
+    healthGuides,
+    setHealthGuides,
+    doctorProfiles,
     activeSosPinId,
     sosFocusCoords,
     triggerEmergencySos,
@@ -258,8 +285,10 @@ export const FrontMapView: React.FC = () => {
   const [hoveredPin, setHoveredPin] = useState<MapPin | null>(null);
   const [repinTarget, setRepinTarget] = useState<MapPin | null>(null);
 
-  // Pin creation modal state
+  // Unified Platform Activity Map Dialog state
   const [createCoords, setCreateCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [pinDialogMode, setPinDialogMode] = useState<'create' | 'existing'>('create');
+  const [existingEntityKey, setExistingEntityKey] = useState<string>('');
   const [newPinForm, setNewPinForm] = useState({
     kind: 'news' as MapPinKind,
     category: ECONOMIC_CATEGORIES_22[0].name,
@@ -272,6 +301,20 @@ export const FrontMapView: React.FC = () => {
     imageUrl: '',
     documentUrl: '',
     linkUrl: '',
+    // Section-specific wired activity fields
+    emergencyTarget: 'self' as 'self' | 'other',
+    marketSide: 'Supply' as 'Supply' | 'Demand',
+    paymentModel: 'OneTime' as 'OneTime' | 'Installments' | 'Subscription',
+    jobQualification: '',
+    assocCategory: 'Work' as Association['entityCategory'],
+    peaceLevel: 'City' as PeaceLevel,
+    peaceSection: 'Court' as PeaceSectionType,
+    interestCategory: 'Business' as InterestPost['interestCategory'],
+    interestIAm: '',
+    interestPaymentType: 'Free' as InterestPost['paymentType'],
+    logisticsItems: 'Parcels, Food, Electronics',
+    healthSymptoms: '',
+    healthStepText: '',
   });
 
   // Auto-select newly pinned SOS marker on map without showing any global overlay card
@@ -333,6 +376,154 @@ export const FrontMapView: React.FC = () => {
     });
   }, [mapPins, kindFilter, categoryFilter, scopeFilter, personFilter, globalSearch, dateFilter, customFrom, customTo]);
 
+  const isVerifiedDoctor = useMemo(
+    () =>
+      isAdminUser ||
+      currentUser.roles.includes('doctor') ||
+      doctorProfiles.some((d) => d.doctorUid === currentUser.uid),
+    [isAdminUser, currentUser.roles, currentUser.uid, doctorProfiles]
+  );
+
+  // Unified catalog of existing platform activities that can be pinned directly onto the map
+  const existingActivitiesForKind = useMemo(() => {
+    const k = newPinForm.kind;
+    if (k === 'news' || k === 'emergency') {
+      return newsPosts
+        .filter((n) => (k === 'emergency' ? Boolean(n.isEmergency) : !n.isEmergency))
+        .map((n) => ({
+          id: n.id,
+          kind: k,
+          title: n.title,
+          subtitle: `${n.ownerName} (${n.ownerUin}) · ${n.city}`,
+          description: n.text,
+          category: n.category || 'Government',
+          scope: n.scope,
+          priceKaram: 0,
+          media: n.media,
+        }));
+    }
+    if (k === 'physical_room' || k === 'online_room') {
+      const targetMode = k === 'physical_room' ? 'Physical' : 'Online';
+      return rooms
+        .filter((r) => r.mode === targetMode)
+        .map((r) => ({
+          id: r.id,
+          kind: k,
+          title: r.title,
+          subtitle: `${r.leaderName} · ${r.mode} Room · ${r.city}`,
+          description: `${r.mode} Akrmna Room led by ${r.leaderName} (${r.areaScope})`,
+          category: r.category,
+          scope: r.areaScope,
+          priceKaram: 0,
+          media: undefined,
+        }));
+    }
+    if (k === 'service' || k === 'product' || k === 'job') {
+      const prefix = k === 'product' ? 'Product' : k === 'job' ? 'Job' : 'Service';
+      return marketplaceListings
+        .filter((m) => m.listingType.startsWith(prefix))
+        .map((m) => ({
+          id: m.id,
+          kind: k,
+          title: m.title,
+          subtitle: `${m.listingType} · ${m.ownerName} · ${m.priceKaram} Karam`,
+          description: m.description,
+          category: m.category,
+          scope: m.scope,
+          priceKaram: m.priceKaram,
+          media: m.media,
+        }));
+    }
+    if (k === 'entity') {
+      return associations.map((a) => ({
+        id: a.id,
+        kind: k,
+        title: a.name,
+        subtitle: `${a.entityCategory} Association · Leader: ${a.leaderName}`,
+        description: `${a.entityCategory} Association in ${a.district}, ${a.city} (${a.memberUids.length} members)`,
+        category: 'Business',
+        scope: 'City' as AreaScope,
+        priceKaram: 0,
+        media: undefined,
+      }));
+    }
+    if (k === 'court') {
+      return peaceRecords.map((p) => ({
+        id: p.id,
+        kind: k,
+        title: p.title,
+        subtitle: `${p.level} · ${p.sectionType} · ${p.ownerName}`,
+        description: p.media?.text || p.steps[0]?.text || `${p.level} ${p.sectionType} record`,
+        category: 'Government',
+        scope: (p.level === 'Family' ? 'House' : p.level) as AreaScope,
+        priceKaram: 0,
+        media: p.media,
+      }));
+    }
+    if (k === 'interest') {
+      return interestPosts.map((ip) => ({
+        id: ip.id,
+        kind: k,
+        title: `${ip.interestCategory}: ${ip.lookingFor}`,
+        subtitle: `${ip.ownerName} · ${ip.paymentType}${ip.optionalPrice ? ` · ${ip.optionalPrice} K` : ''}`,
+        description: `I am: ${ip.iAm}. Looking for: ${ip.lookingFor}.`,
+        category: 'Social',
+        scope: (ip.scope === 'Individual' ? 'District' : ip.scope) as AreaScope,
+        priceKaram: ip.optionalPrice || 0,
+        media: ip.media,
+      }));
+    }
+    if (k === 'logistics') {
+      return logisticsProviders.map((lp) => ({
+        id: lp.id,
+        kind: k,
+        title: lp.providerName,
+        subtitle: `${lp.scope} Logistics · ${lp.priceKaram} Karam · ${lp.itemTypes.join(', ')}`,
+        description: `Handles ${lp.itemTypes.join(', ')} across ${lp.city}, ${lp.country}.`,
+        category: 'Transportation',
+        scope: lp.scope,
+        priceKaram: lp.priceKaram,
+        media: lp.media,
+      }));
+    }
+    // health
+    return [
+      ...healthGuides.map((hg) => ({
+        id: hg.id,
+        kind: 'health' as MapPinKind,
+        title: `Treatment Guide: ${hg.conditionName}`,
+        subtitle: `Dr. ${hg.doctorName} · ${hg.steps.length} steps`,
+        description: hg.steps[0]?.text || `Verified treatment protocol for ${hg.conditionName}`,
+        category: 'Health',
+        scope: 'Global' as AreaScope,
+        priceKaram: 0,
+        media: hg.media,
+      })),
+      ...doctorProfiles.map((dp) => ({
+        id: dp.id,
+        kind: 'health' as MapPinKind,
+        title: `Dr. ${dp.doctorName} (${dp.specialty})`,
+        subtitle: `${dp.city}, ${dp.country} · ${dp.isGovtVerifiedFree ? 'Free Govt Verified' : `${dp.consultationPriceKaram} Karam`}`,
+        description: `${dp.specialty} consultation slots: ${dp.availableSlots.join(', ')}`,
+        category: 'Health',
+        scope: 'City' as AreaScope,
+        priceKaram: dp.isGovtVerifiedFree ? 0 : dp.consultationPriceKaram,
+        media: undefined,
+      })),
+    ];
+  }, [
+    newPinForm.kind,
+    newsPosts,
+    rooms,
+    marketplaceListings,
+    associations,
+    peaceRecords,
+    interestPosts,
+    logisticsProviders,
+    healthGuides,
+    doctorProfiles,
+  ]);
+
   const handleJumpSection = (pin: MapPin) => {
     const { kind } = pin;
     if (kind === 'news' || kind === 'emergency') {
@@ -355,11 +546,24 @@ export const FrontMapView: React.FC = () => {
             Math.abs(r.lng - pin.lng) < 0.001
         );
       openRoomById(matchedRoom?.id);
-    } else if (kind === 'entity') setActiveSection('associations');
-    else if (kind === 'court') setActiveSection('peace');
-    else if (kind === 'interest') setActiveSection('networking');
-    else if (kind === 'health') setActiveSection('health');
-    else setActiveSection('marketplace');
+    } else if (kind === 'entity') {
+      setActiveSection('associations');
+    } else if (kind === 'court') {
+      const matchedPeace =
+        peaceRecords.find((p) => pin.linkedEntityId && p.id === pin.linkedEntityId) ||
+        peaceRecords.find((p) => p.title.trim().toLowerCase() === pin.title.trim().toLowerCase());
+      openPeaceSection({
+        level: matchedPeace?.level || 'City',
+        sectionType: matchedPeace?.sectionType || 'Court',
+        recordId: matchedPeace?.id,
+      });
+    } else if (kind === 'interest') {
+      setActiveSection('networking');
+    } else if (kind === 'health') {
+      setActiveSection('health');
+    } else {
+      setActiveSection('marketplace');
+    }
   };
 
   const pinHasChildParticipation = (pin: MapPin): boolean => {
@@ -391,69 +595,149 @@ export const FrontMapView: React.FC = () => {
       return;
     }
     if (isRightClick) {
-      if (!requireAuth('pin an item to the map')) return;
+      if (!requireAuth('pin an activity to the map')) return;
+      setPinDialogMode('create');
+      setExistingEntityKey('');
       setCreateCoords(latLng);
+    }
+  };
+
+  const ensurePinVisibleOnFilter = (kind: MapPinKind) => {
+    const inDefault = kind === 'news' || kind === 'emergency' || kind === 'physical_room' || kind === 'online_room';
+    if (kindFilter === 'news_emergency_rooms' && !inDefault) {
+      setKindFilter('all');
+    } else if (kindFilter === 'rooms' && kind !== 'physical_room' && kind !== 'online_room') {
+      setKindFilter('all');
+    } else if (kindFilter !== 'all' && kindFilter !== 'news_emergency_rooms' && kindFilter !== 'rooms' && kindFilter !== kind) {
+      setKindFilter('all');
     }
   };
 
   const handleCreatePin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!createCoords || !newPinForm.title.trim()) return;
+    if (!createCoords) return;
+    if (!requireAuth('publish or pin a platform activity')) return;
     const clampedDays = Math.min(365, Math.max(1, newPinForm.durationDays));
     const nowIso = new Date().toISOString();
     const expiresAt = new Date(Date.now() + clampedDays * 86400000).toISOString();
-    const pinId = `pin-${Date.now()}`;
-    const isNewsKind = newPinForm.kind === 'news' || newPinForm.kind === 'emergency';
-    const isRoomKind = newPinForm.kind === 'physical_room' || newPinForm.kind === 'online_room';
-    const linkedNewsId = isNewsKind ? `news-${Date.now()}` : undefined;
-    const linkedRoomId = isRoomKind ? `room-${Date.now()}` : undefined;
+    const ts = Date.now();
+    const pinId = `pin-${ts}`;
 
-    const created: MapPin = {
-      id: pinId,
-      ownerUid: currentUser.uid,
-      ownerUin: currentUser.uin,
-      ownerName: currentUser.displayName,
-      ownerAvatar: currentUser.avatarUrl,
-      kind: newPinForm.kind,
-      category: newPinForm.category,
-      title: newPinForm.title.trim(),
-      description: newPinForm.description.trim(),
-      lat: createCoords.lat,
-      lng: createCoords.lng,
-      scope: newPinForm.scope,
-      country: currentUser.country,
-      city: currentUser.city,
-      district: currentUser.district,
-      priceKaram: Number(newPinForm.priceKaram) || 0,
-      media: {
-        text: newPinForm.description.trim(),
-        videoUrl: newPinForm.videoUrl || undefined,
-        imageUrl: newPinForm.imageUrl || undefined,
-        documentUrl: newPinForm.documentUrl || undefined,
-        linkUrl: newPinForm.linkUrl || undefined,
-      },
-      editLog: [],
-      linkedEntityId: linkedNewsId || linkedRoomId,
-      emergencyStatus: newPinForm.kind === 'emergency' ? 'active' : undefined,
-      expiresAt,
-      createdAt: nowIso,
-      isMock: false,
-    };
-    await addOrUpdateMapPin(created);
+    // Mode 1: Pin an existing platform activity directly to these map coordinates
+    if (pinDialogMode === 'existing') {
+      const picked = existingActivitiesForKind.find((item) => item.id === existingEntityKey) || existingActivitiesForKind[0];
+      if (!picked) {
+        showToast('No existing activity found for this section yet. Switch to "Create & Pin Activity".', 'error');
+        return;
+      }
+      const linkedPin: MapPin = {
+        id: pinId,
+        ownerUid: currentUser.uid,
+        ownerUin: currentUser.uin,
+        ownerName: currentUser.displayName,
+        ownerAvatar: currentUser.avatarUrl,
+        kind: newPinForm.kind,
+        category: picked.category || newPinForm.category,
+        title: picked.title,
+        description: picked.description || picked.subtitle,
+        lat: createCoords.lat,
+        lng: createCoords.lng,
+        scope: picked.scope || newPinForm.scope,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        priceKaram: picked.priceKaram || 0,
+        media: picked.media || { text: picked.description },
+        editLog: [],
+        linkedEntityId: picked.id,
+        emergencyStatus: newPinForm.kind === 'emergency' ? 'active' : undefined,
+        expiresAt,
+        createdAt: nowIso,
+        isMock: false,
+      };
+      await addOrUpdateMapPin(linkedPin);
+      ensurePinVisibleOnFilter(newPinForm.kind);
+      setSelectedPin(linkedPin);
+      setCreateCoords(null);
+      setExistingEntityKey('');
+      showToast(`Pinned "${picked.title}" directly to the Akrmna Map.`, 'success');
+      return;
+    }
 
-    if (isRoomKind && linkedRoomId) {
+    // Mode 2: Create BOTH the real platform activity record AND its linked MapPin
+    const title = newPinForm.title.trim();
+    const description = newPinForm.description.trim();
+    if (!title || !description) {
+      showToast('Enter a title and description for the activity.', 'error');
+      return;
+    }
+
+    const kind = newPinForm.kind;
+    if (kind === 'health' && !isVerifiedDoctor) {
+      showToast('Only certified doctors can create new treatment guides. Switch to "Pin Existing" to pin a doctor or guide.', 'error');
+      return;
+    }
+
+    const hasMedia = Boolean(
+      newPinForm.videoUrl || newPinForm.imageUrl || newPinForm.documentUrl || newPinForm.linkUrl
+    );
+    const mediaAttachment = hasMedia
+      ? {
+          text: description,
+          videoUrl: newPinForm.videoUrl || undefined,
+          imageUrl: newPinForm.imageUrl || undefined,
+          documentUrl: newPinForm.documentUrl || undefined,
+          linkUrl: newPinForm.linkUrl || undefined,
+        }
+      : undefined;
+
+    let linkedEntityId = '';
+
+    if (kind === 'news' || kind === 'emergency') {
+      linkedEntityId = `news-${ts}`;
+      const newsItem: NewsPost = {
+        id: linkedEntityId,
+        ownerUid: currentUser.uid,
+        ownerUin: currentUser.uin,
+        ownerName: currentUser.displayName,
+        ownerAvatar: currentUser.avatarUrl,
+        title,
+        text: description,
+        category: newPinForm.category,
+        scope: newPinForm.scope,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        lat: createCoords.lat,
+        lng: createCoords.lng,
+        isEmergency: kind === 'emergency',
+        emergencyStatus: kind === 'emergency' ? 'active' : undefined,
+        emergencyTarget: kind === 'emergency' ? newPinForm.emergencyTarget : undefined,
+        media: mediaAttachment,
+        editLog: [],
+        votesFor: [currentUser.uid],
+        votesAgainst: [],
+        comments: [],
+        pinId,
+        createdAt: nowIso,
+        isMock: false,
+      };
+      setNewsPosts((prev) => [newsItem, ...prev]);
+      void syncRecordToFirestore('news_post', newsItem.id, newsItem.title, newsItem, false, currentUser.uid);
+    } else if (kind === 'physical_room' || kind === 'online_room') {
+      linkedEntityId = `room-${ts}`;
       const roomItem = {
-        id: linkedRoomId,
-        title: created.title,
-        category: created.category,
+        id: linkedEntityId,
+        title,
+        category: newPinForm.category,
         roomScopeType: 'Public' as const,
-        mode: (newPinForm.kind === 'physical_room' ? 'Physical' : 'Online') as 'Physical' | 'Online',
-        areaScope: created.scope,
-        country: created.country,
-        city: created.city,
-        district: created.district,
-        lat: created.lat,
-        lng: created.lng,
+        mode: (kind === 'physical_room' ? 'Physical' : 'Online') as 'Physical' | 'Online',
+        areaScope: newPinForm.scope,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        lat: createCoords.lat,
+        lng: createCoords.lng,
         leaderUid: currentUser.uid,
         leaderUin: currentUser.uin,
         leaderName: currentUser.displayName,
@@ -476,52 +760,256 @@ export const FrontMapView: React.FC = () => {
       };
       setRooms((prev) => [roomItem, ...prev]);
       void syncRecordToFirestore('group_room', roomItem.id, roomItem.title, roomItem, false, currentUser.uid);
-    }
-
-    if (isNewsKind && linkedNewsId) {
-      const hasMedia = Boolean(
-        newPinForm.videoUrl || newPinForm.imageUrl || newPinForm.documentUrl || newPinForm.linkUrl
-      );
-      const newsItem: NewsPost = {
-        id: linkedNewsId,
+    } else if (kind === 'service' || kind === 'product' || kind === 'job') {
+      linkedEntityId = `mkt-${ts}`;
+      const listingType: MarketplaceListing['listingType'] =
+        kind === 'product'
+          ? newPinForm.marketSide === 'Demand'
+            ? 'ProductDemand'
+            : 'ProductSupply'
+          : kind === 'job'
+            ? newPinForm.marketSide === 'Demand'
+              ? 'JobDemand'
+              : 'JobOffer'
+            : newPinForm.marketSide === 'Demand'
+              ? 'ServiceDemand'
+              : 'ServiceSupply';
+      const item: MarketplaceListing = {
+        id: linkedEntityId,
+        ownerUid: currentUser.uid,
+        ownerUin: currentUser.uin,
+        ownerName: currentUser.displayName,
+        listingType,
+        category: newPinForm.category,
+        title,
+        description,
+        scope: newPinForm.scope,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        priceKaram: Number(newPinForm.priceKaram) || 0,
+        paymentModel: newPinForm.paymentModel,
+        media: mediaAttachment,
+        jobMeta:
+          kind === 'job'
+            ? {
+                qualification: newPinForm.jobQualification.trim() || undefined,
+                courseLinks: [],
+                hired: false,
+                applicants: [],
+              }
+            : undefined,
+        inspectionLog: [],
+        editLog: [],
+        dealsCount: 0,
+        createdAt: nowIso,
+        isMock: false,
+      };
+      setMarketplaceListings((prev) => [item, ...prev]);
+      void syncRecordToFirestore('marketplace_listing', item.id, item.title, item, false, currentUser.uid);
+    } else if (kind === 'entity') {
+      linkedEntityId = `assoc-${ts}`;
+      const assoc: Association = {
+        id: linkedEntityId,
+        name: title,
+        entityCategory: newPinForm.assocCategory,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        lat: createCoords.lat,
+        lng: createCoords.lng,
+        leaderUid: currentUser.uid,
+        leaderUin: currentUser.uin,
+        leaderName: currentUser.displayName,
+        memberUids: [currentUser.uid],
+        pendingRequestUids: [],
+        leaderVotes: { [currentUser.uid]: currentUser.uid },
+        areaScopes: [
+          {
+            scopeName: `${currentUser.district} Hub`,
+            country: currentUser.country,
+            city: currentUser.city,
+            district: currentUser.district,
+            scopeLeaderUid: currentUser.uid,
+            scopeLeaderName: currentUser.displayName,
+          },
+        ],
+        scopeChat: [],
+        projects: [],
+        totalIncomeKaram: 0,
+        totalSpendingKaram: 0,
+        isMock: false,
+      };
+      setAssociations((prev) => [assoc, ...prev]);
+      void syncRecordToFirestore('association', assoc.id, assoc.name, assoc, false, currentUser.uid);
+    } else if (kind === 'court') {
+      linkedEntityId = `peace-${ts}`;
+      const rec: PeaceRecord = {
+        id: linkedEntityId,
+        level: newPinForm.peaceLevel,
+        sectionType: newPinForm.peaceSection,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        familyGroup: newPinForm.peaceLevel === 'Family' ? currentUser.familyGroup : undefined,
+        ownerUid: currentUser.uid,
+        ownerUin: currentUser.uin,
+        ownerName: currentUser.displayName,
+        ownerNationality: currentUser.nationality,
+        title,
+        media: mediaAttachment || { text: description },
+        steps: [
+          {
+            id: `pst-${ts}-1`,
+            stepNumber: 1,
+            title: 'Summary & Resolution Plan',
+            text: description,
+          },
+        ],
+        taggedMemberUins: [],
+        votesFor: [currentUser.uid],
+        votesAgainst: [],
+        addedToGoodAdviceBook: newPinForm.peaceSection === 'Advice',
+        comments: [],
+        editHistory: [],
+        createdAt: nowIso,
+        isMock: false,
+      };
+      setPeaceRecords((prev) => [rec, ...prev]);
+      void syncRecordToFirestore('peace_record', rec.id, rec.title, rec, false, currentUser.uid);
+    } else if (kind === 'interest') {
+      linkedEntityId = `int-${ts}`;
+      const post: InterestPost = {
+        id: linkedEntityId,
         ownerUid: currentUser.uid,
         ownerUin: currentUser.uin,
         ownerName: currentUser.displayName,
         ownerAvatar: currentUser.avatarUrl,
-        title: created.title,
-        text: created.description,
-        category: created.category,
-        scope: created.scope,
-        country: created.country,
-        city: created.city,
-        district: created.district,
-        lat: created.lat,
-        lng: created.lng,
-        isEmergency: newPinForm.kind === 'emergency',
-        emergencyStatus: newPinForm.kind === 'emergency' ? 'active' : undefined,
-        media: hasMedia
-          ? {
-              videoUrl: newPinForm.videoUrl || undefined,
-              imageUrl: newPinForm.imageUrl || undefined,
-              documentUrl: newPinForm.documentUrl || undefined,
-              linkUrl: newPinForm.linkUrl || undefined,
-            }
-          : undefined,
+        interestCategory: newPinForm.interestCategory,
+        iAm: newPinForm.interestIAm.trim() || `${currentUser.displayName} (${currentUser.city})`,
+        lookingFor: title,
+        scope:
+          newPinForm.scope === 'House' || newPinForm.scope === 'District'
+            ? 'City'
+            : newPinForm.scope,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        paymentType: newPinForm.interestPaymentType,
+        optionalPrice: newPinForm.interestPaymentType === 'Free' ? 0 : Number(newPinForm.priceKaram) || 0,
+        obligation: description,
+        media: mediaAttachment,
         editLog: [],
-        votesFor: [currentUser.uid],
-        votesAgainst: [],
-        comments: [],
-        pinId,
         createdAt: nowIso,
         isMock: false,
       };
-      setNewsPosts((prev) => [newsItem, ...prev]);
-      void syncRecordToFirestore('news_post', newsItem.id, newsItem.title, newsItem, false, currentUser.uid);
+      setInterestPosts((prev) => [post, ...prev]);
+      void syncRecordToFirestore('interest_post', post.id, post.lookingFor, post, false, currentUser.uid);
+    } else if (kind === 'logistics') {
+      linkedEntityId = `log-${ts}`;
+      const provider: LogisticsProvider = {
+        id: linkedEntityId,
+        ownerUid: currentUser.uid,
+        ownerUin: currentUser.uin,
+        providerName: title,
+        scope: newPinForm.scope,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        priceKaram: Number(newPinForm.priceKaram) || 1,
+        itemTypes: newPinForm.logisticsItems
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        media: mediaAttachment || { text: description },
+        editLog: [],
+        isMock: false,
+      };
+      setLogisticsProviders((prev) => [provider, ...prev]);
+      void syncRecordToFirestore('logistics_provider', provider.id, provider.providerName, provider, false, currentUser.uid);
+    } else if (kind === 'health') {
+      linkedEntityId = `hg-${ts}`;
+      const guide: HealthGuide = {
+        id: linkedEntityId,
+        doctorUid: currentUser.uid,
+        doctorUin: currentUser.uin,
+        doctorName: currentUser.displayName,
+        conditionName: title.split(/\s+/).slice(0, 3).join(' '),
+        symptomTags: newPinForm.healthSymptoms
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        media: mediaAttachment,
+        editLog: [],
+        steps: [
+          {
+            id: `hstep-${ts}-1`,
+            stepNumber: 1,
+            title: 'Initial Clinical Protocol',
+            text: newPinForm.healthStepText.trim() || description,
+          },
+        ],
+        agreeVotes: [{ uid: currentUser.uid, uin: currentUser.uin, name: currentUser.displayName }],
+        disagreeVotes: [],
+        isApproved: true,
+        createdAt: nowIso,
+        isMock: false,
+      };
+      setHealthGuides((prev) => [guide, ...prev]);
+      void syncRecordToFirestore('health_guide', guide.id, guide.conditionName, guide, false, currentUser.uid);
     }
 
+    const created: MapPin = {
+      id: pinId,
+      ownerUid: currentUser.uid,
+      ownerUin: currentUser.uin,
+      ownerName: currentUser.displayName,
+      ownerAvatar: currentUser.avatarUrl,
+      kind,
+      category: newPinForm.category,
+      title,
+      description,
+      lat: createCoords.lat,
+      lng: createCoords.lng,
+      scope: newPinForm.scope,
+      country: currentUser.country,
+      city: currentUser.city,
+      district: currentUser.district,
+      priceKaram: Number(newPinForm.priceKaram) || 0,
+      media: {
+        text: description,
+        videoUrl: newPinForm.videoUrl || undefined,
+        imageUrl: newPinForm.imageUrl || undefined,
+        documentUrl: newPinForm.documentUrl || undefined,
+        linkUrl: newPinForm.linkUrl || undefined,
+      },
+      editLog: [],
+      linkedEntityId: linkedEntityId || undefined,
+      emergencyStatus: kind === 'emergency' ? 'active' : undefined,
+      emergencyTarget: kind === 'emergency' ? newPinForm.emergencyTarget : undefined,
+      expiresAt,
+      createdAt: nowIso,
+      isMock: false,
+    };
+
+    await addOrUpdateMapPin(created);
+    ensurePinVisibleOnFilter(kind);
+    setSelectedPin(created);
     setCreateCoords(null);
-    setNewPinForm((f) => ({ ...f, title: '', description: '', videoUrl: '', imageUrl: '', documentUrl: '', linkUrl: '' }));
-    showToast(`Pinned "${created.title}" to map (active ${clampedDays} days).`, 'success');
+    setNewPinForm((f) => ({
+      ...f,
+      title: '',
+      description: '',
+      videoUrl: '',
+      imageUrl: '',
+      documentUrl: '',
+      linkUrl: '',
+      jobQualification: '',
+      interestIAm: '',
+      healthSymptoms: '',
+      healthStepText: '',
+    }));
+    showToast(`Published "${created.title}" to ${MAP_PIN_COLORS[kind].label} & wired onto the Akrmna Map.`, 'success');
   };
 
   const locateAndPin = () => {
@@ -972,35 +1460,64 @@ export const FrontMapView: React.FC = () => {
         </button>
       </div>
 
-      {/* Pin Creation Modal (from Right-Click or Floating Pin Button) */}
+      {/* Unified Platform Activity & Map Pin Dialog */}
       {createCoords && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4"
           onClick={() => setCreateCoords(null)}
         >
           <form
             onSubmit={handleCreatePin}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg ak-surface border rounded-xl shadow-2xl p-5 space-y-3 text-sm max-h-[88vh] overflow-y-auto"
+            className="w-full max-w-xl ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-4 sm:p-5 space-y-3 text-sm max-h-[90dvh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between border-b border-[var(--ak-border)] pb-2">
-              <div>
-                <h3 className="font-cinzel font-bold text-base">Pin Creation on Akrmna Map</h3>
-                <p className="text-xs font-mono-num ak-text-muted">
-                  Coordinates: {createCoords.lat.toFixed(5)}, {createCoords.lng.toFixed(5)}
+            <div className="flex items-center justify-between border-b border-[var(--ak-border)] pb-2.5">
+              <div className="min-w-0">
+                <h3 className="font-cinzel font-bold text-base truncate">Platform Activity Map Dialog</h3>
+                <p className="text-[11px] font-mono-num ak-text-muted">
+                  Wires directly to platform sections · {createCoords.lat.toFixed(5)}, {createCoords.lng.toFixed(5)}
                 </p>
               </div>
-              <button type="button" onClick={() => setCreateCoords(null)} className="p-1 cursor-pointer">
+              <button type="button" onClick={() => setCreateCoords(null)} className="p-1.5 rounded-lg hover:bg-[#C5A059]/15 cursor-pointer shrink-0">
                 <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Mode Switcher: Create New Connected Activity vs Pin Existing Platform Activity */}
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setPinDialogMode('create')}
+                className={`px-3 py-2 rounded-xl font-semibold cursor-pointer ${
+                  pinDialogMode === 'create' ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'
+                }`}
+              >
+                + Create & Pin Activity
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPinDialogMode('existing');
+                  setExistingEntityKey(existingActivitiesForKind[0]?.id || '');
+                }}
+                className={`px-3 py-2 rounded-xl font-semibold cursor-pointer ${
+                  pinDialogMode === 'existing' ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'
+                }`}
+              >
+                Link Existing Activity
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <label className="block space-y-1">
-                <span className="font-medium">What to Pin</span>
+                <span className="font-medium">Platform Domain / Activity Type</span>
                 <select
                   value={newPinForm.kind}
-                  onChange={(e) => setNewPinForm((f) => ({ ...f, kind: e.target.value as MapPinKind }))}
+                  onChange={(e) => {
+                    const nextKind = e.target.value as MapPinKind;
+                    setNewPinForm((f) => ({ ...f, kind: nextKind }));
+                    setExistingEntityKey('');
+                  }}
                   className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
                 >
                   {Object.entries(MAP_PIN_COLORS).map(([k, v]) => (
@@ -1010,7 +1527,7 @@ export const FrontMapView: React.FC = () => {
               </label>
 
               <label className="block space-y-1">
-                <span className="font-medium">Category (22 Economic Categories)</span>
+                <span className="font-medium">Economic Category (22 Categories)</span>
                 <select
                   value={newPinForm.category}
                   onChange={(e) => setNewPinForm((f) => ({ ...f, category: e.target.value }))}
@@ -1025,93 +1542,327 @@ export const FrontMapView: React.FC = () => {
                 </select>
               </label>
 
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="font-medium">Title</span>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g., Al-Marwah Tech Mentorship Room / Fresh Bakery Service"
-                  value={newPinForm.title}
-                  onChange={(e) => setNewPinForm((f) => ({ ...f, title: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
-                />
-              </label>
+              {pinDialogMode === 'existing' ? (
+                <div className="sm:col-span-2 space-y-2 ak-gold-container-soft rounded-xl p-3">
+                  <label className="block space-y-1">
+                    <span className="font-semibold">
+                      Select Existing {MAP_PIN_COLORS[newPinForm.kind].label} ({existingActivitiesForKind.length})
+                    </span>
+                    {existingActivitiesForKind.length > 0 ? (
+                      <select
+                        value={existingEntityKey || existingActivitiesForKind[0]?.id || ''}
+                        onChange={(e) => setExistingEntityKey(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                      >
+                        {existingActivitiesForKind.map((act) => (
+                          <option key={act.id} value={act.id}>
+                            {act.title} — {act.subtitle}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="text-[11px] ak-text-muted py-1">
+                        No existing {MAP_PIN_COLORS[newPinForm.kind].label} records yet. Switch to &ldquo;+ Create &amp; Pin Activity&rdquo; to publish one now.
+                      </div>
+                    )}
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="font-medium">Pin Active Duration (Max 365 Days)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={newPinForm.durationDays}
+                      onChange={(e) => setNewPinForm((f) => ({ ...f, durationDays: Math.min(365, Number(e.target.value)) }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                    />
+                  </label>
+                </div>
+              ) : (
+                <>
+                  {/* Section-Specific Platform Fields */}
+                  {newPinForm.kind === 'emergency' && (
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="font-medium">Emergency Target</span>
+                      <select
+                        value={newPinForm.emergencyTarget}
+                        onChange={(e) => setNewPinForm((f) => ({ ...f, emergencyTarget: e.target.value as 'self' | 'other' }))}
+                        className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                      >
+                        <option value="self">Emergency for Myself</option>
+                        <option value="other">Emergency for Another Person</option>
+                      </select>
+                    </label>
+                  )}
 
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="font-medium">Description & Order Info</span>
-                <textarea
-                  rows={2}
-                  required
-                  placeholder="Describe service, room schedule, or order specifications..."
-                  value={newPinForm.description}
-                  onChange={(e) => setNewPinForm((f) => ({ ...f, description: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
-                />
-              </label>
+                  {(newPinForm.kind === 'service' || newPinForm.kind === 'product' || newPinForm.kind === 'job') && (
+                    <>
+                      <label className="block space-y-1">
+                        <span className="font-medium">Marketplace Side</span>
+                        <select
+                          value={newPinForm.marketSide}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, marketSide: e.target.value as 'Supply' | 'Demand' }))}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                        >
+                          <option value="Supply">{newPinForm.kind === 'job' ? 'Job Offer (Hiring)' : 'Supply (Offering)'}</option>
+                          <option value="Demand">{newPinForm.kind === 'job' ? 'Job Demand (Seeking)' : 'Demand (Requesting)'}</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="font-medium">Payment Model</span>
+                        <select
+                          value={newPinForm.paymentModel}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, paymentModel: e.target.value as 'OneTime' | 'Installments' | 'Subscription' }))}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                        >
+                          <option value="OneTime">One-Time</option>
+                          <option value="Installments">Installments</option>
+                          <option value="Subscription">Subscription</option>
+                        </select>
+                      </label>
+                      {newPinForm.kind === 'job' && (
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="font-medium">Required Qualification / Experience</span>
+                          <input
+                            type="text"
+                            placeholder="e.g., Certified Technician / Tree of Knowledge graduate"
+                            value={newPinForm.jobQualification}
+                            onChange={(e) => setNewPinForm((f) => ({ ...f, jobQualification: e.target.value }))}
+                            className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                          />
+                        </label>
+                      )}
+                    </>
+                  )}
 
-              <label className="block space-y-1">
-                <span className="font-medium">Area Scope</span>
-                <select
-                  value={newPinForm.scope}
-                  onChange={(e) => setNewPinForm((f) => ({ ...f, scope: e.target.value as AreaScope }))}
-                  className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
-                >
-                  <option value="House">House</option>
-                  <option value="District">District</option>
-                  <option value="City">City</option>
-                  <option value="Country">Country</option>
-                  <option value="Global">Global</option>
-                </select>
-              </label>
+                  {newPinForm.kind === 'entity' && (
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="font-medium">Association Department</span>
+                      <select
+                        value={newPinForm.assocCategory}
+                        onChange={(e) => setNewPinForm((f) => ({ ...f, assocCategory: e.target.value as Association['entityCategory'] }))}
+                        className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                      >
+                        <option value="Work">Work</option>
+                        <option value="Educate">Educate</option>
+                        <option value="Govern">Govern</option>
+                        <option value="Social">Social</option>
+                      </select>
+                    </label>
+                  )}
 
-              <label className="block space-y-1">
-                <span className="font-medium">Price (Karam)</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={0.5}
-                  value={newPinForm.priceKaram}
-                  onChange={(e) => setNewPinForm((f) => ({ ...f, priceKaram: Number(e.target.value) }))}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
-                />
-              </label>
+                  {newPinForm.kind === 'court' && (
+                    <>
+                      <label className="block space-y-1">
+                        <span className="font-medium">Peace Jurisdiction Level</span>
+                        <select
+                          value={newPinForm.peaceLevel}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, peaceLevel: e.target.value as PeaceLevel }))}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                        >
+                          <option value="Family">Family</option>
+                          <option value="District">District</option>
+                          <option value="City">City</option>
+                          <option value="Country">Country</option>
+                          <option value="Global">Global</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="font-medium">Peace Section</span>
+                        <select
+                          value={newPinForm.peaceSection}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, peaceSection: e.target.value as PeaceSectionType }))}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                        >
+                          <option value="Court">Court</option>
+                          <option value="Rule">Rule</option>
+                          <option value="Plan">Plan</option>
+                          <option value="Advice">Good Advice</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
 
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="font-medium">Pin Active Duration (Max 365 Days / 1 Year)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={365}
-                  value={newPinForm.durationDays}
-                  onChange={(e) => setNewPinForm((f) => ({ ...f, durationDays: Math.min(365, Number(e.target.value)) }))}
-                  className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
-                />
-              </label>
+                  {newPinForm.kind === 'interest' && (
+                    <>
+                      <label className="block space-y-1">
+                        <span className="font-medium">Networking Category</span>
+                        <select
+                          value={newPinForm.interestCategory}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, interestCategory: e.target.value as InterestPost['interestCategory'] }))}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                        >
+                          <option value="Business">Business</option>
+                          <option value="Community">Community</option>
+                          <option value="Personal">Personal</option>
+                          <option value="Relationship">Relationship</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="font-medium">Terms / Payment</span>
+                        <select
+                          value={newPinForm.interestPaymentType}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, interestPaymentType: e.target.value as InterestPost['paymentType'] }))}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                        >
+                          <option value="Free">Free</option>
+                          <option value="One Time Payment">One Time Payment</option>
+                          <option value="Installments">Installments</option>
+                          <option value="Auction">Auction</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1 sm:col-span-2">
+                        <span className="font-medium">I Am (Role / Background)</span>
+                        <input
+                          type="text"
+                          placeholder="e.g., Certified solar engineer based in Jeddah"
+                          value={newPinForm.interestIAm}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, interestIAm: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                        />
+                      </label>
+                    </>
+                  )}
 
-              <div className="sm:col-span-2 space-y-1">
-                <span className="font-medium block">Video Frame, Image, Document & Web Links</span>
-                <MediaAttachmentFields
-                  compact
-                  value={{
-                    videoUrl: newPinForm.videoUrl,
-                    imageUrl: newPinForm.imageUrl,
-                    documentUrl: newPinForm.documentUrl,
-                    linkUrl: newPinForm.linkUrl,
-                  }}
-                  onChange={(m) =>
-                    setNewPinForm((f) => ({
-                      ...f,
-                      videoUrl: m.videoUrl || '',
-                      imageUrl: m.imageUrl || '',
-                      documentUrl: m.documentUrl || '',
-                      linkUrl: m.linkUrl || '',
-                    }))
-                  }
-                />
-              </div>
+                  {newPinForm.kind === 'logistics' && (
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="font-medium">Deliverable Item Types (comma-separated)</span>
+                      <input
+                        type="text"
+                        placeholder="e.g., Parcels, Medical Supplies, Groceries"
+                        value={newPinForm.logisticsItems}
+                        onChange={(e) => setNewPinForm((f) => ({ ...f, logisticsItems: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                    </label>
+                  )}
+
+                  {newPinForm.kind === 'health' && !isVerifiedDoctor && (
+                    <div className="sm:col-span-2 rounded-xl border border-amber-500/60 bg-amber-500/10 p-3 text-[11px]">
+                      Only verified doctors can publish new treatment guides. Switch to <strong>Link Existing Activity</strong> above to pin an approved Healthcare guide or Doctor clinic onto the map.
+                    </div>
+                  )}
+
+                  {newPinForm.kind === 'health' && isVerifiedDoctor && (
+                    <>
+                      <label className="block space-y-1 sm:col-span-2">
+                        <span className="font-medium">Symptoms (comma-separated)</span>
+                        <input
+                          type="text"
+                          placeholder="e.g., fever, dehydration, dizziness"
+                          value={newPinForm.healthSymptoms}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, healthSymptoms: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                        />
+                      </label>
+                      <label className="block space-y-1 sm:col-span-2">
+                        <span className="font-medium">Step 1 Clinical Protocol</span>
+                        <input
+                          type="text"
+                          placeholder="First recommended medical guidance step..."
+                          value={newPinForm.healthStepText}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, healthStepText: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  <label className="block space-y-1 sm:col-span-2">
+                    <span className="font-medium">
+                      {newPinForm.kind === 'health'
+                        ? 'Condition Name (max 3 words)'
+                        : newPinForm.kind === 'interest'
+                          ? 'Looking For (Headline)'
+                          : 'Activity Title'}
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      placeholder={`Enter ${MAP_PIN_COLORS[newPinForm.kind].label} title...`}
+                      value={newPinForm.title}
+                      onChange={(e) => setNewPinForm((f) => ({ ...f, title: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                  </label>
+
+                  <label className="block space-y-1 sm:col-span-2">
+                    <span className="font-medium">Description & Details</span>
+                    <textarea
+                      rows={2}
+                      required
+                      placeholder="Details synced directly to the selected platform section..."
+                      value={newPinForm.description}
+                      onChange={(e) => setNewPinForm((f) => ({ ...f, description: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-medium">Area Scope</span>
+                    <select
+                      value={newPinForm.scope}
+                      onChange={(e) => setNewPinForm((f) => ({ ...f, scope: e.target.value as AreaScope }))}
+                      className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                    >
+                      <option value="House">House</option>
+                      <option value="District">District</option>
+                      <option value="City">City</option>
+                      <option value="Country">Country</option>
+                      <option value="Global">Global</option>
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="font-medium">Price / Value (Karam)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={newPinForm.priceKaram}
+                      onChange={(e) => setNewPinForm((f) => ({ ...f, priceKaram: Number(e.target.value) }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                  </label>
+
+                  <label className="block space-y-1 sm:col-span-2">
+                    <span className="font-medium">Pin Active Duration (Max 365 Days / 1 Year)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={newPinForm.durationDays}
+                      onChange={(e) => setNewPinForm((f) => ({ ...f, durationDays: Math.min(365, Number(e.target.value)) }))}
+                      className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                  </label>
+
+                  <div className="sm:col-span-2 space-y-1">
+                    <span className="font-medium block">Video Frame, Image, Document & Web Links</span>
+                    <MediaAttachmentFields
+                      compact
+                      value={{
+                        videoUrl: newPinForm.videoUrl,
+                        imageUrl: newPinForm.imageUrl,
+                        documentUrl: newPinForm.documentUrl,
+                        linkUrl: newPinForm.linkUrl,
+                      }}
+                      onChange={(m) =>
+                        setNewPinForm((f) => ({
+                          ...f,
+                          videoUrl: m.videoUrl || '',
+                          imageUrl: m.imageUrl || '',
+                          documentUrl: m.documentUrl || '',
+                          linkUrl: m.linkUrl || '',
+                        }))
+                      }
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--ak-border)]">
               <button
                 type="button"
                 onClick={() => setCreateCoords(null)}
@@ -1119,8 +1870,15 @@ export const FrontMapView: React.FC = () => {
               >
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg ak-gold-btn text-xs cursor-pointer">
-                Publish Pin to Map
+              <button
+                type="submit"
+                disabled={
+                  (pinDialogMode === 'existing' && existingActivitiesForKind.length === 0) ||
+                  (pinDialogMode === 'create' && newPinForm.kind === 'health' && !isVerifiedDoctor)
+                }
+                className="px-4 py-2 rounded-lg ak-gold-btn text-xs cursor-pointer disabled:opacity-50"
+              >
+                {pinDialogMode === 'existing' ? 'Pin Selected Activity to Map' : 'Publish Activity & Pin to Map'}
               </button>
             </div>
           </form>

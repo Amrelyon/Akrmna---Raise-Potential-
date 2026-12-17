@@ -1227,6 +1227,7 @@ export interface NewsPost {
   lng: number;
   isEmergency?: boolean;
   emergencyStatus?: 'active' | 'responded';
+  emergencyTarget?: 'self' | 'other';
   respondedByUid?: string;
   respondedByName?: string;
   respondedByUin?: string;
