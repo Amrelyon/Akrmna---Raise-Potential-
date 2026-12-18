@@ -53,6 +53,7 @@ export const NetworkingView: React.FC = () => {
     notifyTaggedUsers,
     addOrUpdateMapPin,
     voteServiceRecognition,
+    tagVerifierLater,
     claimVerifiedKaram,
     submitReport,
     syncRecordToFirestore,
@@ -120,7 +121,8 @@ export const NetworkingView: React.FC = () => {
   const [recWorkHours, setRecWorkHours] = useState(4);
   const [recAppreciation, setRecAppreciation] = useState(6);
   const [recAvailability, setRecAvailability] = useState(3);
-  const [recPersonUid, setRecPersonUid] = useState(firstOtherMember?.uid || '');
+  const [recPersonUid, setRecPersonUid] = useState('');
+  const [lateTagDrafts, setLateTagDrafts] = useState<Record<string, string>>({});
   const [recEntityId, setRecEntityId] = useState(associations[0]?.id || '');
   const [recFamilyGroup, setRecFamilyGroup] = useState(currentUser.familyGroup || '');
   const [recDoctorUid, setRecDoctorUid] = useState(doctorProfiles[0]?.doctorUid || '');
@@ -399,7 +401,7 @@ export const NetworkingView: React.FC = () => {
       associations,
       doctorProfiles,
       peaceCandidates,
-      selectedPersonUid: recPersonUid || target.uid,
+      selectedPersonUid: recPersonUid,
       selectedEntityId: recEntityId,
       selectedFamilyGroup: recFamilyGroup,
       selectedDoctorUid: recDoctorUid,
@@ -1314,6 +1316,55 @@ export const NetworkingView: React.FC = () => {
                         </button>
                       </div>
                     )}
+                    {r.fromUid === currentUser.uid &&
+                      !r.noConfirmationNeeded &&
+                      r.confirmationStatus === 'Pending Confirmation' &&
+                      (r.confirmedByUids?.length || 0) === 0 &&
+                      (r.deniedByUids?.length || 0) === 0 && (() => {
+                        const eligibleMembers = users.filter(
+                          (u) => u.uid !== currentUser.uid && u.uid !== r.fromUid && !u.isBlocked && !u.isMock
+                        );
+                        const chosenUid = lateTagDrafts[r.id] || eligibleMembers[0]?.uid || '';
+                        return (
+                          <div className="w-full pt-1.5 mt-1 border-t border-[var(--ak-border)] flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-semibold text-amber-600">
+                              {(r.taggedConfirmationIds?.length || 0) === 0
+                                ? 'Tag Verifier Later:'
+                                : 'Update Tagged Verifier:'}
+                            </span>
+                            {eligibleMembers.length === 0 ? (
+                              <span className="text-[11px] opacity-70">
+                                No other members joined yet — tag them once they join to verify.
+                              </span>
+                            ) : (
+                              <>
+                                <select
+                                  value={chosenUid}
+                                  onChange={(e) =>
+                                    setLateTagDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                                  }
+                                  className="px-2 py-1 rounded border border-[var(--ak-border)] bg-white text-neutral-900 text-[11px]"
+                                >
+                                  {eligibleMembers.map((u) => (
+                                    <option key={u.uid} value={u.uid}>
+                                      {u.displayName} ({u.uin})
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (chosenUid) void tagVerifierLater(r.id, [chosenUid]);
+                                  }}
+                                  className="px-2.5 py-1 rounded ak-gold-btn text-[11px] cursor-pointer"
+                                >
+                                  Tag to Verify
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
                     {r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0 && (
                       <div className="ml-auto flex items-center gap-1.5">
                         {r.recipientCredited ? (

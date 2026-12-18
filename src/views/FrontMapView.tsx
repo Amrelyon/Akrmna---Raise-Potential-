@@ -77,9 +77,11 @@ interface MarkerItemProps {
   onRespondEmergency: (pin: MapPin) => void;
   emergencyEligibility?: { eligible: boolean; roleLabel: string; reason: string };
   linkedRecognition?: RecognitionRecord;
+  eligibleVerifiers: { uid: string; label: string }[];
   onLogWorkHours: (pin: MapPin, hours: number, note: string, date: string) => void;
   onOpenCompleteWork: (pin: MapPin) => void;
   onVoteRecognition: (recId: string, decision: 'confirm' | 'deny') => void;
+  onTagVerifierLater: (recId: string, verifierUids: string[]) => void;
   onClaimKaram: (recId: string) => void;
 }
 
@@ -112,15 +114,18 @@ const PinMarkerItem: React.FC<MarkerItemProps> = ({
   onRespondEmergency,
   emergencyEligibility,
   linkedRecognition,
+  eligibleVerifiers,
   onLogWorkHours,
   onOpenCompleteWork,
   onVoteRecognition,
+  onTagVerifierLater,
   onClaimKaram,
 }) => {
   const [markerRef, marker] = useAdvancedMarkerRef();
   const [logHoursVal, setLogHoursVal] = useState(1);
   const [logHoursNote, setLogHoursNote] = useState('');
   const [logHoursDate, setLogHoursDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [lateTagUid, setLateTagUid] = useState('');
 
   const colorMeta = MAP_PIN_COLORS[pin.kind] || { color: '#C5A059', label: pin.kind };
   const isActiveEmergency = pin.kind === 'emergency' && pin.emergencyStatus !== 'responded';
@@ -254,13 +259,60 @@ const PinMarkerItem: React.FC<MarkerItemProps> = ({
                 )}
 
                 {linkedRecognition && (
-                  <div className="pt-1.5 border-t border-amber-200 space-y-1">
+                  <div className="pt-1.5 border-t border-amber-200 space-y-1.5">
                     <div className="flex items-center justify-between gap-1 text-[10px] font-semibold">
-                      <span>Status: {linkedRecognition.confirmationStatus}</span>
+                      <span>
+                        Status:{' '}
+                        {linkedRecognition.confirmationStatus === 'Pending Confirmation'
+                          ? 'Unverified (Pending Tag)'
+                          : linkedRecognition.confirmationStatus}
+                      </span>
                       <span className="font-mono-num">
                         {linkedRecognition.confirmedByUids?.length || 0}✓ / {linkedRecognition.deniedByUids?.length || 0}✗
                       </span>
                     </div>
+                    {pin.ownerUid === currentUid &&
+                      !linkedRecognition.noConfirmationNeeded &&
+                      linkedRecognition.confirmationStatus === 'Pending Confirmation' &&
+                      (linkedRecognition.confirmedByUids?.length || 0) === 0 &&
+                      (linkedRecognition.deniedByUids?.length || 0) === 0 && (
+                        <div className="p-1.5 rounded bg-white border border-amber-300 space-y-1">
+                          {(linkedRecognition.taggedConfirmationIds?.length || 0) === 0 && (
+                            <p className="text-[10px] text-amber-800 font-semibold">
+                              Saved in Unverified Karam — tag beneficiary when they are on the platform:
+                            </p>
+                          )}
+                          {eligibleVerifiers.length === 0 ? (
+                            <p className="text-[10px] text-neutral-500">
+                              No other platform members available to tag yet.
+                            </p>
+                          ) : (
+                            <div className="flex gap-1">
+                              <select
+                                value={lateTagUid || eligibleVerifiers[0]?.uid || ''}
+                                onChange={(e) => setLateTagUid(e.target.value)}
+                                className="flex-1 min-w-0 px-1.5 py-1 rounded border border-amber-300 text-[10px] bg-white text-neutral-900"
+                              >
+                                {eligibleVerifiers.map((ev) => (
+                                  <option key={ev.uid} value={ev.uid}>
+                                    {ev.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const targetUid = lateTagUid || eligibleVerifiers[0]?.uid;
+                                  if (targetUid) onTagVerifierLater(linkedRecognition.id, [targetUid]);
+                                }}
+                                className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] cursor-pointer shrink-0"
+                              >
+                                Tag Later
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     {isSignedIn &&
                       linkedRecognition.confirmationStatus === 'Pending Confirmation' &&
                       linkedRecognition.taggedConfirmationIds?.includes(currentUid) &&
@@ -442,6 +494,7 @@ export const FrontMapView: React.FC = () => {
     logActiveWorkHours,
     completeActiveWorkAndTagBeneficiaries,
     voteServiceRecognition,
+    tagVerifierLater,
     claimVerifiedKaram,
     syncRecordToFirestore,
     deleteRecordFromFirestore,
@@ -1613,6 +1666,9 @@ export const FrontMapView: React.FC = () => {
                     : undefined
                 }
                 linkedRecognition={linkedRec}
+                eligibleVerifiers={users
+                  .filter((u) => u.uid !== currentUser.uid && !u.isBlocked && !u.isMock)
+                  .map((u) => ({ uid: u.uid, label: `${u.displayName} (${u.uin})` }))}
                 onLogWorkHours={(targetPin, hours, note, date) => {
                   void logActiveWorkHours(targetPin.id, hours, note, date);
                 }}
@@ -1653,6 +1709,9 @@ export const FrontMapView: React.FC = () => {
                 }}
                 onVoteRecognition={(recId, decision) => {
                   void voteServiceRecognition(recId, decision);
+                }}
+                onTagVerifierLater={(recId, verifierUids) => {
+                  void tagVerifierLater(recId, verifierUids);
                 }}
                 onClaimKaram={(recId) => {
                   void claimVerifiedKaram(recId);
@@ -2683,14 +2742,16 @@ export const FrontMapView: React.FC = () => {
 
             <div className="space-y-1.5">
               <span className="font-semibold block">
-                Tag Beneficiaries to Confirm Work (True/False) * ({selectedBeneficiaryUids.length} selected)
+                Tag Beneficiaries to Confirm Work (Optional if Absent / Not on Platform Yet) · {selectedBeneficiaryUids.length} selected
               </span>
               <div className="max-h-40 overflow-y-auto rounded-xl border border-[var(--ak-border)] p-2 space-y-1">
-                {users.filter((u) => u.uid !== currentUser.uid && !u.isMock).length === 0 ? (
-                  <p className="opacity-70 p-2">No other real member accounts available to tag as beneficiaries yet.</p>
+                {users.filter((u) => u.uid !== currentUser.uid && !u.isBlocked && !u.isMock).length === 0 ? (
+                  <p className="opacity-70 p-2">
+                    No other real member accounts on the platform yet — you can complete &amp; save this to Unverified Karam and tag beneficiaries later when they join.
+                  </p>
                 ) : (
                   users
-                    .filter((u) => u.uid !== currentUser.uid && !u.isMock)
+                    .filter((u) => u.uid !== currentUser.uid && !u.isBlocked && !u.isMock)
                     .map((u) => {
                       const checked = selectedBeneficiaryUids.includes(u.uid);
                       return (
@@ -2718,6 +2779,11 @@ export const FrontMapView: React.FC = () => {
                     })
                 )}
               </div>
+              {selectedBeneficiaryUids.length === 0 && (
+                <p className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                  No beneficiaries selected — Karam will stay in Unverified Karam until you tag them later and they confirm.
+                </p>
+              )}
             </div>
 
             <label className="block space-y-1">
@@ -2741,7 +2807,7 @@ export const FrontMapView: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={selectedBeneficiaryUids.length === 0 || (completeWorkPin.payload.totalLoggedHours ?? (completeWorkPin.payload.dailyHourLogs || []).reduce((s, h) => s + Number(h.hours || 0), 0)) <= 0}
+                disabled={(completeWorkPin.payload.totalLoggedHours ?? (completeWorkPin.payload.dailyHourLogs || []).reduce((s, h) => s + Number(h.hours || 0), 0)) <= 0}
                 onClick={async () => {
                   const ok = await completeActiveWorkAndTagBeneficiaries({
                     pinId: completeWorkPin.id,
@@ -2755,7 +2821,9 @@ export const FrontMapView: React.FC = () => {
                 }}
                 className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50"
               >
-                Submit Completed Job to Beneficiaries
+                {selectedBeneficiaryUids.length === 0
+                  ? 'Complete Job & Save to Unverified (Tag Later)'
+                  : 'Submit Completed Job to Beneficiaries'}
               </button>
             </div>
           </div>

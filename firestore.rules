@@ -240,7 +240,6 @@ service cloud.firestore {
           (
             p.confirmationStatus == 'Pending Confirmation' &&
             p.taggedConfirmationIds is list &&
-            p.taggedConfirmationIds.size() >= 1 &&
             !(uid in p.taggedConfirmationIds)
           )
         ) &&
@@ -305,6 +304,30 @@ service cloud.firestore {
             newP.claimableAfterTs <= request.time + duration.value(25, 'h')
           )
         );
+    }
+
+    function isValidRecognitionLateTagUpdate(oldP, newP, uid) {
+      return oldP.confirmationStatus == 'Pending Confirmation' &&
+        oldP.confirmedByUids.size() == 0 &&
+        oldP.deniedByUids.size() == 0 &&
+        (!('noConfirmationNeeded' in oldP) || oldP.noConfirmationNeeded == false) &&
+        newP.diff(oldP).affectedKeys().hasOnly([
+          'taggedConfirmationIds',
+          'taggedConfirmationLabels',
+          'notifiedUids',
+          'requiresMajority',
+          'minConfirmationsRequired',
+          'confirmationRuleLabel'
+        ]) &&
+        newP.taggedConfirmationIds is list &&
+        newP.taggedConfirmationIds.size() >= 1 &&
+        newP.taggedConfirmationIds.size() <= 50 &&
+        !(uid in newP.taggedConfirmationIds) &&
+        !(oldP.fromUid in newP.taggedConfirmationIds) &&
+        (oldP.fromUid != oldP.toUid || !(oldP.toUid in newP.taggedConfirmationIds)) &&
+        newP.minConfirmationsRequired is number &&
+        newP.minConfirmationsRequired >= 1 &&
+        newP.minConfirmationsRequired <= newP.taggedConfirmationIds.size();
     }
 
     function isValidReport(data) {
@@ -610,6 +633,7 @@ service cloud.firestore {
             (
               existing().domain == 'recognition_record' && (
                 (existing().ownerUid == request.auth.uid && incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['comment', 'media', 'editLog'])) ||
+                (existing().ownerUid == request.auth.uid && isValidRecognitionLateTagUpdate(existing().payload, incoming().payload, request.auth.uid)) ||
                 (existing().payload.toUid == request.auth.uid && incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['reply', 'replyMedia', 'replyEditLog'])) ||
                 (
                   existing().payload.toUid == request.auth.uid &&

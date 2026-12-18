@@ -1015,11 +1015,11 @@ export function resolveAppreciationConfirmation(params: {
     });
   }
 
-  // 9, 8, 6 — Tag The Person for Confirmation (Submitter excluded)
+  // 9, 8, 6 — Tag The Person for Confirmation (Submitter excluded; may be empty to tag later)
   if (targetType === 'person') {
-    const candidate =
-      users.find((u) => u.uid === selectedPersonUid && u.uid !== currentUser.uid && !u.isBlocked) ||
-      users.find((u) => u.uid !== currentUser.uid && !u.isBlocked);
+    const candidate = selectedPersonUid
+      ? users.find((u) => u.uid === selectedPersonUid && u.uid !== currentUser.uid && !u.isBlocked)
+      : undefined;
     if (!candidate) {
       return applyAvailabilityOverrideApproval({
         targetType,
@@ -1029,7 +1029,7 @@ export function resolveAppreciationConfirmation(params: {
         minConfirmationsRequired: 1,
         targetUids: [],
         notifyUids: [],
-        targetLabels: ['No eligible independent confirmer available'],
+        targetLabels: ['Person Absent / Not Yet on Platform — Tag Later to Verify'],
       });
     }
     return applyAvailabilityOverrideApproval({
@@ -1306,38 +1306,6 @@ export function evaluateRecognitionAntiCheat(params: {
   } = params;
 
   let taggedUids = [...confirmationRes.targetUids].filter((uid) => uid !== fromUser.uid);
-  const hasIndependentTag = taggedUids.length >= 1;
-  const isSelfProvidedWithTag =
-    fromUser.uid === toUser.uid &&
-    (confirmationRes.noConfirmationNeeded || confirmationRes.targetType === 'doctor' || hasIndependentTag);
-
-  if (fromUser.uid === toUser.uid && !isSelfProvidedWithTag) {
-    return {
-      allowed: false,
-      blockReason:
-        'Select/tag at least 1 independent verifier (Person, Area Leader, Entity, Family, or Doctor) to verify or deny this service.',
-      karamVal: 0,
-      taggedUids: [],
-      taggedLabels: [],
-      notifyUids: [],
-      minConfirmationsRequired: 1,
-      hold24Hours: false,
-    };
-  }
-
-  if (!confirmationRes.noConfirmationNeeded && !hasIndependentTag) {
-    return {
-      allowed: false,
-      blockReason:
-        'At least 1 independent verifier must be tagged to confirm or deny this service.',
-      karamVal: 0,
-      taggedUids: [],
-      taggedLabels: [],
-      notifyUids: [],
-      minConfirmationsRequired: 1,
-      hold24Hours: false,
-    };
-  }
 
   const clampedHours = Math.min(12, Math.max(0.5, workHours));
   const rawKaram =
@@ -1385,7 +1353,9 @@ export function evaluateRecognitionAntiCheat(params: {
 
   taggedUids = Array.from(new Set(taggedUids));
   const taggedLabels = [...confirmationRes.targetLabels];
-  let minConfirmationsRequired = confirmationRes.minConfirmationsRequired || (confirmationRes.majorityRequired ? Math.floor(Math.max(1, taggedUids.length) / 2) + 1 : 1);
+  const minConfirmationsRequired =
+    confirmationRes.minConfirmationsRequired ||
+    (confirmationRes.majorityRequired ? Math.floor(Math.max(1, taggedUids.length) / 2) + 1 : 1);
   const flagReasons: string[] = [];
   if (confirmationRes.antiCheatNote) flagReasons.push(confirmationRes.antiCheatNote);
 
@@ -1409,30 +1379,10 @@ export function evaluateRecognitionAntiCheat(params: {
   const isRepeatPair = fromUser.uid !== toUser.uid && recentPairLogs >= 2;
   const isHighValue = rawKaram >= 15;
 
-  const isLeaderOnlyTarget =
-    (confirmationRes.targetType === 'area' || confirmationRes.targetType === 'entity') &&
-    !confirmationRes.availabilityOverrideRequested;
-
   if (!confirmationRes.noConfirmationNeeded && (isHighValue || isRepeatPair || isNewAccountPair)) {
     if (isHighValue) flagReasons.push('High-Value Log (>=15 K): 24h escrow hold active.');
     if (isRepeatPair) flagReasons.push(`Repeat Pair Guard (${recentPairLogs} recent mutual logs in 7d): 24h audit hold active.`);
     if (isNewAccountPair) flagReasons.push('New-Account Guard (<7 days): 24h audit hold active.');
-
-    if (!isLeaderOnlyTarget && !confirmationRes.availabilityOverrideRequested) {
-      minConfirmationsRequired = Math.max(minConfirmationsRequired, 2);
-      if (taggedUids.length < minConfirmationsRequired) {
-        const guard = pickIndependentGuardianUids({
-          excludeUids: new Set([fromUser.uid, toUser.uid, ...taggedUids]),
-          users,
-          peaceCandidates,
-          city: toUser.city || fromUser.city,
-          country: toUser.country || fromUser.country,
-          needed: minConfirmationsRequired - taggedUids.length,
-        });
-        taggedUids = Array.from(new Set([...taggedUids, ...guard.uids]));
-        taggedLabels.push(...guard.labels);
-      }
-    }
   }
 
   return {

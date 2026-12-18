@@ -544,17 +544,24 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
 
           {confirmResolution.targetType === 'person' && (
             <label className="block space-y-1">
-              <span className="font-medium">Select Person to Tag for Confirmation</span>
+              <span className="font-medium">
+                Select Person to Tag for Confirmation (Optional if Absent / Not Yet Joined)
+              </span>
               <select
                 value={selectedPersonUid}
                 onChange={(e) => onSelectedPersonUidChange(e.target.value)}
                 className="w-full px-2 py-1.5 rounded border border-[#C5A059] bg-white text-[#1A1610]"
               >
-                {users.map((u) => (
-                  <option key={u.uid} value={u.uid}>
-                    {u.displayName} ({u.uin} · {u.city})
-                  </option>
-                ))}
+                <option value="">
+                  — Person Absent / Not Yet on Platform (Save in Unverified Karam &amp; Tag Later) —
+                </option>
+                {users
+                  .filter((u) => u.uid !== currentUser.uid && !u.isBlocked)
+                  .map((u) => (
+                    <option key={u.uid} value={u.uid}>
+                      {u.displayName} ({u.uin} · {u.city})
+                    </option>
+                  ))}
               </select>
             </label>
           )}
@@ -612,7 +619,7 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
 
           <div className="flex flex-wrap gap-1 pt-0.5">
             <span className="opacity-75">
-              {confirmResolution.noConfirmationNeeded ? 'Tagged for Help:' : 'Tagged Voters:'}
+              {confirmResolution.noConfirmationNeeded ? 'Tagged for Help:' : 'Tagged Verifier:'}
             </span>
             {confirmResolution.targetLabels.map((lbl, idx) => (
               <span
@@ -623,6 +630,12 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
               </span>
             ))}
           </div>
+
+          {confirmResolution.targetUids.length === 0 && !confirmResolution.noConfirmationNeeded && (
+            <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-1.5 font-medium">
+              No person tagged yet — this will be saved in Unverified Karam (cannot be spent/dealt until you tag them later and they confirm).
+            </p>
+          )}
         </div>
       </div>
     </div>

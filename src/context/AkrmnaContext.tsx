@@ -294,6 +294,7 @@ interface AkrmnaContextValue {
   unverifiedKaram: number;
   verifiedUnclaimedKaram: number;
   voteServiceRecognition: (recId: string, decision: 'confirm' | 'deny') => Promise<boolean>;
+  tagVerifierLater: (recId: string, verifierUids: string[]) => Promise<boolean>;
   claimVerifiedKaram: (recId: string) => Promise<boolean>;
   reconcilePendingKaram: () => Promise<number>;
   adminApproveDoctor: (doctorProfileId: string, decision: 'Approved' | 'Rejected') => Promise<void>;
@@ -3740,14 +3741,10 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cleanBeneficiaries = Array.from(
         new Set(params.beneficiaryUids.filter((id) => Boolean(id) && id !== fb.uid))
       );
-      if (cleanBeneficiaries.length === 0) {
-        showToast('Tag at least 1 independent beneficiary to confirm or deny your completed work.', 'error');
-        return null;
-      }
 
       const logs = pin.payload?.dailyHourLogs || [];
       if (logs.length === 0) {
-        showToast('Log at least one day of worked hours before completing and tagging beneficiaries.', 'error');
+        showToast('Log at least one day of worked hours before completing and saving this job.', 'error');
         return null;
       }
 
@@ -3778,7 +3775,10 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
 
       const taggedIds = [...cleanBeneficiaries];
-      const taggedLabels = [...beneficiaryLabels];
+      const taggedLabels =
+        cleanBeneficiaries.length > 0
+          ? [...beneficiaryLabels]
+          : ['Beneficiary Absent / Not Yet on Platform — Tag Later to Verify'];
       let areaLeaderUid: string | undefined;
       let areaLeaderLabel: string | undefined;
 
@@ -3802,11 +3802,15 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
-      const baseBeneficiaryMin = Math.floor(cleanBeneficiaries.length / 2) + 1;
+      const baseBeneficiaryMin = Math.max(1, Math.floor(cleanBeneficiaries.length / 2) + 1);
       const minConfirm =
-        isOverride && areaLeaderUid && !cleanBeneficiaries.includes(areaLeaderUid)
-          ? Math.max(baseBeneficiaryMin + 1, taggedIds.length)
-          : baseBeneficiaryMin;
+        cleanBeneficiaries.length === 0
+          ? isOverride && areaLeaderUid
+            ? 2
+            : 1
+          : isOverride && areaLeaderUid && !cleanBeneficiaries.includes(areaLeaderUid)
+            ? Math.max(baseBeneficiaryMin + 1, taggedIds.length)
+            : baseBeneficiaryMin;
 
       const logsSummary = logs.map((l) => `${l.date}: ${l.hours}h (${l.note})`).join(' | ');
       const serviceWords =
@@ -3842,7 +3846,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         notifiedUids: taggedIds,
         confirmedByUids: [],
         deniedByUids: [],
-        requiresMajority: taggedIds.length > 1,
+        requiresMajority: cleanBeneficiaries.length > 1,
         minConfirmationsRequired: minConfirm,
         collusionFlagReason: isOverride
           ? `Availability Override Selected (${availScore}/10 vs calculated ${calcScore}/10): Requires Area Leader approval.`
@@ -3882,18 +3886,143 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       };
       await addOrUpdateMapPin(completedPin);
 
-      notifyTaggedUsers(
-        taggedIds,
-        `Confirm Active Work: ${completedPin.title}`,
-        `${actor.displayName} (${actor.uin}) finished ${totalHours}h (${karamVal} K).${isOverride ? ' Includes Area Leader Availability Override approval.' : ''} Confirm or deny if true.`
-      );
+      if (taggedIds.length > 0) {
+        notifyTaggedUsers(
+          taggedIds,
+          `Confirm Active Work: ${completedPin.title}`,
+          `${actor.displayName} (${actor.uin}) finished ${totalHours}h (${karamVal} K).${isOverride ? ' Includes Area Leader Availability Override approval.' : ''} Confirm or deny if true.`
+        );
+      }
       showToast(
-        `Active work completed (${totalHours}h · ${karamVal} K) and sent to ${cleanBeneficiaries.length} beneficiary(ies)${isOverride ? ' + Area Leader for Availability Override approval' : ''}.`,
+        cleanBeneficiaries.length > 0
+          ? `Active work completed (${totalHours}h · ${karamVal} K) and sent to ${cleanBeneficiaries.length} beneficiary(ies)${isOverride ? ' + Area Leader for Availability Override approval' : ''}.`
+          : `Active work completed (${totalHours}h · ${karamVal} K) and saved in Unverified Karam. Tag beneficiary(ies) later whenever you want to verify it.`,
         'success'
       );
       return rec;
     },
     [addOrUpdateMapPin, currentUser, notifyTaggedUsers, peaceCandidates, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const tagVerifierLater = useCallback(
+    async (recId: string, verifierUids: string[]): Promise<boolean> => {
+      if (!requireAuth('tag a verifier to verify your Unverified Karam')) return false;
+      const fb = firebaseUserRef.current!;
+      const rec = recognitionsRef.current.find((r) => r.id === recId);
+      if (!rec) return false;
+      if (rec.noConfirmationNeeded) return false;
+      if (rec.fromUid !== fb.uid) {
+        showToast('Only the creator of this unverified service log can attach verifiers.', 'error');
+        return false;
+      }
+      if (rec.confirmationStatus !== 'Pending Confirmation') {
+        showToast(`This service log is already ${rec.confirmationStatus} and cannot be re-tagged.`, 'info');
+        return false;
+      }
+      if ((rec.confirmedByUids?.length || 0) > 0 || (rec.deniedByUids?.length || 0) > 0) {
+        showToast('Cannot change tagged verifiers after a vote has already been cast.', 'error');
+        return false;
+      }
+
+      const cleanVerifiers = Array.from(
+        new Set(
+          verifierUids.filter((id) => {
+            if (!id || id === fb.uid || id === rec.fromUid) return false;
+            if (rec.fromUid === rec.toUid && id === rec.toUid) return false;
+            const u = usersRef.current.find((x) => x.uid === id);
+            return Boolean(u && !u.isBlocked);
+          })
+        )
+      ).slice(0, 45);
+
+      if (cleanVerifiers.length === 0) {
+        showToast('Select at least 1 valid independent member on the platform to tag.', 'error');
+        return false;
+      }
+
+      const labelPrefix = rec.confirmationTargetType === 'beneficiary' ? 'Beneficiary' : 'Person';
+      const nextIds = [...cleanVerifiers];
+      const nextLabels = cleanVerifiers.map((uid) => {
+        const u = usersRef.current.find((x) => x.uid === uid);
+        return u ? `${labelPrefix}: ${u.displayName} (${u.uin})` : `${labelPrefix} (${uid})`;
+      });
+
+      const hasOverrideLeader =
+        Boolean(rec.availabilityOverrideRequested) &&
+        Boolean(rec.areaLeaderApprovalUid) &&
+        rec.areaLeaderApprovalUid !== fb.uid &&
+        !nextIds.includes(rec.areaLeaderApprovalUid!);
+
+      if (hasOverrideLeader && rec.areaLeaderApprovalUid) {
+        nextIds.push(rec.areaLeaderApprovalUid);
+        nextLabels.push(
+          `Availability Override Approval — ${rec.areaLeaderApprovalLabel || rec.areaLeaderApprovalUid}`
+        );
+      }
+
+      const baseMin = cleanVerifiers.length > 1 ? Math.floor(cleanVerifiers.length / 2) + 1 : 1;
+      const nextMin = hasOverrideLeader ? Math.max(baseMin + 1, nextIds.length) : baseMin;
+      const nextRequiresMajority = cleanVerifiers.length > 1;
+      const nextRuleLabel =
+        rec.confirmationRuleLabel ||
+        (rec.confirmationTargetType === 'beneficiary'
+          ? 'Active Work Completed — Tagged Beneficiaries Confirm or Deny'
+          : 'Tagged Person Confirms or Denies');
+      const nowIso = new Date().toISOString();
+
+      if (!rec.isMock) {
+        try {
+          await updateDoc(doc(db, 'platform_records', recId), {
+            'payload.taggedConfirmationIds': nextIds,
+            'payload.taggedConfirmationLabels': nextLabels,
+            'payload.notifiedUids': nextIds,
+            'payload.requiresMajority': nextRequiresMajority,
+            'payload.minConfirmationsRequired': nextMin,
+            'payload.confirmationRuleLabel': nextRuleLabel,
+            updatedAt: nowIso,
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `platform_records/${recId}`);
+          return false;
+        }
+      }
+
+      const updatedRec: RecognitionRecord = {
+        ...rec,
+        taggedConfirmationIds: nextIds,
+        taggedConfirmationLabels: nextLabels,
+        notifiedUids: nextIds,
+        requiresMajority: nextRequiresMajority,
+        minConfirmationsRequired: nextMin,
+        confirmationRuleLabel: nextRuleLabel,
+      };
+      _setRecognitions((prev) => prev.map((r) => (r.id === recId ? updatedRec : r)));
+
+      const linkedPin = mapPinsRef.current.find(
+        (p) => p.kind === 'service' && p.payload?.linkedRecognitionId === recId
+      );
+      if (linkedPin && linkedPin.payload) {
+        void addOrUpdateMapPin({
+          ...linkedPin,
+          payload: {
+            ...linkedPin.payload,
+            beneficiaryUids: cleanVerifiers,
+          },
+        });
+      }
+
+      notifyTaggedUsers(
+        nextIds,
+        `Confirm Service Log: ${rec.serviceWords || rec.workFocus || 'Completed Service'}`,
+        `${rec.fromName} (${rec.fromUin}) tagged you to verify ${rec.workHours}h (${rec.karamGenerated} K). Confirm or deny if true.`
+      );
+      showToast(
+        `Tagged ${cleanVerifiers.length} verifier${cleanVerifiers.length === 1 ? '' : 's'} — notification sent to verify your Unverified Karam.`,
+        'success'
+      );
+      return true;
+    },
+    [addOrUpdateMapPin, notifyTaggedUsers, requireAuth, showToast]
   );
 
   const voteServiceRecognition = useCallback(
@@ -4870,6 +4999,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         unverifiedKaram,
         verifiedUnclaimedKaram,
         voteServiceRecognition,
+        tagVerifierLater,
         claimVerifiedKaram,
         reconcilePendingKaram,
         adminApproveDoctor,

@@ -94,6 +94,7 @@ export const ProfileModal: React.FC = () => {
     unverifiedKaram,
     verifiedUnclaimedKaram,
     voteServiceRecognition,
+    tagVerifierLater,
     claimVerifiedKaram,
     submitReport,
     syncRecordToFirestore,
@@ -118,6 +119,7 @@ export const ProfileModal: React.FC = () => {
   const [availability, setAvailability] = useState(3);
   const [workHours, setWorkHours] = useState(4);
   const [selectedPersonUid, setSelectedPersonUid] = useState('');
+  const [lateTagDrafts, setLateTagDrafts] = useState<Record<string, string>>({});
   const [selectedEntityId, setSelectedEntityId] = useState(associations[0]?.id || '');
   const [selectedFamilyGroup, setSelectedFamilyGroup] = useState(currentUser.familyGroup || '');
   const [selectedDoctorUid, setSelectedDoctorUid] = useState(doctorProfiles[0]?.doctorUid || '');
@@ -319,7 +321,7 @@ export const ProfileModal: React.FC = () => {
       associations,
       doctorProfiles,
       peaceCandidates,
-      selectedPersonUid: selectedPersonUid || (isSelf ? users.find((u) => u.uid !== currentUser.uid)?.uid : user.uid),
+      selectedPersonUid: selectedPersonUid || (isSelf ? '' : user.uid),
       selectedEntityId,
       selectedFamilyGroup,
       selectedDoctorUid,
@@ -1396,7 +1398,7 @@ export const ProfileModal: React.FC = () => {
                     onAvailabilityChange={setAvailability}
                     appreciation={appreciation}
                     onAppreciationChange={setAppreciation}
-                    selectedPersonUid={selectedPersonUid || (isSelf ? users.find((u) => u.uid !== currentUser.uid)?.uid || '' : user.uid)}
+                    selectedPersonUid={selectedPersonUid || (isSelf ? '' : user.uid)}
                     onSelectedPersonUidChange={setSelectedPersonUid}
                     selectedEntityId={selectedEntityId}
                     onSelectedEntityIdChange={setSelectedEntityId}
@@ -1546,6 +1548,55 @@ export const ProfileModal: React.FC = () => {
                             </button>
                           </div>
                         )}
+                        {r.fromUid === currentUser.uid &&
+                          !r.noConfirmationNeeded &&
+                          r.confirmationStatus === 'Pending Confirmation' &&
+                          (r.confirmedByUids?.length || 0) === 0 &&
+                          (r.deniedByUids?.length || 0) === 0 && (() => {
+                            const eligibleMembers = users.filter(
+                              (u) => u.uid !== currentUser.uid && u.uid !== r.fromUid && !u.isBlocked && !u.isMock
+                            );
+                            const chosenUid = lateTagDrafts[r.id] || eligibleMembers[0]?.uid || '';
+                            return (
+                              <div className="pt-1.5 border-t border-[var(--ak-border)] flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="font-semibold text-amber-600">
+                                  {(r.taggedConfirmationIds?.length || 0) === 0
+                                    ? 'Tag Verifier Later:'
+                                    : 'Update Tagged Verifier:'}
+                                </span>
+                                {eligibleMembers.length === 0 ? (
+                                  <span className="ak-text-muted">
+                                    No other members joined yet — tag them once they join to verify.
+                                  </span>
+                                ) : (
+                                  <>
+                                    <select
+                                      value={chosenUid}
+                                      onChange={(e) =>
+                                        setLateTagDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                                      }
+                                      className="px-2 py-1 rounded border border-[var(--ak-border)] bg-white text-neutral-900 text-[11px]"
+                                    >
+                                      {eligibleMembers.map((u) => (
+                                        <option key={u.uid} value={u.uid}>
+                                          {u.displayName} ({u.uin})
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (chosenUid) void tagVerifierLater(r.id, [chosenUid]);
+                                      }}
+                                      className="px-2.5 py-1 rounded ak-gold-btn text-[11px] cursor-pointer"
+                                    >
+                                      Tag to Verify
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })()}
                         {isSelf && r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0 && (
                           <div className="flex items-center gap-2 pt-1">
                             {r.recipientCredited ? (
@@ -1620,12 +1671,76 @@ export const ProfileModal: React.FC = () => {
                     <p className="text-xs ak-text-muted">No outgoing recognitions recorded yet.</p>
                   ) : (
                     givenRecognitions.map((r) => (
-                      <div key={r.id} className="p-3 rounded-lg border border-[var(--ak-border)] text-sm space-y-1">
-                        <div className="flex justify-between text-xs font-semibold">
+                      <div key={r.id} className="p-3 rounded-lg border border-[var(--ak-border)] text-sm space-y-1.5">
+                        <div className="flex justify-between items-center text-xs font-semibold">
                           <span>To: {r.toName} ({r.toUin})</span>
                           <span>{r.karamGenerated} Karam</span>
                         </div>
+                        {r.confirmationStatus && (
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
+                              r.confirmationStatus === 'Authenticated'
+                                ? 'bg-emerald-600/15 text-emerald-600'
+                                : r.confirmationStatus === 'Denied'
+                                  ? 'bg-red-600/15 text-red-600'
+                                  : r.confirmationStatus === 'Help Requested (No Confirmation Needed)'
+                                    ? 'bg-sky-600/15 text-sky-600'
+                                    : 'bg-amber-500/15 text-amber-600'
+                            }`}
+                          >
+                            {r.confirmationStatus === 'Pending Confirmation'
+                              ? 'Unverified (Pending Tag) — Can\'t Deal'
+                              : r.confirmationStatus}
+                          </span>
+                        )}
                         <p className="text-xs ak-text-muted">{r.comment}</p>
+                        {r.fromUid === currentUser.uid &&
+                          !r.noConfirmationNeeded &&
+                          r.confirmationStatus === 'Pending Confirmation' &&
+                          (r.confirmedByUids?.length || 0) === 0 &&
+                          (r.deniedByUids?.length || 0) === 0 && (() => {
+                            const eligibleMembers = users.filter(
+                              (u) => u.uid !== currentUser.uid && u.uid !== r.fromUid && !u.isBlocked && !u.isMock
+                            );
+                            const chosenUid = lateTagDrafts[r.id] || eligibleMembers[0]?.uid || '';
+                            return (
+                              <div className="pt-1 border-t border-[var(--ak-border)] flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="font-semibold text-amber-600">
+                                  {(r.taggedConfirmationIds?.length || 0) === 0
+                                    ? 'Tag Verifier Later:'
+                                    : 'Update Tagged Verifier:'}
+                                </span>
+                                {eligibleMembers.length === 0 ? (
+                                  <span className="ak-text-muted">No other members joined yet.</span>
+                                ) : (
+                                  <>
+                                    <select
+                                      value={chosenUid}
+                                      onChange={(e) =>
+                                        setLateTagDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                                      }
+                                      className="px-2 py-1 rounded border border-[var(--ak-border)] bg-white text-neutral-900 text-[11px]"
+                                    >
+                                      {eligibleMembers.map((u) => (
+                                        <option key={u.uid} value={u.uid}>
+                                          {u.displayName} ({u.uin})
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (chosenUid) void tagVerifierLater(r.id, [chosenUid]);
+                                      }}
+                                      className="px-2.5 py-1 rounded ak-gold-btn text-[11px] cursor-pointer"
+                                    >
+                                      Tag to Verify
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })()}
                       </div>
                     ))
                   )}
