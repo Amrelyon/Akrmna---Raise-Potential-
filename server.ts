@@ -892,9 +892,31 @@ app.get('/api/widget/sdk.js', (_req, res) => {
     this.config = config || {};
   }
   AkrmnaPayButton.prototype.pay = async function (payload) {
+    let token = '';
+    try {
+      if (global.firebase && global.firebase.auth && global.firebase.auth().currentUser) {
+        token = await global.firebase.auth().currentUser.getIdToken();
+      } else if (global.AkrmnaAuth && typeof global.AkrmnaAuth.getIdToken === 'function') {
+        token = await global.AkrmnaAuth.getIdToken();
+      }
+    } catch (e) {
+      console.warn('AkrmnaPay token acquisition warning:', e);
+    }
+
+    if (!token) {
+      const confirmed = window.confirm('You must be signed in with your Akrmna account to complete this Karam transaction. Open Akrmna sign-in?');
+      if (confirmed) {
+        window.open(window.location.origin + '/?action=signin', '_blank');
+      }
+      throw new Error('User not signed in to Akrmna. Please sign in to complete payment.');
+    }
+
     const res = await fetch('/api/widget/pay', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token
+      },
       body: JSON.stringify({
         senderUin: this.config.senderUin || payload.senderUin,
         receiverUin: payload.receiverUin,
@@ -904,6 +926,9 @@ app.get('/api/widget/sdk.js', (_req, res) => {
       })
     });
     const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Payment transaction failed.');
+    }
     if (typeof this.config.onConfirmed === 'function') {
       this.config.onConfirmed(data);
     }
