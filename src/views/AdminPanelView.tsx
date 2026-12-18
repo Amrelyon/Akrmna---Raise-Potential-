@@ -334,6 +334,7 @@ export const AdminPanelView: React.FC = () => {
         }
         break;
       }
+      case 'ServiceLog':
       case 'Recognition':
         setRecognitions((prev) => prev.filter((r) => r.id !== rep.targetId));
         void deleteRecordFromFirestore('platform_records', rep.targetId);

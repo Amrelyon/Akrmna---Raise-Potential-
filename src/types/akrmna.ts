@@ -87,7 +87,8 @@ export type ConfirmationTargetType =
   | 'entity'
   | 'family'
   | 'doctor'
-  | 'city_entities';
+  | 'city_entities'
+  | 'beneficiary';
 
 export interface RecognitionRecord {
   id: string;
@@ -124,6 +125,8 @@ export interface RecognitionRecord {
   recipientCredited?: boolean;
   collusionFlagReason?: string;
   comment: string;
+  workFocus?: string;
+  dailyHourLogs?: ActiveWorkHourLog[];
   media?: MediaAttachment;
   editLog?: EditLogEntry[];
   reply?: string;
@@ -247,6 +250,29 @@ export interface CertificateRecord {
   unlocked: boolean; // 50 Karam to unlock
 }
 
+export interface ActiveWorkHourLog {
+  id: string;
+  date: string;
+  hours: number;
+  note: string;
+  loggedAt: string;
+}
+
+export interface ActiveWorkPinPayload {
+  workStatus: 'ActiveOnline' | 'Completed';
+  jobName?: string;
+  serviceWords?: string;
+  workFocus?: string;
+  appreciationScore?: number;
+  availabilityScore?: number;
+  dailyHourLogs?: ActiveWorkHourLog[];
+  totalLoggedHours?: number;
+  computedKaram?: number;
+  beneficiaryUids?: string[];
+  linkedRecognitionId?: string;
+  completedAt?: string;
+}
+
 export interface MapPin {
   id: string;
   ownerUid: string;
@@ -270,6 +296,7 @@ export interface MapPin {
   createdAt: string;
   isMock?: boolean;
   linkedEntityId?: string;
+  payload?: ActiveWorkPinPayload;
   emergencyStatus?: 'active' | 'responded';
   emergencyTarget?: 'self' | 'other';
   respondedByUid?: string;
@@ -919,8 +946,47 @@ export interface DoctorProfile {
   isMock?: boolean;
 }
 
+export interface AssociationBinPermission {
+  uid: string;
+  uin: string;
+  name: string;
+  canPurchase: boolean;
+  canSell: boolean;
+  grantedByUid: string;
+  grantedByName?: string;
+  grantedAt?: string;
+  updatedAt?: string;
+}
+
+export interface AssociationProfitDistributionEntry {
+  recipientUid: string;
+  recipientUin: string;
+  recipientName: string;
+  bucket: 'ProjectCost' | 'Investor' | 'Development' | 'StaffLeader' | 'StaffEmployee';
+  shareLabel: string;
+  amountKaram: number;
+}
+
+export interface AssociationProfitDistribution {
+  id: string;
+  projectId?: string;
+  projectTitle?: string;
+  totalIncomeAllocatedKaram: number;
+  projectCostKaram: number;
+  investorsAllocationPct: number;
+  investorsPoolKaram: number;
+  developmentSustainabilityPct: number;
+  developmentSustainabilityKaram: number;
+  staffRemainderKaram: number;
+  entries: AssociationProfitDistributionEntry[];
+  executedByUid: string;
+  executedByName: string;
+  executedAt: string;
+}
+
 export interface Association {
   id: string;
+  bin?: string;
   name: string;
   entityCategory: 'Govern' | 'Educate' | 'Work' | 'Social';
   country: string;
@@ -928,12 +994,18 @@ export interface Association {
   district: string;
   lat: number;
   lng: number;
+  creatorUid?: string;
+  creatorUin?: string;
+  creatorName?: string;
   leaderUid: string;
   leaderUin: string;
   leaderName: string;
   memberUids: string[];
   pendingRequestUids: string[];
   leaderVotes: Record<string, string>; // voterUid -> candidateUid
+  binPermissions?: AssociationBinPermission[];
+  memberStaffRoles?: Record<string, 'Leader' | 'Employee'>;
+  profitDistributions?: AssociationProfitDistribution[];
   areaScopes: { scopeName: string; country: string; city: string; district: string; scopeLeaderUid: string; scopeLeaderName: string }[];
   scopeChat: { id: string; senderUid?: string; senderName: string; text: string; media?: MediaAttachment; editLog?: EditLogEntry[]; poll?: { question: string; options: { label: string; votes: string[] }[] }; createdAt: string }[];
   projects: AssociationProject[];
@@ -946,6 +1018,7 @@ export interface AssociationProject {
   id: string;
   title: string;
   description: string;
+  binSpentCostKaram?: number;
   media?: MediaAttachment;
   editLog?: EditLogEntry[];
   functions: {
@@ -1007,7 +1080,9 @@ export interface MarketplaceListing {
   installmentCount?: number;
   choices?: MarketplaceListingChoice[];
   media?: MediaAttachment;
+  actingAccountType?: 'UIN' | 'BIN';
   associationId?: string;
+  associationBin?: string;
   projectId?: string;
   jobMeta?: {
     profileUrl?: string;
@@ -1047,7 +1122,13 @@ export interface DeliveryOrder {
   choiceLabel?: string;
   buyerUid: string;
   buyerUin: string;
+  buyerAccountType?: 'UIN' | 'BIN';
+  buyerAssociationId?: string;
+  buyerAssociationBin?: string;
+  buyerProjectId?: string;
   sellerUin: string;
+  sellerAssociationId?: string;
+  sellerAssociationBin?: string;
   providerId?: string;
   providerName?: string;
   deliveryPriceKaram?: number;

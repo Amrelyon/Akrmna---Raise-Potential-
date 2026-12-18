@@ -172,20 +172,45 @@ export const BankEconomyView: React.FC = () => {
   const obligationPct = Math.min(100, Math.round((currentUser.monthlyObligationsKaram / Math.max(1, obligationCap)) * 100));
 
   const chartData = useMemo(() => {
-    return [
-      { month: 'Jul', income: 780, spending: 420, cap: 390 },
-      { month: 'Aug', income: 890, spending: 510, cap: 445 },
-      { month: 'Sep', income: 940, spending: 490, cap: 470 },
-      { month: 'Oct', income: 1050, spending: 610, cap: 525 },
-      { month: 'Nov', income: 1120, spending: 540, cap: 560 },
-      {
-        month: 'Dec',
-        income: currentUser.monthlyIncomeKaram,
-        spending: ledger.reduce((acc, t) => (t.fromUin === currentUser.uin ? acc + t.amountKaram : acc), 0),
-        cap: obligationCap,
-      },
-    ];
-  }, [currentUser.monthlyIncomeKaram, currentUser.uin, ledger, obligationCap]);
+    const months: { key: string; label: string }[] = [];
+    const now = new Date();
+    for (let offset = 5; offset >= 0; offset--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleString('en-US', { month: 'short' });
+      months.push({ key, label });
+    }
+    return months.map((m) => {
+      const recIncome = recognitions
+        .filter(
+          (r) =>
+            r.toUid === currentUser.uid &&
+            r.confirmationStatus === 'Authenticated' &&
+            String(r.createdAt || '').startsWith(m.key)
+        )
+        .reduce((sum, r) => sum + Number(r.karamGenerated || 0), 0);
+      const ledgerIn = ledger
+        .filter((t) => t.toUin === currentUser.uin && t.fromUin !== currentUser.uin && String(t.createdAt || '').startsWith(m.key))
+        .reduce((sum, t) => sum + Number(t.amountKaram || 0), 0);
+      const ledgerOut = ledger
+        .filter((t) => t.fromUin === currentUser.uin && String(t.createdAt || '').startsWith(m.key))
+        .reduce((sum, t) => sum + Number(t.amountKaram || 0), 0);
+      const monthIncome = Number((recIncome + ledgerIn).toFixed(2));
+      const monthSpending = Number(ledgerOut.toFixed(2));
+      const effectiveIncome =
+        monthIncome > 0
+          ? monthIncome
+          : m.key === months[months.length - 1]?.key
+            ? Number(currentUser.monthlyIncomeKaram || 0)
+            : 0;
+      return {
+        month: m.label,
+        income: effectiveIncome,
+        spending: monthSpending,
+        cap: Number((effectiveIncome * 0.5).toFixed(2)),
+      };
+    });
+  }, [currentUser.monthlyIncomeKaram, currentUser.uid, currentUser.uin, ledger, recognitions]);
 
   const filteredLedger = useMemo(() => {
     return ledger.filter((tx) => {
@@ -722,6 +747,14 @@ export const BankEconomyView: React.FC = () => {
                           </span>
                         </div>
                         <p className="opacity-85">{r.comment}</p>
+                        {r.workFocus && (
+                          <p className="text-[11px] opacity-80">
+                            <strong>Work Focus:</strong> {r.workFocus}
+                            {r.dailyHourLogs && r.dailyHourLogs.length > 0 && (
+                              <span> · {r.dailyHourLogs.length} daily log{r.dailyHourLogs.length === 1 ? '' : 's'} ({r.workHours}h total)</span>
+                            )}
+                          </p>
+                        )}
                         {r.collusionFlagReason && (
                           <div className="p-2 rounded border border-amber-500/50 bg-amber-500/10 text-[11px] flex items-start gap-1.5">
                             <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
@@ -743,9 +776,14 @@ export const BankEconomyView: React.FC = () => {
                             {r.workHours}h × App {r.appreciationScore} ÷ Avail {r.availabilityScore}
                             {r.areaScope ? ` (${r.areaScope}: ${r.matchedProviderCount ?? 0} matched)` : ''}
                           </span>
-                          {(r.requiresMajority || (r.minConfirmationsRequired && r.minConfirmationsRequired > 1)) && (
+                          {((r.taggedConfirmationIds?.length || 0) > 0 && !r.noConfirmationNeeded) && (
                             <span>
-                              Quorum Vote: {(r.confirmedByUids?.length || 0)} Confirm / {(r.deniedByUids?.length || 0)} Deny (Need {majorityNeeded}/{totalVoters})
+                              {r.confirmationTargetType === 'area' || r.confirmationTargetType === 'entity'
+                                ? 'Leader Verification'
+                                : r.confirmationTargetType === 'beneficiary'
+                                  ? 'Beneficiary Vote'
+                                  : 'Vote'}
+                              : {(r.confirmedByUids?.length || 0)} Confirm / {(r.deniedByUids?.length || 0)} Deny (Need {majorityNeeded}/{totalVoters})
                             </span>
                           )}
                         </div>

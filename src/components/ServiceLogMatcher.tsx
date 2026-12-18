@@ -243,11 +243,17 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
     if (confirmResolution.noConfirmationNeeded) {
       return 'No confirmation needed — Help request';
     }
+    if (confirmResolution.targetType === 'area') {
+      return 'Area Leader verify or deny (Majority deny auto-reports to Admin)';
+    }
+    if (confirmResolution.targetType === 'entity') {
+      return 'Entity Leader verify or deny (Majority deny auto-reports to Admin)';
+    }
     if (confirmResolution.majorityRequired) {
-      return 'Majority confirm or deny';
+      return 'Majority confirm or deny (Majority deny auto-reports to Admin)';
     }
     return 'Direct tagged confirmation';
-  }, [confirmResolution.majorityRequired, confirmResolution.noConfirmationNeeded]);
+  }, [confirmResolution.majorityRequired, confirmResolution.noConfirmationNeeded, confirmResolution.targetType]);
 
   return (
     <div className={`space-y-3 ${compact ? 'text-xs' : 'text-xs sm:text-sm'}`}>
@@ -487,7 +493,7 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
 
           {confirmResolution.targetType === 'entity' && (
             <label className="block space-y-1">
-              <span className="font-medium">Select Entity to Tag (Majority Confirm or Deny)</span>
+              <span className="font-medium">Select Entity (Only Entity Leader Verifies or Denies)</span>
               <select
                 value={selectedEntityId}
                 onChange={(e) => onSelectedEntityIdChange(e.target.value)}
@@ -495,7 +501,7 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
               >
                 {associations.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name} ({a.city} · {a.memberUids.length} members)
+                    {a.name} ({a.city} · Leader: {a.leaderName})
                   </option>
                 ))}
               </select>

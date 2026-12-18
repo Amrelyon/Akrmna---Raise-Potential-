@@ -1456,9 +1456,22 @@ export const ProfileModal: React.FC = () => {
                             )}
                           </div>
                         )}
-                        {(r.requiresMajority || (r.minConfirmationsRequired && r.minConfirmationsRequired > 1)) && (
+                        {((r.taggedConfirmationIds?.length || 0) > 0 && !r.noConfirmationNeeded) && (
                           <p className="text-[11px] font-mono-num ak-text-muted">
-                            Quorum Vote: {r.confirmedByUids?.length || 0} Confirm / {r.deniedByUids?.length || 0} Deny (Need {majorityNeeded}/{totalVoters})
+                            {r.confirmationTargetType === 'area' || r.confirmationTargetType === 'entity'
+                              ? 'Leader Verification'
+                              : r.confirmationTargetType === 'beneficiary'
+                                ? 'Beneficiary Vote'
+                                : 'Quorum Vote'}
+                            : {r.confirmedByUids?.length || 0} Confirm / {r.deniedByUids?.length || 0} Deny (Need {majorityNeeded}/{totalVoters})
+                          </p>
+                        )}
+                        {r.workFocus && (
+                          <p className="text-xs ak-text-muted">
+                            <strong>Work Focus:</strong> {r.workFocus}
+                            {r.dailyHourLogs && r.dailyHourLogs.length > 0 && (
+                              <span> · {r.dailyHourLogs.length} daily logs ({r.workHours}h)</span>
+                            )}
                           </p>
                         )}
                         {r.collusionFlagReason && (

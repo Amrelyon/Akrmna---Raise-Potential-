@@ -83,10 +83,10 @@ export interface AppreciationScaleItem {
 export const APPRECIATION_SCALE: AppreciationScaleItem[] = [
   {
     value: 10,
-    label: '10 — Saved Many Life (Tag All People in Area Scope · Majority Confirm or Deny)',
-    confirmRule: 'Tag All People in Area Scope (Majority Confirm or Deny)',
+    label: '10 — Saved Many Life (Tag Area Leader · Verify or Deny)',
+    confirmRule: 'Tag Area Leader (Verify or Deny)',
     targetType: 'area',
-    majorityRequired: true,
+    majorityRequired: false,
   },
   {
     value: 9,
@@ -104,10 +104,10 @@ export const APPRECIATION_SCALE: AppreciationScaleItem[] = [
   },
   {
     value: 7,
-    label: '7 — Helped an Entity to do their Work (Tag the Entity · Majority Confirm or Deny)',
-    confirmRule: 'Tag the Entity (Majority Confirm or Deny)',
+    label: '7 — Helped an Entity to do their Work (Tag Entity Leader · Verify or Deny)',
+    confirmRule: 'Tag Entity Leader (Verify or Deny)',
     targetType: 'entity',
-    majorityRequired: true,
+    majorityRequired: false,
   },
   {
     value: 6,
@@ -1626,6 +1626,7 @@ export const SEED_DOCTOR_PROFILES: DoctorProfile[] = [
 export const SEED_ASSOCIATIONS: Association[] = [
   {
     id: 'assoc-1',
+    bin: 'BIN-101',
     name: 'Al-Marwah Clean Robotics Association',
     entityCategory: 'Work',
     country: 'Saudi Arabia',
@@ -1633,12 +1634,40 @@ export const SEED_ASSOCIATIONS: Association[] = [
     district: 'Al-Marwah',
     lat: 21.622,
     lng: 39.185,
+    creatorUid: 'admin-1',
+    creatorUin: 'UIN-1',
+    creatorName: 'Amr Elyon',
     leaderUid: 'user-2',
     leaderUin: 'UIN-2',
     leaderName: 'Dr. Layla Al-Harbi',
     memberUids: ['admin-1', 'user-2'],
     pendingRequestUids: [],
     leaderVotes: { 'admin-1': 'user-2', 'user-2': 'user-2' },
+    binPermissions: [
+      {
+        uid: 'admin-1',
+        uin: 'UIN-1',
+        name: 'Amr Elyon',
+        canPurchase: true,
+        canSell: true,
+        grantedByUid: 'admin-1',
+        grantedAt: '2026-12-08T10:00:00Z',
+      },
+      {
+        uid: 'user-2',
+        uin: 'UIN-2',
+        name: 'Dr. Layla Al-Harbi',
+        canPurchase: true,
+        canSell: true,
+        grantedByUid: 'admin-1',
+        grantedAt: '2026-12-08T10:00:00Z',
+      },
+    ],
+    memberStaffRoles: {
+      'user-2': 'Leader',
+      'admin-1': 'Leader',
+    },
+    profitDistributions: [],
     areaScopes: [
       { scopeName: 'Jeddah District Hub', country: 'Saudi Arabia', city: 'Jeddah', district: 'Al-Marwah', scopeLeaderUid: 'admin-1', scopeLeaderName: 'Amr Elyon' },
     ],
@@ -1662,6 +1691,7 @@ export const SEED_ASSOCIATIONS: Association[] = [
         id: 'proj-1',
         title: 'Aurora-1 Autonomous Community Courier',
         description: 'Build 10 modular solar courier units linked to Jeddah Marketplace & Logistics.',
+        binSpentCostKaram: 60,
         functions: [
           {
             id: 'fn-1',
@@ -1745,7 +1775,9 @@ export const SEED_MARKETPLACE_LISTINGS: MarketplaceListing[] = [
       { id: 'ch-mkt-1a', label: 'Standard Telemetry Kit (Single Unit)', quantityAvailable: 14, priceDeltaKaram: 0 },
       { id: 'ch-mkt-1b', label: 'Dual-Array Pro Kit + Weather Shield', quantityAvailable: 6, priceDeltaKaram: 7 },
     ],
+    actingAccountType: 'BIN',
     associationId: 'assoc-1',
+    associationBin: 'BIN-101',
     projectId: 'proj-1',
     media: { text: 'Includes mounting bracket and open ROS2 driver.', imageUrl: ASSETS.blueprintHardware },
     inspectionLog: [],

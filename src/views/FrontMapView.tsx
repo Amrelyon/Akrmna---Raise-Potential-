@@ -10,9 +10,11 @@ import {
 } from '@vis.gl/react-google-maps';
 import {
   AlertTriangle,
+  Briefcase,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Crosshair,
   DoorOpen,
   Filter,
@@ -21,6 +23,7 @@ import {
   Navigation,
   Newspaper,
   Plus,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
@@ -38,6 +41,7 @@ import type {
   PeaceLevel,
   PeaceRecord,
   PeaceSectionType,
+  RecognitionRecord,
 } from '../types/akrmna';
 import { UserBadge } from '../components/UserBadge';
 import {
@@ -57,6 +61,7 @@ interface MarkerItemProps {
   onHover: (pin: MapPin | null) => void;
   onRePinStart: (pin: MapPin) => void;
   currentUid: string;
+  isSignedIn: boolean;
   isAdmin: boolean;
   hasChildParticipation: boolean;
   onJumpSection: (pin: MapPin) => void;
@@ -65,6 +70,11 @@ interface MarkerItemProps {
   onReportPin: (pin: MapPin, reason: string) => void;
   onRespondEmergency: (pin: MapPin) => void;
   emergencyEligibility?: { eligible: boolean; roleLabel: string; reason: string };
+  linkedRecognition?: RecognitionRecord;
+  onLogWorkHours: (pin: MapPin, hours: number, note: string, date: string) => void;
+  onOpenCompleteWork: (pin: MapPin) => void;
+  onVoteRecognition: (recId: string, decision: 'confirm' | 'deny') => void;
+  onClaimKaram: (recId: string) => void;
 }
 
 const MapCameraController: React.FC<{
@@ -86,6 +96,7 @@ const PinMarkerItem: React.FC<MarkerItemProps> = ({
   onHover,
   onRePinStart,
   currentUid,
+  isSignedIn,
   isAdmin,
   hasChildParticipation,
   onJumpSection,
@@ -94,10 +105,21 @@ const PinMarkerItem: React.FC<MarkerItemProps> = ({
   onReportPin,
   onRespondEmergency,
   emergencyEligibility,
+  linkedRecognition,
+  onLogWorkHours,
+  onOpenCompleteWork,
+  onVoteRecognition,
+  onClaimKaram,
 }) => {
   const [markerRef, marker] = useAdvancedMarkerRef();
+  const [logHoursVal, setLogHoursVal] = useState(1);
+  const [logHoursNote, setLogHoursNote] = useState('');
+  const [logHoursDate, setLogHoursDate] = useState(() => new Date().toISOString().slice(0, 10));
+
   const colorMeta = MAP_PIN_COLORS[pin.kind] || { color: '#C5A059', label: pin.kind };
   const isActiveEmergency = pin.kind === 'emergency' && pin.emergencyStatus !== 'responded';
+  const workPayload = pin.kind === 'service' ? pin.payload : undefined;
+  const isActiveOnlineWork = Boolean(workPayload && workPayload.workStatus === 'ActiveOnline');
 
   return (
     <>
@@ -112,32 +134,173 @@ const PinMarkerItem: React.FC<MarkerItemProps> = ({
           onMouseLeave={() => onHover(null)}
           className="relative cursor-pointer transition-transform hover:scale-110"
         >
-          {isActiveEmergency && (
-            <span className="pointer-events-none absolute -inset-2 rounded-full bg-red-600/45 animate-ping" />
+          {(isActiveEmergency || isActiveOnlineWork) && (
+            <span
+              className={`pointer-events-none absolute -inset-2 rounded-full animate-ping ${
+                isActiveEmergency ? 'bg-red-600/45' : 'bg-emerald-500/40'
+              }`}
+            />
           )}
           <Pin
             background={colorMeta.color}
-            borderColor={isActiveEmergency ? '#FEF2F2' : '#1A1610'}
+            borderColor={isActiveEmergency ? '#FEF2F2' : isActiveOnlineWork ? '#10B981' : '#1A1610'}
             glyphColor="#FFFFFF"
-            scale={isSelected || isActiveEmergency ? 1.25 : 1.0}
+            scale={isSelected || isActiveEmergency || isActiveOnlineWork ? 1.2 : 1.0}
           />
         </div>
       </AdvancedMarker>
       {isSelected && marker && (
-        <InfoWindow anchor={marker} maxWidth={320} onCloseClick={() => onSelect(pin)}>
-          <div className="p-1 text-neutral-900 space-y-2 max-w-[290px]">
+        <InfoWindow anchor={marker} maxWidth={340} onCloseClick={() => onSelect(pin)}>
+          <div className="p-1 text-neutral-900 space-y-2 max-w-[310px]">
             <div className="flex items-center justify-between gap-2">
               <span
                 className="text-[11px] font-bold uppercase tracking-wide"
                 style={{ color: colorMeta.color }}
               >
-                {isActiveEmergency ? 'ACTIVE EMERGENCY SOS' : colorMeta.label}
+                {isActiveEmergency
+                  ? 'ACTIVE EMERGENCY SOS'
+                  : isActiveOnlineWork
+                    ? 'ACTIVE ONLINE WORK'
+                    : workPayload?.workStatus === 'Completed'
+                      ? 'COMPLETED WORK'
+                      : colorMeta.label}
               </span>
               <span className="text-[11px] font-mono-num text-neutral-500">{pin.scope}</span>
             </div>
             <h4 className="font-semibold text-sm leading-snug">{pin.title}</h4>
             <p className="text-xs text-neutral-600">{pin.description}</p>
             <MediaBlock media={pin.media} />
+
+            {/* Active Online Work Daily Hour Log & Beneficiary Completion */}
+            {workPayload && (
+              <div className="p-2 rounded-lg border border-amber-300 bg-amber-50/90 space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-1 font-semibold text-neutral-800">
+                  <span>{isActiveOnlineWork ? '● Online Working Now' : '✓ Work Completed'}</span>
+                  <span className="font-mono-num text-[#96722D]">
+                    {workPayload.totalLoggedHours ?? (workPayload.dailyHourLogs || []).reduce((s, h) => s + Number(h.hours || 0), 0)}h → {workPayload.computedKaram ?? Number(((((workPayload.dailyHourLogs || []).reduce((s, h) => s + Number(h.hours || 0), 0)) * (workPayload.appreciationScore || 5)) / Math.max(1, workPayload.availabilityScore || 3)).toFixed(2))} K
+                  </span>
+                </div>
+                <p className="text-neutral-700">
+                  <strong>Working on:</strong> {workPayload.workFocus}
+                </p>
+                <p className="font-mono-num text-[10px] text-neutral-600">
+                  Appreciation {workPayload.appreciationScore}/10 ÷ Availability {workPayload.availabilityScore}/10
+                </p>
+                {(workPayload.dailyHourLogs || []).length > 0 && (
+                  <div className="max-h-20 overflow-y-auto space-y-0.5 pt-1 border-t border-amber-200">
+                    {(workPayload.dailyHourLogs || []).slice(0, 4).map((hl) => (
+                      <div key={hl.id} className="flex justify-between gap-2 text-[10px] text-neutral-700">
+                        <span className="truncate">
+                          {hl.date}: {hl.note || 'Work session'}
+                        </span>
+                        <span className="font-mono-num font-bold shrink-0">{hl.hours}h</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {isActiveOnlineWork && pin.ownerUid === currentUid && (
+                  <div className="pt-1.5 border-t border-amber-200 space-y-1.5">
+                    <div className="grid grid-cols-3 gap-1">
+                      <input
+                        type="date"
+                        value={logHoursDate}
+                        onChange={(e) => setLogHoursDate(e.target.value)}
+                        className="col-span-2 px-1.5 py-1 rounded border border-amber-300 bg-white text-[10px]"
+                      />
+                      <input
+                        type="number"
+                        min={0.25}
+                        max={12}
+                        step={0.25}
+                        value={logHoursVal}
+                        onChange={(e) => setLogHoursVal(Number(e.target.value))}
+                        placeholder="Hrs"
+                        className="px-1.5 py-1 rounded border border-amber-300 bg-white text-[10px] font-mono-num"
+                      />
+                    </div>
+                    <div className="flex gap-1">
+                      <input
+                        type="text"
+                        value={logHoursNote}
+                        onChange={(e) => setLogHoursNote(e.target.value)}
+                        placeholder="What did you accomplish?"
+                        className="flex-1 min-w-0 px-1.5 py-1 rounded border border-amber-300 bg-white text-[10px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onLogWorkHours(pin, logHoursVal, logHoursNote, logHoursDate);
+                          setLogHoursNote('');
+                        }}
+                        className="px-2 py-1 rounded bg-[#B89246] text-white font-semibold text-[10px] cursor-pointer shrink-0"
+                      >
+                        + Log Hr
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCompleteWork(pin)}
+                      className="w-full py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Finish Job &amp; Tag Beneficiaries
+                    </button>
+                  </div>
+                )}
+
+                {linkedRecognition && (
+                  <div className="pt-1.5 border-t border-amber-200 space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-semibold">
+                      <span>Status: {linkedRecognition.confirmationStatus}</span>
+                      <span className="font-mono-num">
+                        {linkedRecognition.confirmedByUids?.length || 0}✓ / {linkedRecognition.deniedByUids?.length || 0}✗
+                      </span>
+                    </div>
+                    {isSignedIn &&
+                      linkedRecognition.confirmationStatus === 'Pending Confirmation' &&
+                      linkedRecognition.taggedConfirmationIds?.includes(currentUid) &&
+                      linkedRecognition.fromUid !== currentUid && (
+                        <div className="flex gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => onVoteRecognition(linkedRecognition.id, 'confirm')}
+                            className="flex-1 py-1 rounded bg-emerald-600 text-white font-bold text-[10px] cursor-pointer"
+                          >
+                            Confirm Work
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onVoteRecognition(linkedRecognition.id, 'deny')}
+                            className="flex-1 py-1 rounded border border-red-500 text-red-600 font-bold text-[10px] cursor-pointer"
+                          >
+                            Deny Work
+                          </button>
+                        </div>
+                      )}
+                    {pin.ownerUid === currentUid &&
+                      linkedRecognition.confirmationStatus === 'Authenticated' &&
+                      !linkedRecognition.recipientCredited && (
+                        <div>
+                          {linkedRecognition.claimableAfter &&
+                          Date.now() < new Date(linkedRecognition.claimableAfter).getTime() ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 font-semibold">
+                              <Clock className="w-3 h-3" /> 24h Escrow Hold
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onClaimKaram(linkedRecognition.id)}
+                              className="w-full py-1 rounded bg-emerald-600 text-white font-bold text-[10px] inline-flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3 h-3" /> Claim +{linkedRecognition.karamGenerated} K
+                            </button>
+                          )}
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="pt-1 border-t border-neutral-200 flex items-center justify-between gap-2">
               <UserBadge uid={pin.ownerUid} name={pin.ownerName} uin={pin.ownerUin} avatarUrl={pin.ownerAvatar} compact />
               {typeof pin.priceKaram === 'number' && pin.priceKaram > 0 && (
@@ -193,6 +356,8 @@ const PinMarkerItem: React.FC<MarkerItemProps> = ({
                   ? 'Open Room'
                   : pin.kind === 'news' || pin.kind === 'emergency'
                   ? 'Open News'
+                  : workPayload
+                  ? 'Open Bank Feed'
                   : 'Open Section'}
               </button>
               {pin.ownerUid === currentUid && (
@@ -266,6 +431,11 @@ export const FrontMapView: React.FC = () => {
     triggerEmergencySos,
     respondToEmergencyPin,
     getEmergencyResponderEligibility,
+    recognitions,
+    logActiveWorkHours,
+    completeActiveWorkAndTagBeneficiaries,
+    voteServiceRecognition,
+    claimVerifiedKaram,
     syncRecordToFirestore,
     deleteRecordFromFirestore,
     showToast,
@@ -285,6 +455,13 @@ export const FrontMapView: React.FC = () => {
   const [hoveredPin, setHoveredPin] = useState<MapPin | null>(null);
   const [repinTarget, setRepinTarget] = useState<MapPin | null>(null);
 
+  // Active Work Completion & Beneficiary Tagging Modal
+  const [completeWorkPinId, setCompleteWorkPinId] = useState<string | null>(null);
+  const [selectedBeneficiaryUids, setSelectedBeneficiaryUids] = useState<string[]>([]);
+  const [completeAppreciation, setCompleteAppreciation] = useState(6);
+  const [completeAvailability, setCompleteAvailability] = useState(3);
+  const [completeNote, setCompleteNote] = useState('');
+
   // Unified Platform Activity Map Dialog state
   const [createCoords, setCreateCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [pinDialogMode, setPinDialogMode] = useState<'create' | 'existing'>('create');
@@ -301,6 +478,12 @@ export const FrontMapView: React.FC = () => {
     imageUrl: '',
     documentUrl: '',
     linkUrl: '',
+    // Active Online Work fields (for kind === 'service')
+    pinAsActiveWork: false,
+    workFocus: '',
+    workAppreciation: 6,
+    workAvailability: 3,
+    initialWorkHours: 1,
     // Section-specific wired activity fields
     emergencyTarget: 'self' as 'self' | 'other',
     marketSide: 'Supply' as 'Supply' | 'Demand',
@@ -526,6 +709,10 @@ export const FrontMapView: React.FC = () => {
 
   const handleJumpSection = (pin: MapPin) => {
     const { kind } = pin;
+    if (pin.kind === 'service' && pin.payload) {
+      setActiveSection('bank');
+      return;
+    }
     if (kind === 'news' || kind === 'emergency') {
       const matchedNews =
         newsPosts.find((n) => pin.linkedEntityId && n.id === pin.linkedEntityId) ||
@@ -760,6 +947,79 @@ export const FrontMapView: React.FC = () => {
       };
       setRooms((prev) => [roomItem, ...prev]);
       void syncRecordToFirestore('group_room', roomItem.id, roomItem.title, roomItem, false, currentUser.uid);
+    } else if (kind === 'service' && newPinForm.pinAsActiveWork) {
+      const focusText = newPinForm.workFocus.trim();
+      if (!focusText) {
+        showToast('Describe what you are working on specifically for your Active Online Work pin.', 'error');
+        return;
+      }
+      const initHrs = Math.min(12, Math.max(0, Number(newPinForm.initialWorkHours || 0)));
+      const appScore = Math.min(10, Math.max(1, Number(newPinForm.workAppreciation || 5)));
+      const availScore = Math.min(10, Math.max(1, Number(newPinForm.workAvailability || 3)));
+      const initKaram = Number(((initHrs * appScore) / availScore).toFixed(2));
+      const activeWorkPin: MapPin = {
+        id: pinId,
+        ownerUid: currentUser.uid,
+        ownerUin: currentUser.uin,
+        ownerName: currentUser.displayName,
+        ownerAvatar: currentUser.avatarUrl,
+        kind: 'service',
+        category: newPinForm.category,
+        title,
+        description,
+        lat: createCoords.lat,
+        lng: createCoords.lng,
+        scope: newPinForm.scope,
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        priceKaram: initKaram,
+        media: mediaAttachment || { text: description },
+        editLog: [],
+        payload: {
+          workStatus: 'ActiveOnline',
+          jobName: title,
+          workFocus: focusText,
+          appreciationScore: appScore,
+          availabilityScore: availScore,
+          dailyHourLogs:
+            initHrs > 0
+              ? [
+                  {
+                    id: `hr-${ts}`,
+                    date: nowIso.slice(0, 10),
+                    hours: initHrs,
+                    note: focusText,
+                    loggedAt: nowIso,
+                  },
+                ]
+              : [],
+          totalLoggedHours: initHrs,
+          computedKaram: initKaram,
+        },
+        expiresAt,
+        createdAt: nowIso,
+        isMock: false,
+      };
+      await addOrUpdateMapPin(activeWorkPin);
+      ensurePinVisibleOnFilter('service');
+      setSelectedPin(activeWorkPin);
+      setCreateCoords(null);
+      setNewPinForm((f) => ({
+        ...f,
+        title: '',
+        description: '',
+        workFocus: '',
+        videoUrl: '',
+        imageUrl: '',
+        documentUrl: '',
+        linkUrl: '',
+      }));
+      showToast(
+        `Pinned Active Online Work "${title}"! Log hours daily & tag beneficiaries upon completion.`,
+        'success'
+      );
+      return;
     } else if (kind === 'service' || kind === 'product' || kind === 'job') {
       linkedEntityId = `mkt-${ts}`;
       const listingType: MarketplaceListing['listingType'] =
@@ -1012,8 +1272,15 @@ export const FrontMapView: React.FC = () => {
     showToast(`Published "${created.title}" to ${MAP_PIN_COLORS[kind].label} & wired onto the Akrmna Map.`, 'success');
   };
 
-  const locateAndPin = () => {
+  const locateAndPin = (activeWorkPreset = false) => {
     if (!requireAuth('pin an item to the map')) return;
+    if (activeWorkPreset) {
+      setPinDialogMode('create');
+      setNewPinForm((f) => ({ ...f, kind: 'service', pinAsActiveWork: true }));
+    } else {
+      setPinDialogMode('create');
+      setNewPinForm((f) => ({ ...f, pinAsActiveWork: false }));
+    }
     if (!navigator.geolocation) {
       setCreateCoords({ lat: 21.5433, lng: 39.1728 });
       return;
@@ -1023,6 +1290,10 @@ export const FrontMapView: React.FC = () => {
       () => setCreateCoords({ lat: 21.5433, lng: 39.1728 })
     );
   };
+
+  const completeWorkPin = completeWorkPinId
+    ? mapPins.find((p) => p.id === completeWorkPinId) || null
+    : null;
 
   return (
     <div className="relative w-full h-[calc(100dvh-11.5rem)] md:h-[calc(100dvh-8.5rem)] lg:h-[calc(100dvh-60px)] min-h-[380px] flex flex-col">
@@ -1115,7 +1386,11 @@ export const FrontMapView: React.FC = () => {
             style={{ width: '100%', height: '100%' }}
           >
             <MapCameraController focusCoords={sosFocusCoords} />
-            {filteredPins.map((pin) => (
+            {filteredPins.map((pin) => {
+              const linkedRec = pin.payload?.linkedRecognitionId
+                ? recognitions.find((r) => r.id === pin.payload!.linkedRecognitionId)
+                : undefined;
+              return (
               <PinMarkerItem
                 key={pin.id}
                 pin={pin}
@@ -1127,6 +1402,7 @@ export const FrontMapView: React.FC = () => {
                   setRepinTarget(p);
                 }}
                 currentUid={currentUser.uid}
+                isSignedIn={isSignedIn}
                 isAdmin={isAdminUser}
                 hasChildParticipation={pinHasChildParticipation(pin)}
                 onJumpSection={handleJumpSection}
@@ -1203,8 +1479,26 @@ export const FrontMapView: React.FC = () => {
                     ? getEmergencyResponderEligibility({ ownerUid: pin.ownerUid, city: pin.city })
                     : undefined
                 }
+                linkedRecognition={linkedRec}
+                onLogWorkHours={(targetPin, hours, note, date) => {
+                  void logActiveWorkHours(targetPin.id, hours, note, date);
+                }}
+                onOpenCompleteWork={(targetPin) => {
+                  setCompleteWorkPinId(targetPin.id);
+                  setSelectedBeneficiaryUids([]);
+                  setCompleteAppreciation(targetPin.payload?.appreciationScore || 6);
+                  setCompleteAvailability(targetPin.payload?.availabilityScore || 3);
+                  setCompleteNote('');
+                }}
+                onVoteRecognition={(recId, decision) => {
+                  void voteServiceRecognition(recId, decision);
+                }}
+                onClaimKaram={(recId) => {
+                  void claimVerifiedKaram(recId);
+                }}
               />
-            ))}
+              );
+            })}
           </GoogleMap>
         </APIProvider>
 
@@ -1212,7 +1506,7 @@ export const FrontMapView: React.FC = () => {
         <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-20 flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={locateAndPin}
+            onClick={() => locateAndPin(false)}
             className="ak-gold-btn px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl shadow-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4 shrink-0" />
@@ -1220,6 +1514,14 @@ export const FrontMapView: React.FC = () => {
             <span className="hidden sm:inline">
               {isSignedIn ? 'Pin to Map (Right-Click Map Anywhere)' : 'Sign in to Pin on Map'}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => locateAndPin(true)}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl shadow-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Briefcase className="w-4 h-4 shrink-0" />
+            <span>Pin Active Work</span>
           </button>
           <button
             type="button"
@@ -1595,7 +1897,77 @@ export const FrontMapView: React.FC = () => {
                     </label>
                   )}
 
-                  {(newPinForm.kind === 'service' || newPinForm.kind === 'product' || newPinForm.kind === 'job') && (
+                  {newPinForm.kind === 'service' && (
+                    <div className="sm:col-span-2 ak-gold-container-soft rounded-xl p-3 space-y-2.5 border border-emerald-500/40">
+                      <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newPinForm.pinAsActiveWork}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, pinAsActiveWork: e.target.checked }))}
+                        />
+                        Pin as Active Online Work (Earn Karam by logging daily hours &amp; tagging beneficiaries)
+                      </label>
+                      {newPinForm.pinAsActiveWork && (
+                        <div className="space-y-2 pt-1 border-t border-[#C5A059]/40">
+                          <label className="block space-y-1">
+                            <span className="font-semibold">What are you working on specifically? *</span>
+                            <input
+                              type="text"
+                              required
+                              placeholder="e.g., Installing solar micro-inverter and wiring breaker panel for clinic"
+                              value={newPinForm.workFocus}
+                              onChange={(e) => setNewPinForm((f) => ({ ...f, workFocus: e.target.value }))}
+                              className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-white text-[#1A1610]"
+                            />
+                          </label>
+                          <div className="grid grid-cols-3 gap-2">
+                            <label className="block space-y-1">
+                              <span className="font-medium">Appreciation (1–10)</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={10}
+                                value={newPinForm.workAppreciation}
+                                onChange={(e) => setNewPinForm((f) => ({ ...f, workAppreciation: Number(e.target.value) }))}
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-white text-[#1A1610] font-mono-num"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="font-medium">Availability (1–10)</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={10}
+                                value={newPinForm.workAvailability}
+                                onChange={(e) => setNewPinForm((f) => ({ ...f, workAvailability: Number(e.target.value) }))}
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-white text-[#1A1610] font-mono-num"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="font-medium">Today&apos;s Hours</span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={12}
+                                step={0.5}
+                                value={newPinForm.initialWorkHours}
+                                onChange={(e) => setNewPinForm((f) => ({ ...f, initialWorkHours: Number(e.target.value) }))}
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-white text-[#1A1610] font-mono-num"
+                              />
+                            </label>
+                          </div>
+                          <p className="text-[11px] font-mono-num opacity-85">
+                            Rate: ({newPinForm.workAppreciation} ÷ {Math.max(1, newPinForm.workAvailability)}) ={' '}
+                            <strong>{(newPinForm.workAppreciation / Math.max(1, newPinForm.workAvailability)).toFixed(2)} K/hour</strong>{' '}
+                            · Initial Logged: <strong>{((newPinForm.initialWorkHours * newPinForm.workAppreciation) / Math.max(1, newPinForm.workAvailability)).toFixed(2)} K</strong>
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(newPinForm.kind === 'service' || newPinForm.kind === 'product' || newPinForm.kind === 'job') &&
+                    !(newPinForm.kind === 'service' && newPinForm.pinAsActiveWork) && (
                     <>
                       <label className="block space-y-1">
                         <span className="font-medium">Marketplace Side</span>
@@ -1878,10 +2250,158 @@ export const FrontMapView: React.FC = () => {
                 }
                 className="px-4 py-2 rounded-lg ak-gold-btn text-xs cursor-pointer disabled:opacity-50"
               >
-                {pinDialogMode === 'existing' ? 'Pin Selected Activity to Map' : 'Publish Activity & Pin to Map'}
+                {pinDialogMode === 'existing'
+                  ? 'Pin Selected Activity to Map'
+                  : newPinForm.kind === 'service' && newPinForm.pinAsActiveWork
+                    ? 'Start Active Online Work Pin'
+                    : 'Publish Activity & Pin to Map'}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Active Online Work Completion & Beneficiary Tagging Modal */}
+      {completeWorkPin && completeWorkPin.payload && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-4"
+          onClick={() => setCompleteWorkPinId(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-5 space-y-4 text-xs max-h-[90dvh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between border-b border-[var(--ak-border)] pb-3">
+              <div>
+                <h3 className="font-cinzel font-bold text-base">Complete Job &amp; Tag Beneficiaries</h3>
+                <p className="opacity-75 mt-0.5">
+                  {completeWorkPin.title} · {completeWorkPin.payload.workFocus}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompleteWorkPinId(null)}
+                className="p-1.5 rounded-lg hover:bg-[#C5A059]/15 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="ak-gold-container rounded-xl p-3 space-y-1 font-mono-num">
+              <div className="flex items-center justify-between">
+                <span>Logged Work Days: {(completeWorkPin.payload.dailyHourLogs || []).length}</span>
+                <span>Total Hours: <strong>{completeWorkPin.payload.totalLoggedHours ?? (completeWorkPin.payload.dailyHourLogs || []).reduce((s, h) => s + Number(h.hours || 0), 0)} h</strong></span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>App {completeAppreciation} ÷ Avail {completeAvailability}</span>
+                <span className="text-sm font-bold">
+                  {Number((((completeWorkPin.payload.totalLoggedHours ?? (completeWorkPin.payload.dailyHourLogs || []).reduce((s, h) => s + Number(h.hours || 0), 0)) * completeAppreciation) / Math.max(1, completeAvailability)).toFixed(2))} Karam
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-semibold">Appreciation (1–10)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={completeAppreciation}
+                  onChange={(e) => setCompleteAppreciation(Math.min(10, Math.max(1, Number(e.target.value) || 1)))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold">Availability (1–10)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={completeAvailability}
+                  onChange={(e) => setCompleteAvailability(Math.min(10, Math.max(1, Number(e.target.value) || 1)))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="font-semibold block">
+                Tag Beneficiaries to Confirm Work (True/False) * ({selectedBeneficiaryUids.length} selected)
+              </span>
+              <div className="max-h-40 overflow-y-auto rounded-xl border border-[var(--ak-border)] p-2 space-y-1">
+                {users.filter((u) => u.uid !== currentUser.uid && !u.isMock).length === 0 ? (
+                  <p className="opacity-70 p-2">No other real member accounts available to tag as beneficiaries yet.</p>
+                ) : (
+                  users
+                    .filter((u) => u.uid !== currentUser.uid && !u.isMock)
+                    .map((u) => {
+                      const checked = selectedBeneficiaryUids.includes(u.uid);
+                      return (
+                        <label
+                          key={u.uid}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer ${
+                            checked ? 'ak-gold-container-soft font-semibold' : 'hover:bg-black/5 dark:hover:bg-white/5'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedBeneficiaryUids((prev) =>
+                                  checked ? prev.filter((id) => id !== u.uid) : [...prev, u.uid]
+                                )
+                              }
+                            />
+                            {u.displayName} ({u.uin})
+                          </span>
+                          <span className="opacity-65">{u.city}</span>
+                        </label>
+                      );
+                    })
+                )}
+              </div>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="font-semibold">Completion Summary Note</span>
+              <textarea
+                rows={2}
+                value={completeNote}
+                onChange={(e) => setCompleteNote(e.target.value)}
+                placeholder="Summarize completed deliverables for beneficiary verification..."
+                className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+              />
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--ak-border)]">
+              <button
+                type="button"
+                onClick={() => setCompleteWorkPinId(null)}
+                className="px-4 py-2 rounded-lg border border-[var(--ak-border)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={selectedBeneficiaryUids.length === 0 || (completeWorkPin.payload.totalLoggedHours ?? (completeWorkPin.payload.dailyHourLogs || []).reduce((s, h) => s + Number(h.hours || 0), 0)) <= 0}
+                onClick={async () => {
+                  const ok = await completeActiveWorkAndTagBeneficiaries({
+                    pinId: completeWorkPin.id,
+                    beneficiaryUids: selectedBeneficiaryUids,
+                    appreciationScore: completeAppreciation,
+                    availabilityScore: completeAvailability,
+                    completionNote: completeNote,
+                  });
+                  if (ok) setCompleteWorkPinId(null);
+                }}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                Submit Completed Job to Beneficiaries
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

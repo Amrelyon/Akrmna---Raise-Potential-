@@ -8,6 +8,7 @@ import {
   FolderKanban,
   Lock,
   Plus,
+  ShieldCheck,
   ShoppingBag,
   ThumbsDown,
   ThumbsUp,
@@ -18,11 +19,18 @@ import {
   Wrench,
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { useAkrmna } from '../context/AkrmnaContext';
+import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
-import type { Association, MediaAttachment, StepGuideItem } from '../types/akrmna';
+import type {
+  Association,
+  AssociationBinPermission,
+  AssociationProfitDistribution,
+  AssociationProfitDistributionEntry,
+  MediaAttachment,
+  StepGuideItem,
+} from '../types/akrmna';
 
 interface GuideShoppingLinkDraft {
   id: string;
@@ -100,10 +108,15 @@ export const AssociationsView: React.FC = () => {
   const [newInvInputs, setNewInvInputs] = useState<Record<string, { goal: number; sharePct: number; videoUrl: string; studyUrl: string }>>({});
   const [assocExpenseTitle, setAssocExpenseTitle] = useState('');
   const [assocExpenseCost, setAssocExpenseCost] = useState(50);
+  const [assocExpenseProjectId, setAssocExpenseProjectId] = useState('');
 
-  // Profit distribution batch dialog
+  // Profit Allocation & BIN Distribution state
   const [showProfitDialog, setShowProfitDialog] = useState(false);
-  const [profitPoolKaram, setProfitPoolKaram] = useState(300);
+  const [distProjectId, setDistProjectId] = useState<string>('all');
+  const [allocatedIncomeKaram, setAllocatedIncomeKaram] = useState<number>(0);
+  const [distProjectCostKaram, setDistProjectCostKaram] = useState<number>(0);
+  const [distInvestorsPct, setDistInvestorsPct] = useState<number>(30);
+  const [distSustainabilityPct, setDistSustainabilityPct] = useState<number>(10);
 
   // Investment & chat inputs
   const [investAmount, setInvestAmount] = useState(100);
@@ -132,7 +145,7 @@ export const AssociationsView: React.FC = () => {
     if (!selected) return;
     const updated = updater(selected);
     setAssociations((prev) => prev.map((a) => (a.id === selected.id ? updated : a)));
-    void syncRecordToFirestore('association', updated.id, updated.name, updated, Boolean(updated.isMock), updated.leaderUid);
+    void syncRecordToFirestore('association', updated.id, updated.name, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
   };
 
   const getBuilder = (projId: string): ProjectGuideBuilderDraft => guideBuilders[projId] || createEmptyBuilderDraft();
@@ -150,8 +163,11 @@ export const AssociationsView: React.FC = () => {
     const id = `assoc-${Date.now()}`;
     const lat = 21.56 + (Math.random() - 0.5) * 0.05;
     const lng = 39.18 + (Math.random() - 0.5) * 0.05;
+    const nowIso = new Date().toISOString();
+    const binCode = `BIN-${101 + associations.length}`;
     const created: Association = {
       id,
+      bin: binCode,
       name: newAssocName.trim(),
       entityCategory: newAssocCat,
       country: currentUser.country,
@@ -159,12 +175,29 @@ export const AssociationsView: React.FC = () => {
       district: currentUser.district,
       lat,
       lng,
+      creatorUid: currentUser.uid,
+      creatorUin: currentUser.uin,
+      creatorName: currentUser.displayName,
       leaderUid: currentUser.uid,
       leaderUin: currentUser.uin,
       leaderName: currentUser.displayName,
       memberUids: [currentUser.uid],
       pendingRequestUids: [],
       leaderVotes: { [currentUser.uid]: currentUser.uid },
+      binPermissions: [
+        {
+          uid: currentUser.uid,
+          uin: currentUser.uin,
+          name: currentUser.displayName,
+          canPurchase: true,
+          canSell: true,
+          grantedByUid: currentUser.uid,
+          grantedByName: currentUser.displayName,
+          updatedAt: nowIso,
+        },
+      ],
+      memberStaffRoles: { [currentUser.uid]: 'Leader' },
+      profitDistributions: [],
       areaScopes: [
         {
           scopeName: `${currentUser.district} Hub`,
@@ -193,7 +226,7 @@ export const AssociationsView: React.FC = () => {
       kind: 'entity',
       category: 'Business',
       title: created.name,
-      description: `${created.entityCategory} Association Entity in ${created.city}`,
+      description: `${created.entityCategory} Association Entity (${binCode}) in ${created.city}`,
       lat,
       lng,
       scope: 'City',
@@ -201,13 +234,13 @@ export const AssociationsView: React.FC = () => {
       city: created.city,
       district: created.district,
       expiresAt: new Date(Date.now() + 365 * 86400000).toISOString(),
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
       isMock: false,
       linkedEntityId: id,
     });
     setNewAssocName('');
     setShowCreateAssoc(false);
-    showToast(`Created Association "${created.name}" & pinned as Entity on Front Map.`, 'success');
+    showToast(`Created Association "${created.name}" (${binCode}) & pinned as Entity on Front Map.`, 'success');
   };
 
   const handleVoteLeader = (candidateUid: string) => {
@@ -228,44 +261,259 @@ export const AssociationsView: React.FC = () => {
         leaderName: topUser?.displayName || a.leaderName,
       };
     });
-    showToast('Updated your 1 changeable Association Leader vote.', 'success');
+    showToast('Updated your 1 changeable Association CEO/Leader vote.', 'success');
   };
 
-  const profitShares = useMemo(() => {
-    if (!selected) return [];
-    const scopeLeaderUids = new Set(selected.areaScopes.map((s) => s.scopeLeaderUid));
+  const selectedCreatorUid = selected ? selected.creatorUid || selected.leaderUid : '';
+  const canManageAssocBin = Boolean(
+    selected &&
+      (currentUser.uid === selectedCreatorUid ||
+        currentUser.uid === selected.leaderUid ||
+        isAdminUser)
+  );
+
+  const getStaffRole = (assoc: Association, uid: string): 'Leader' | 'Employee' => {
+    const explicit = assoc.memberStaffRoles?.[uid];
+    if (explicit === 'Leader' || explicit === 'Employee') return explicit;
+    if (
+      uid === assoc.creatorUid ||
+      uid === assoc.leaderUid ||
+      assoc.areaScopes.some((s) => s.scopeLeaderUid === uid)
+    ) {
+      return 'Leader';
+    }
+    return 'Employee';
+  };
+
+  const handleToggleBinPermission = (uid: string, field: 'canPurchase' | 'canSell') => {
+    if (!selected || !canManageAssocBin) {
+      showToast('Only the Association Creator or Elected CEO can grant or remove BIN authorization.', 'error');
+      return;
+    }
+    const targetUser = users.find((u) => u.uid === uid);
+    updateSelectedAssoc((a) => {
+      const existingList = a.binPermissions || [];
+      const cur = existingList.find((p) => p.uid === uid);
+      const nextCanPurchase = field === 'canPurchase' ? !(cur?.canPurchase ?? false) : Boolean(cur?.canPurchase);
+      const nextCanSell = field === 'canSell' ? !(cur?.canSell ?? false) : Boolean(cur?.canSell);
+      const filtered = existingList.filter((p) => p.uid !== uid);
+      const updatedEntry: AssociationBinPermission | null =
+        nextCanPurchase || nextCanSell
+          ? {
+              uid,
+              uin: targetUser?.uin || uid,
+              name: targetUser?.displayName || uid,
+              canPurchase: nextCanPurchase,
+              canSell: nextCanSell,
+              grantedByUid: currentUser.uid,
+              grantedByName: currentUser.displayName,
+              updatedAt: new Date().toISOString(),
+            }
+          : null;
+      return {
+        ...a,
+        binPermissions: updatedEntry ? [...filtered, updatedEntry] : filtered,
+      };
+    });
+    showToast(`Updated BIN ${field === 'canPurchase' ? 'Purchase' : 'Sell'} authorization.`, 'success');
+  };
+
+  const handleSetMemberStaffRole = (uid: string, role: 'Leader' | 'Employee') => {
+    if (!selected || !canManageAssocBin) {
+      showToast('Only the Creator or Elected CEO can change Leader / Employee status.', 'error');
+      return;
+    }
+    updateSelectedAssoc((a) => ({
+      ...a,
+      memberStaffRoles: {
+        ...(a.memberStaffRoles || {}),
+        [uid]: role,
+      },
+    }));
+    showToast(`Assigned ${role} role (${role === 'Leader' ? '2x' : '1x'} profit share weight).`, 'success');
+  };
+
+  const openProfitAllocationModal = () => {
+    if (!selected) return;
+    const totalBinCost = selected.projects.reduce((s, p) => s + Number(p.binSpentCostKaram || 0), 0);
+    setDistProjectId('all');
+    setAllocatedIncomeKaram(Number(selected.totalIncomeKaram || 0));
+    setDistProjectCostKaram(Number(totalBinCost.toFixed(2)));
+    setDistInvestorsPct(selected.projects.find((p) => p.investmentRequest)?.investmentRequest?.investorsSharePct ?? 30);
+    setDistSustainabilityPct(10);
+    setShowProfitDialog(true);
+  };
+
+  const profitAllocationPreview = useMemo(() => {
+    if (!selected) {
+      return {
+        grossIncome: 0,
+        projectCostRecovered: 0,
+        distributableAfterCost: 0,
+        investorsPct: 0,
+        investorsPool: 0,
+        sustainabilityPct: 0,
+        sustainabilityPool: 0,
+        staffPool: 0,
+        investorEntries: [] as AssociationProfitDistributionEntry[],
+        staffEntries: [] as AssociationProfitDistributionEntry[],
+        totalInvestedPool: 0,
+        pctSumValid: true,
+      };
+    }
+    const grossIncome = Math.max(0, Number(allocatedIncomeKaram || 0));
+    const projectCostRecovered = Math.min(grossIncome, Math.max(0, Number(distProjectCostKaram || 0)));
+    const distributableAfterCost = Math.max(0, Number((grossIncome - projectCostRecovered).toFixed(2)));
+
+    const investorsPct = Math.max(0, Math.min(100, Number(distInvestorsPct || 0)));
+    const sustainabilityPct = Math.max(0, Math.min(100 - investorsPct, Number(distSustainabilityPct || 0)));
+    const pctSumValid = Number(distInvestorsPct || 0) + Number(distSustainabilityPct || 0) <= 100;
+
+    const investorsPool = Number(((distributableAfterCost * investorsPct) / 100).toFixed(2));
+    const sustainabilityPool = Number(((distributableAfterCost * sustainabilityPct) / 100).toFixed(2));
+    const staffPool = Math.max(0, Number((distributableAfterCost - investorsPool - sustainabilityPool).toFixed(2)));
+
+    // 2. Investors Pool auto-calculated from recorded investments proportional to investment pool share
+    const relevantProjects =
+      distProjectId === 'all'
+        ? selected.projects
+        : selected.projects.filter((p) => p.id === distProjectId);
+    const invMap: Record<string, { uid: string; uin: string; name: string; amount: number }> = {};
+    relevantProjects.forEach((p) => {
+      (p.investmentRequest?.investors || []).forEach((inv) => {
+        if (!invMap[inv.uid]) {
+          invMap[inv.uid] = { uid: inv.uid, uin: inv.uin, name: inv.name, amount: 0 };
+        }
+        invMap[inv.uid].amount += Number(inv.amountKaram || 0);
+      });
+    });
+    const invList = Object.values(invMap);
+    const totalInvestedPool = invList.reduce((s, x) => s + x.amount, 0);
+    const investorEntries: AssociationProfitDistributionEntry[] =
+      totalInvestedPool > 0 && investorsPool > 0
+        ? invList.map((inv) => {
+            const shareRatio = inv.amount / totalInvestedPool;
+            return {
+              recipientUid: inv.uid,
+              recipientUin: inv.uin,
+              recipientName: inv.name,
+              bucket: 'Investor',
+              shareLabel: `${(shareRatio * 100).toFixed(1)}% of ${totalInvestedPool} K pool`,
+              amountKaram: Number((investorsPool * shareRatio).toFixed(2)),
+            };
+          })
+        : [];
+
+    // 4. Remainder to Staff: Leaders get 2x what Employees get
+    const effectiveStaffPool =
+      totalInvestedPool === 0 && investorsPool > 0
+        ? Number((staffPool + investorsPool).toFixed(2))
+        : staffPool;
     const weights = selected.memberUids.map((uid) => {
       const u = users.find((x) => x.uid === uid);
-      const isScopeLeader = scopeLeaderUids.has(uid);
+      const role = getStaffRole(selected, uid);
       return {
         uid,
         uin: u?.uin || uid,
         name: u?.displayName || uid,
-        isScopeLeader,
-        weight: isScopeLeader ? 2 : 1,
+        role,
+        weight: role === 'Leader' ? 2 : 1,
       };
     });
     const totalWeight = weights.reduce((s, w) => s + w.weight, 0) || 1;
-    return weights.map((w) => ({
-      ...w,
-      payoutKaram: Number(((profitPoolKaram * w.weight) / totalWeight).toFixed(2)),
+    const staffEntries: AssociationProfitDistributionEntry[] = weights.map((w) => ({
+      recipientUid: w.uid,
+      recipientUin: w.uin,
+      recipientName: w.name,
+      bucket: w.role === 'Leader' ? 'StaffLeader' : 'StaffEmployee',
+      shareLabel: w.role === 'Leader' ? 'Leader (2x)' : 'Employee (1x)',
+      amountKaram: Number(((effectiveStaffPool * w.weight) / totalWeight).toFixed(2)),
     }));
-  }, [selected, users, profitPoolKaram]);
+
+    return {
+      grossIncome,
+      projectCostRecovered,
+      distributableAfterCost,
+      investorsPct,
+      investorsPool,
+      sustainabilityPct,
+      sustainabilityPool,
+      staffPool: effectiveStaffPool,
+      investorEntries,
+      staffEntries,
+      totalInvestedPool,
+      pctSumValid,
+    };
+  }, [
+    selected,
+    users,
+    distProjectId,
+    allocatedIncomeKaram,
+    distProjectCostKaram,
+    distInvestorsPct,
+    distSustainabilityPct,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDistributeProfits = async () => {
-    for (const share of profitShares) {
-      if (share.uin === currentUser.uin) continue;
-      await payKaram({
-        toUin: share.uin,
-        toName: share.name,
-        amountKaram: share.payoutKaram,
+    if (!selected || !canManageAssocBin) {
+      showToast('Only the Association Creator or Elected CEO can execute profit distributions.', 'error');
+      return;
+    }
+    if (!profitAllocationPreview.pctSumValid) {
+      showToast('Investor % + Sustainability % cannot exceed 100%.', 'error');
+      return;
+    }
+    const allRecipients = [
+      ...profitAllocationPreview.investorEntries,
+      ...profitAllocationPreview.staffEntries,
+    ].filter((e) => e.amountKaram > 0);
+
+    const binCode = getAssociationBin(selected);
+    const projTitle =
+      distProjectId === 'all'
+        ? undefined
+        : selected.projects.find((p) => p.id === distProjectId)?.title;
+
+    for (const entry of allRecipients) {
+      if (entry.recipientUin === currentUser.uin) continue;
+      const ok = await payKaram({
+        toUin: entry.recipientUin,
+        toName: entry.recipientName,
+        amountKaram: entry.amountKaram,
         type: 'BatchPay',
-        description: `${selected.name} Profit Share (${share.isScopeLeader ? '2x Scope Leader' : '1x Member'})`,
+        description: `${selected.name} (${binCode}) Profit: ${entry.bucket} · ${entry.shareLabel}`,
         scope: 'City',
       });
+      if (!ok) return;
     }
+
+    const distRecord: AssociationProfitDistribution = {
+      id: `dist-${Date.now()}`,
+      projectId: distProjectId === 'all' ? undefined : distProjectId,
+      projectTitle: projTitle,
+      totalIncomeAllocatedKaram: profitAllocationPreview.grossIncome,
+      projectCostKaram: profitAllocationPreview.projectCostRecovered,
+      investorsAllocationPct: profitAllocationPreview.investorsPct,
+      investorsPoolKaram: profitAllocationPreview.investorsPool,
+      developmentSustainabilityPct: profitAllocationPreview.sustainabilityPct,
+      developmentSustainabilityKaram: profitAllocationPreview.sustainabilityPool,
+      staffRemainderKaram: profitAllocationPreview.staffPool,
+      entries: allRecipients,
+      executedByUid: currentUser.uid,
+      executedByName: currentUser.displayName,
+      executedAt: new Date().toISOString(),
+    };
+
+    updateSelectedAssoc((a) => ({
+      ...a,
+      profitDistributions: [distRecord, ...(a.profitDistributions || [])],
+    }));
+
     setShowProfitDialog(false);
-    showToast('Executed Association Profit Distribution Batch (Scope Leaders 2x share).', 'success');
+    showToast(
+      `Executed ${binCode} Profit Distribution (Cost ${profitAllocationPreview.projectCostRecovered} K, Investors ${profitAllocationPreview.investorsPool} K, Dev ${profitAllocationPreview.sustainabilityPool} K, Staff ${profitAllocationPreview.staffPool} K).`,
+      'success'
+    );
   };
 
   const handleInvest = async (projectId: string) => {
@@ -559,28 +807,34 @@ export const AssociationsView: React.FC = () => {
             <div className="lg:col-span-2 ak-gold-container rounded-2xl p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <span className="text-xs font-semibold uppercase tracking-wider text-[#9C7A35]">
-                    {selected.entityCategory} Entity · {selected.city}, {selected.country}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#9C7A35]">
+                      {selected.entityCategory} Entity · {selected.city}, {selected.country}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-white/80 text-[#1A1610] border border-[#C5A059] font-mono-num text-[11px] font-bold">
+                      {getAssociationBin(selected)}
+                    </span>
+                  </div>
                   <h2 className="text-2xl font-bold mt-0.5">{selected.name}</h2>
                   <p className="text-xs opacity-80 mt-1">
-                    Elected Leader: <strong>{selected.leaderName} ({selected.leaderUin})</strong> · {selected.memberUids.length} Members
+                    Creator: <strong>{selected.creatorName || selected.leaderName} ({selected.creatorUin || selected.leaderUin})</strong> · Elected CEO:{' '}
+                    <strong>{selected.leaderName} ({selected.leaderUin})</strong> · {selected.memberUids.length} Members
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowProfitDialog(true)}
+                  onClick={openProfitAllocationModal}
                   className="ak-gold-btn px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Coins className="w-4 h-4" /> Distribute Profits (2x Scope Leaders)
+                  <Coins className="w-4 h-4" /> Allocate &amp; Distribute Profit
                 </button>
               </div>
 
-              {/* 1 Changeable Leader Vote + Area Scopes */}
+              {/* 1 Changeable Leader Vote + BIN Permissions & Staff Roles (Leader 2x / Employee 1x) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#C5A059]/40">
                 <div className="bg-white/75 rounded-xl p-3 space-y-2">
                   <p className="text-xs font-bold flex items-center gap-1.5">
-                    <Vote className="w-3.5 h-3.5 text-[#9C7A35]" /> Leader Election (1 Changeable Vote)
+                    <Vote className="w-3.5 h-3.5 text-[#9C7A35]" /> CEO Election (1 Changeable Vote)
                   </p>
                   {selected.memberUids.map((uid) => {
                     const u = users.find((x) => x.uid === uid);
@@ -601,77 +855,177 @@ export const AssociationsView: React.FC = () => {
                       </div>
                     );
                   })}
+                  <div className="pt-2 border-t border-[#C5A059]/30 space-y-1">
+                    <p className="text-xs font-bold flex items-center gap-1.5">
+                      <Award className="w-3.5 h-3.5 text-[#9C7A35]" /> Area Scopes
+                    </p>
+                    {selected.areaScopes.map((sc, i) => (
+                      <div key={i} className="text-[11px]">
+                        <strong>{sc.scopeName}:</strong> {sc.scopeLeaderName} ({sc.city})
+                      </div>
+                    ))}
+                    {!selected.memberUids.includes(currentUser.uid) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateSelectedAssoc((a) => ({
+                            ...a,
+                            memberUids: [...a.memberUids, currentUser.uid],
+                            memberStaffRoles: {
+                              ...(a.memberStaffRoles || {}),
+                              [currentUser.uid]: 'Employee',
+                            },
+                          }));
+                          showToast(`Joined ${selected.name}.`, 'success');
+                        }}
+                        className="ak-gold-btn px-3 py-1 rounded text-xs cursor-pointer mt-1"
+                      >
+                        Join Association
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div className="bg-white/75 rounded-xl p-3 space-y-2">
-                  <p className="text-xs font-bold flex items-center gap-1.5">
-                    <Award className="w-3.5 h-3.5 text-[#9C7A35]" /> Area Scope Leaders (2x Share)
+                <div className="bg-white/75 rounded-xl p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#9C7A35]" /> BIN Access &amp; Staff Roles
+                    </p>
+                    <span className="text-[10px] opacity-75">Creator &amp; Elected CEO Only</span>
+                  </div>
+                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                    {selected.memberUids.map((uid) => {
+                      const u = users.find((x) => x.uid === uid);
+                      const perm = selected.binPermissions?.find((p) => p.uid === uid);
+                      const isCreatorOrCeo = uid === selectedCreatorUid || uid === selected.leaderUid;
+                      const canBuy = isCreatorOrCeo || Boolean(perm?.canPurchase);
+                      const canSell = isCreatorOrCeo || Boolean(perm?.canSell);
+                      const staffRole = getStaffRole(selected, uid);
+                      return (
+                        <div key={uid} className="p-2 rounded-lg border border-[#C5A059]/40 bg-white/90 text-[#1A1610] space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold truncate">
+                              {u?.displayName || uid} ({u?.uin || uid})
+                            </span>
+                            {canManageAssocBin ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSetMemberStaffRole(uid, staffRole === 'Leader' ? 'Employee' : 'Leader')
+                                }
+                                className={`px-2 py-0.5 rounded font-bold text-[10px] cursor-pointer ${
+                                  staffRole === 'Leader'
+                                    ? 'ak-gold-btn'
+                                    : 'border border-[#C5A059] bg-white'
+                                }`}
+                                title="Click to toggle Leader (2x) vs Employee (1x)"
+                              >
+                                {staffRole === 'Leader' ? 'Leader (2x)' : 'Employee (1x)'}
+                              </button>
+                            ) : (
+                              <span className="font-mono-num text-[10px] font-bold">
+                                {staffRole} ({staffRole === 'Leader' ? '2x' : '1x'})
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <button
+                              type="button"
+                              disabled={!canManageAssocBin || isCreatorOrCeo}
+                              onClick={() => handleToggleBinPermission(uid, 'canPurchase')}
+                              className={`px-2 py-0.5 rounded border cursor-pointer disabled:opacity-70 ${
+                                canBuy
+                                  ? 'bg-emerald-600/15 border-emerald-600 text-emerald-800 font-semibold'
+                                  : 'border-neutral-300 text-neutral-600'
+                              }`}
+                            >
+                              {canBuy ? '✓ BIN Purchase' : 'No Purchase'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!canManageAssocBin || isCreatorOrCeo}
+                              onClick={() => handleToggleBinPermission(uid, 'canSell')}
+                              className={`px-2 py-0.5 rounded border cursor-pointer disabled:opacity-70 ${
+                                canSell
+                                  ? 'bg-emerald-600/15 border-emerald-600 text-emerald-800 font-semibold'
+                                  : 'border-neutral-300 text-neutral-600'
+                              }`}
+                            >
+                              {canSell ? '✓ BIN Sell' : 'No Sell'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Automated BIN Income vs Market Cost & Spending Chart */}
+            {(() => {
+              const binProjectCostTotal = Number(
+                selected.projects.reduce((s, p) => s + Number(p.binSpentCostKaram || 0), 0).toFixed(2)
+              );
+              return (
+                <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 flex flex-col">
+                  <div className="flex items-center justify-between mb-1">
+                    <h3 className="font-bold text-sm flex items-center gap-1.5">
+                      <TrendingUp className="w-4 h-4 text-[#C5A059]" /> {getAssociationBin(selected)} Financial Chart (K)
+                    </h3>
+                    <span className="font-mono-num text-xs font-bold text-emerald-500">
+                      Net {(selected.totalIncomeKaram - selected.totalSpendingKaram).toFixed(2)} K
+                    </span>
+                  </div>
+                  <p className="text-[11px] opacity-70 mb-2 font-mono-num">
+                    BIN Market Project Cost Logged: <strong>{binProjectCostTotal} K</strong>
                   </p>
-                  {selected.areaScopes.map((sc, i) => (
-                    <div key={i} className="text-xs">
-                      <strong>{sc.scopeName}:</strong> {sc.scopeLeaderName} ({sc.city}, {sc.country})
-                    </div>
-                  ))}
-                  {!selected.memberUids.includes(currentUser.uid) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateSelectedAssoc((a) => ({
-                          ...a,
-                          memberUids: [...a.memberUids, currentUser.uid],
-                        }));
-                        showToast(`Joined ${selected.name}.`, 'success');
-                      }}
-                      className="ak-gold-btn px-3 py-1 rounded text-xs cursor-pointer"
-                    >
-                      Join Association
-                    </button>
-                  )}
+                  <div className="h-44 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={[
+                          { name: 'Income', value: selected.totalIncomeKaram },
+                          { name: 'BIN Cost', value: binProjectCostTotal },
+                          { name: 'Spending', value: selected.totalSpendingKaram },
+                          { name: 'Net Profit', value: Math.max(0, selected.totalIncomeKaram - selected.totalSpendingKaram) },
+                        ]}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
+                        <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                        <YAxis tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar dataKey="value" fill="#C5A059" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
                 </div>
-              </div>
-            </div>
-
-            {/* Automated Income vs Cost Chart */}
-            <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 flex flex-col">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="font-bold text-sm flex items-center gap-1.5">
-                  <TrendingUp className="w-4 h-4 text-[#C5A059]" /> Income vs Spending (K)
-                </h3>
-                <span className="font-mono-num text-xs font-bold text-emerald-500">
-                  Net +{selected.totalIncomeKaram - selected.totalSpendingKaram} K
-                </span>
-              </div>
-              <div className="h-44 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={[
-                      { name: 'Income', value: selected.totalIncomeKaram },
-                      { name: 'Spending', value: selected.totalSpendingKaram },
-                      { name: 'Net Profit', value: Math.max(0, selected.totalIncomeKaram - selected.totalSpendingKaram) },
-                    ]}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" opacity={0.2} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Bar dataKey="value" fill="#C5A059" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+              );
+            })()}
           </div>
 
-          {/* Association Purchase / Expense Logger + New Project Button */}
+          {/* Association BIN Purchase / Expense Logger + New Project Button */}
           <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-2 flex-1">
-              <span className="font-bold">Record Association Purchase / Spending:</span>
+              <span className="font-bold">Record {getAssociationBin(selected)} Purchase / Cost:</span>
               <input
                 type="text"
                 value={assocExpenseTitle}
                 onChange={(e) => setAssocExpenseTitle(e.target.value)}
                 placeholder="Equipment / Material purchase..."
-                className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded border border-[var(--ak-border)] bg-transparent"
+                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded border border-[var(--ak-border)] bg-transparent"
               />
+              <select
+                value={assocExpenseProjectId}
+                onChange={(e) => setAssocExpenseProjectId(e.target.value)}
+                className="px-2.5 py-1.5 rounded border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+              >
+                <option value="">Entity-Wide Spending</option>
+                {selected.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    Project: {p.title}
+                  </option>
+                ))}
+              </select>
               <input
                 type="number"
                 min={1}
@@ -682,25 +1036,39 @@ export const AssociationsView: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
+                  const hasPurchasePerm =
+                    canManageAssocBin ||
+                    Boolean(selected.binPermissions?.find((p) => p.uid === currentUser.uid)?.canPurchase);
+                  if (!hasPurchasePerm) {
+                    showToast(`You lack ${getAssociationBin(selected)} Purchase authorization.`, 'error');
+                    return;
+                  }
                   if (!assocExpenseTitle.trim()) return;
                   const ok = await payKaram({
                     toUin: 'AKRMNA-MARKETPLACE',
                     toName: assocExpenseTitle.trim(),
                     amountKaram: Number(assocExpenseCost),
                     type: 'MarketplaceOrder',
-                    description: `Association Purchase (${selected.name}): ${assocExpenseTitle.trim()}`,
+                    description: `${getAssociationBin(selected)} Purchase (${selected.name}): ${assocExpenseTitle.trim()}`,
                     scope: 'City',
                   });
                   if (!ok) return;
                   updateSelectedAssoc((a) => ({
                     ...a,
                     totalSpendingKaram: a.totalSpendingKaram + Number(assocExpenseCost),
+                    projects: assocExpenseProjectId
+                      ? a.projects.map((p) =>
+                          p.id === assocExpenseProjectId
+                            ? { ...p, binSpentCostKaram: Number(((p.binSpentCostKaram || 0) + Number(assocExpenseCost)).toFixed(2)) }
+                            : p
+                        )
+                      : a.projects,
                   }));
                   setAssocExpenseTitle('');
                 }}
                 className="ak-gold-btn px-3 py-1.5 rounded cursor-pointer"
               >
-                Log Purchase
+                Log BIN Purchase
               </button>
             </div>
             <button
@@ -785,6 +1153,9 @@ export const AssociationsView: React.FC = () => {
                     </span>
                     <h3 className="text-xl font-bold mt-0.5">{proj.title}</h3>
                     <p className="text-sm opacity-80">{proj.description}</p>
+                  </div>
+                  <div className="text-xs font-mono-num ak-gold-container-soft px-3 py-1.5 rounded-lg">
+                    Market Project Cost ({getAssociationBin(selected)}): <strong>{proj.binSpentCostKaram || 0} K</strong>
                   </div>
                 </div>
                 <MediaBlock media={proj.media} compact />
@@ -2213,6 +2584,34 @@ export const AssociationsView: React.FC = () => {
             );
           })}
 
+          {/* Profit Distribution History */}
+          {selected.profitDistributions && selected.profitDistributions.length > 0 && (
+            <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3 text-xs">
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <Coins className="w-4 h-4 text-[#C5A059]" /> Shareholder Profit Distribution History ({selected.profitDistributions.length})
+              </h3>
+              <div className="space-y-2">
+                {selected.profitDistributions.map((dist) => (
+                  <div key={dist.id} className="p-3 rounded-xl border border-[var(--ak-border)] space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num">
+                      <span className="font-bold">
+                        {dist.projectTitle ? `${dist.projectTitle} · ` : 'Entity-Wide · '}
+                        Income: {dist.totalIncomeAllocatedKaram} K
+                      </span>
+                      <span className="opacity-70">{new Date(dist.executedAt).toLocaleString()}</span>
+                    </div>
+                    <p className="opacity-85 font-mono-num">
+                      1. Project BIN Cost: <strong>{dist.projectCostKaram} K</strong> ·
+                      2. Investors ({dist.investorsAllocationPct}%): <strong>{dist.investorsPoolKaram} K</strong> ·
+                      3. Dev &amp; Sustainability ({dist.developmentSustainabilityPct}%): <strong>{dist.developmentSustainabilityKaram} K</strong> ·
+                      4. Staff Remainder (2x Leaders / 1x Employees): <strong>{dist.staffRemainderKaram} K</strong>
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Scope Leader Chat */}
           <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3">
             <h3 className="font-bold text-base flex items-center gap-2">
@@ -2321,41 +2720,190 @@ export const AssociationsView: React.FC = () => {
         </div>
       )}
 
-      {/* Profit Distribution Batch Dialog */}
+      {/* 4-Tier Profit Allocation & Shareholder Distribution Dialog */}
       {showProfitDialog && selected && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowProfitDialog(false)}>
-          <div className="ak-gold-container rounded-2xl w-full max-w-lg p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-bold text-lg flex items-center gap-2">
-              <Users className="w-5 h-5 text-[#9C7A35]" /> Profit Distribution Batch (2x Area Scope Leaders)
-            </h3>
-            <div>
-              <label className="text-xs font-semibold block mb-1">Total Distributable Profit Pool (Karam)</label>
-              <input
-                type="number"
-                value={profitPoolKaram}
-                onChange={(e) => setProfitPoolKaram(Number(e.target.value))}
-                className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num text-sm"
-              />
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setShowProfitDialog(false)}
+        >
+          <div
+            className="ak-gold-container rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[92dvh] overflow-y-auto text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#C5A059]/40 pb-2.5">
+              <div>
+                <h3 className="font-bold text-lg flex items-center gap-2">
+                  <Users className="w-5 h-5 text-[#9C7A35]" /> {getAssociationBin(selected)} Profit Allocation &amp; Distribution
+                </h3>
+                <p className="opacity-80">
+                  Authorized for Association Creator ({selected.creatorName || selected.leaderName}) &amp; Elected CEO ({selected.leaderName}).
+                </p>
+              </div>
+              <span className="font-mono-num font-bold px-2.5 py-1 rounded bg-white/80 text-[#1A1610]">
+                {getAssociationBin(selected)}
+              </span>
             </div>
-            <div className="space-y-2 max-h-56 overflow-y-auto text-xs">
-              {profitShares.map((s) => (
-                <div key={s.uid} className="bg-white/80 p-2.5 rounded-lg flex items-center justify-between">
-                  <div>
-                    <strong>{s.name}</strong> ({s.uin})
-                    <span className="ml-2 text-[#9C7A35] font-semibold">
-                      {s.isScopeLeader ? '2x Scope Leader' : '1x Member'}
-                    </span>
-                  </div>
-                  <span className="font-mono-num font-bold">{s.payoutKaram} K</span>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="font-semibold block mb-1">Scope / Project</label>
+                <select
+                  value={distProjectId}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    setDistProjectId(pid);
+                    if (pid === 'all') {
+                      const sumCost = selected.projects.reduce((s, p) => s + Number(p.binSpentCostKaram || 0), 0);
+                      setDistProjectCostKaram(Number(sumCost.toFixed(2)));
+                    } else {
+                      const p = selected.projects.find((x) => x.id === pid);
+                      setDistProjectCostKaram(Number(p?.binSpentCostKaram || 0));
+                      if (p?.investmentRequest?.investorsSharePct !== undefined) {
+                        setDistInvestorsPct(p.investmentRequest.investorsSharePct);
+                      }
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                >
+                  <option value="all">All Association Projects ({selected.projects.length})</option>
+                  {selected.projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} (BIN Cost: {p.binSpentCostKaram || 0} K)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="font-semibold block mb-1">Association Income to Allocate (Karam)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={allocatedIncomeKaram}
+                  onChange={(e) => setAllocatedIncomeKaram(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold block mb-1">1. Market Project Cost Logged in Karam (BIN)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={distProjectCostKaram}
+                  onChange={(e) => setDistProjectCostKaram(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold block mb-1">
+                  2. Investors Allocation (% out of 100%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={distInvestorsPct}
+                  onChange={(e) => setDistInvestorsPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                  className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold block mb-1">
+                  3. Development &amp; Sustainability (% by Leader)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={distSustainabilityPct}
+                  onChange={(e) => setDistSustainabilityPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                  className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                />
+              </div>
+
+              <div className="bg-white/80 text-[#1A1610] rounded-xl p-2.5 border border-[#C5A059] font-mono-num space-y-0.5">
+                <div className="flex justify-between">
+                  <span>After Project Cost:</span>
+                  <strong>{profitAllocationPreview.distributableAfterCost} K</strong>
                 </div>
-              ))}
+                <div className="flex justify-between">
+                  <span>Investors ({profitAllocationPreview.investorsPct}%):</span>
+                  <strong>{profitAllocationPreview.investorsPool} K</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Dev &amp; Sustain ({profitAllocationPreview.sustainabilityPct}%):</span>
+                  <strong>{profitAllocationPreview.sustainabilityPool} K</strong>
+                </div>
+                <div className="flex justify-between text-[#9C7A35]">
+                  <span>4. Staff Pool (Leaders 2x / Emp 1x):</span>
+                  <strong>{profitAllocationPreview.staffPool} K</strong>
+                </div>
+              </div>
             </div>
-            <div className="flex justify-end gap-2">
+
+            {!profitAllocationPreview.pctSumValid && (
+              <p className="text-red-700 font-bold">
+                Investors % + Development &amp; Sustainability % cannot exceed 100%.
+              </p>
+            )}
+
+            {/* Recorded Investors Auto-Calculated Share Breakdown */}
+            <div className="space-y-1.5">
+              <p className="font-bold">
+                Investors Pool Breakdown ({profitAllocationPreview.investorEntries.length} Investors · Total Invested: {profitAllocationPreview.totalInvestedPool} K)
+              </p>
+              {profitAllocationPreview.investorEntries.length === 0 ? (
+                <p className="opacity-75">No recorded investors on selected project(s) — investor share carries into staff pool.</p>
+              ) : (
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {profitAllocationPreview.investorEntries.map((inv) => (
+                    <div key={inv.recipientUid} className="bg-white/80 text-[#1A1610] p-2 rounded-lg flex items-center justify-between">
+                      <span>
+                        <strong>{inv.recipientName}</strong> ({inv.recipientUin}) · {inv.shareLabel}
+                      </span>
+                      <span className="font-mono-num font-bold">{inv.amountKaram} K</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Staff Breakdown (Leaders 2x / Employees 1x) */}
+            <div className="space-y-1.5">
+              <p className="font-bold">
+                Staff Pool Breakdown — Leaders (2x) vs Employees (1x)
+              </p>
+              <div className="space-y-1 max-h-40 overflow-y-auto">
+                {profitAllocationPreview.staffEntries.map((s) => (
+                  <div key={s.recipientUid} className="bg-white/80 text-[#1A1610] p-2 rounded-lg flex items-center justify-between">
+                    <div>
+                      <strong>{s.recipientName}</strong> ({s.recipientUin})
+                      <span className="ml-2 text-[#9C7A35] font-semibold">{s.shareLabel}</span>
+                    </div>
+                    <span className="font-mono-num font-bold">{s.amountKaram} K</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#C5A059]/40">
               <button type="button" onClick={() => setShowProfitDialog(false)} className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer">
                 Cancel
               </button>
-              <button type="button" onClick={() => void handleDistributeProfits()} className="ak-gold-btn px-4 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Execute Batch Payout
+              <button
+                type="button"
+                disabled={!canManageAssocBin || !profitAllocationPreview.pctSumValid}
+                onClick={() => void handleDistributeProfits()}
+                className="ak-gold-btn px-4 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" /> Execute Profit Distribution
               </button>
             </div>
           </div>

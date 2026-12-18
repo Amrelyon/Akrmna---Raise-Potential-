@@ -46,6 +46,7 @@ import {
   SEED_USERS,
 } from '../data/seedData';
 import type {
+  ActiveWorkHourLog,
   AdminConfig,
   AdminReport,
   AIFunctionItem,
@@ -85,6 +86,15 @@ import type {
   ScheduleMeta,
   UserResumeData,
 } from '../types/akrmna';
+
+export function getAssociationBin(assoc: Pick<Association, 'id' | 'bin'>, index = 0): string {
+  if (assoc.bin && assoc.bin.trim()) return assoc.bin.trim().toUpperCase();
+  const digits = String(assoc.id || '').replace(/\D/g, '');
+  if (digits) {
+    return `BIN-${digits.slice(-4)}`;
+  }
+  return `BIN-${101 + index}`;
+}
 
 export const PRIMARY_ADMIN_EMAIL = 'amrelyon@gmail.com';
 
@@ -272,6 +282,14 @@ interface AkrmnaContextValue {
   // Actions
   payKaram: (params: PayParams) => Promise<boolean>;
   creditKaramReward: (params: { toUid: string; toUin: string; toName: string; amountKaram: number; description: string; scope?: AreaScope }) => Promise<void>;
+  logActiveWorkHours: (pinId: string, hours: number, note: string, dateStr?: string) => Promise<boolean>;
+  completeActiveWorkAndTagBeneficiaries: (params: {
+    pinId: string;
+    beneficiaryUids: string[];
+    appreciationScore: number;
+    availabilityScore: number;
+    completionNote?: string;
+  }) => Promise<RecognitionRecord | null>;
   voteServiceRecognition: (recId: string, decision: 'confirm' | 'deny') => Promise<boolean>;
   claimVerifiedKaram: (recId: string) => Promise<boolean>;
   reconcilePendingKaram: () => Promise<number>;
@@ -361,6 +379,56 @@ function sanitizeResumeForFirestore(resume?: UserResumeData): UserResumeData | u
 }
 
 const MOCK_DISABLED_STORAGE_KEY = 'akrmna_mock_data_disabled';
+const MOCK_DISABLED_AT_KEY = 'akrmna_mock_disabled_at';
+
+const SEED_MAP_PIN_ID_SET = new Set(SEED_MAP_PINS.map((p) => p.id));
+const SEED_LEDGER_ID_SET = new Set(SEED_LEDGER.map((t) => t.id));
+const SEED_RECORD_ID_SET = new Set<string>([
+  ...SEED_NEWS_POSTS.map((x) => x.id),
+  ...SEED_ROOMS.map((x) => x.id),
+  ...SEED_PEACE_RECORDS.map((x) => x.id),
+  ...SEED_PEACE_FORCES.map((x) => x.id),
+  ...SEED_PEACE_TASKS.map((x) => x.id),
+  ...SEED_INTEREST_POSTS.map((x) => x.id),
+  ...SEED_INTEREST_RESPONSES.map((x) => x.id),
+  ...SEED_EDUCATION_LESSONS.map((x) => x.id),
+  ...SEED_AI_FUNCTIONS.map((x) => x.id),
+  ...SEED_PHYSICAL_PRODUCTS.map((x) => x.id),
+  ...SEED_AOL_DEVICES.map((x) => x.id),
+  ...SEED_HEALTH_GUIDES.map((x) => x.id),
+  ...SEED_DOCTOR_PROFILES.map((x) => x.id),
+  ...SEED_ASSOCIATIONS.map((x) => x.id),
+  ...SEED_MARKETPLACE_LISTINGS.map((x) => x.id),
+  ...SEED_LOGISTICS_PROVIDERS.map((x) => x.id),
+  ...SEED_SAVED_BATCHES.map((x) => x.id),
+  ...SEED_RECOGNITIONS.map((x) => x.id),
+  'pc-admin-1-City',
+  'pc-admin-1-District',
+  'pc-admin-1-Family',
+  'pc-user-2-Global',
+  'pc-user-2-Family',
+]);
+
+function isMockUserEntry(u: Partial<AkrmnaUser> & { uid?: string }): boolean {
+  if (u.isMock) return true;
+  if (u.uid === 'admin-1' || u.uid === 'user-2') return true;
+  const mail = (u.email || '').toLowerCase();
+  if (mail === 'layla.alharbi@akrmna.com' || mail === 'layla.alharbi@akrmna.org') return true;
+  if (u.uin === 'UIN-2' && (u.displayName || '').includes('Layla Al-Harbi')) return true;
+  return false;
+}
+
+function isMockRecordEntry(
+  item: { id?: string; ownerUid?: string; fromUid?: string; uid?: string; isMock?: boolean },
+  seedIds: Set<string> = SEED_RECORD_ID_SET
+): boolean {
+  if (item.isMock) return true;
+  if (item.id && seedIds.has(item.id)) return true;
+  if (item.ownerUid === 'admin-1' || item.ownerUid === 'user-2') return true;
+  if (item.fromUid === 'admin-1' || item.fromUid === 'user-2') return true;
+  if (item.uid === 'admin-1' || item.uid === 'user-2') return true;
+  return false;
+}
 
 function isMockDataDisabledLocally(): boolean {
   try {
@@ -864,18 +932,29 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let remoteMockDisabled = wasDisabledLocally;
 
         if (configSnap && configSnap.exists()) {
-          const payload = configSnap.data()?.payload as Partial<AdminConfig> | undefined;
+          const payload = configSnap.data()?.payload as (Partial<AdminConfig> & { mockStateUpdatedAt?: number }) | undefined;
           if (payload) {
             if (typeof payload.mockDataDisabled === 'boolean') {
-              remoteMockDisabled = payload.mockDataDisabled;
+              let localDisabledAt = 0;
               try {
-                if (payload.mockDataDisabled) {
-                  localStorage.setItem(MOCK_DISABLED_STORAGE_KEY, 'true');
-                } else {
-                  localStorage.removeItem(MOCK_DISABLED_STORAGE_KEY);
-                }
+                localDisabledAt = Number(localStorage.getItem(MOCK_DISABLED_AT_KEY) || 0);
               } catch {
-                // ignore storage errors
+                localDisabledAt = 0;
+              }
+              if (payload.mockDataDisabled) {
+                remoteMockDisabled = true;
+                try {
+                  localStorage.setItem(MOCK_DISABLED_STORAGE_KEY, 'true');
+                } catch {
+                  // ignore storage errors
+                }
+              } else if (!wasDisabledLocally || Number(payload.mockStateUpdatedAt || 0) > localDisabledAt) {
+                remoteMockDisabled = false;
+                try {
+                  localStorage.removeItem(MOCK_DISABLED_STORAGE_KEY);
+                } catch {
+                  // ignore storage errors
+                }
               }
             }
             _setAdminConfig((prev) => ({
@@ -883,8 +962,14 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               ...payload,
               mockDataDisabled: remoteMockDisabled,
               delegates: remoteMockDisabled
-                ? (prev.delegates || []).filter((d) => !d.isMock && d.uid !== 'user-2')
+                ? (prev.delegates || []).filter((d) => !d.isMock && d.uid !== 'user-2' && !d.email?.toLowerCase().includes('layla.alharbi@akrmna'))
                 : prev.delegates,
+              successorEmail:
+                remoteMockDisabled &&
+                (prev.successorEmail === 'layla.alharbi@akrmna.org' ||
+                  prev.successorEmail === 'layla.alharbi@akrmna.com')
+                  ? ''
+                  : prev.successorEmail,
               basketCategories:
                 Array.isArray(payload.basketCategories) && payload.basketCategories.length === 22
                   ? payload.basketCategories.map((c, idx) => ({
@@ -897,32 +982,32 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         if (remoteMockDisabled) {
-          _setUsers((prev) => prev.filter((u) => !u.isMock && u.uid !== 'admin-1' && u.uid !== 'user-2'));
-          _setMapPins((prev) => prev.filter((p) => !p.isMock));
-          _setNewsPosts((prev) => prev.filter((n) => !n.isMock));
-          _setRooms((prev) => prev.filter((r) => !r.isMock));
-          _setPeaceRecords((prev) => prev.filter((p) => !p.isMock));
+          _setUsers((prev) => prev.filter((u) => !isMockUserEntry(u)));
+          _setMapPins((prev) => prev.filter((p) => !isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)));
+          _setNewsPosts((prev) => prev.filter((n) => !isMockRecordEntry(n)));
+          _setRooms((prev) => prev.filter((r) => !isMockRecordEntry(r)));
+          _setPeaceRecords((prev) => prev.filter((p) => !isMockRecordEntry(p)));
           _setPeaceCandidates((prev) => prev.filter((c) => !c.isMock && c.uid !== 'admin-1' && c.uid !== 'user-2'));
-          _setPeaceForces((prev) => prev.filter((f) => !f.isMock));
-          _setPeaceTasks((prev) => prev.filter((t) => !t.isMock));
-          _setInterestPosts((prev) => prev.filter((i) => !i.isMock));
-          _setInterestResponses((prev) => prev.filter((ir) => !ir.isMock));
-          _setEducationLessons((prev) => prev.filter((e) => !e.isMock));
-          _setAiFunctions((prev) => prev.filter((f) => !f.isMock));
-          _setPhysicalProducts((prev) => prev.filter((p) => !p.isMock));
-          _setEngineeringOrders((prev) => prev.filter((o) => !o.isMock));
-          _setAolDevices((prev) => prev.filter((d) => !d.isMock));
-          _setAolWorkflows((prev) => prev.filter((w) => !w.isMock));
-          _setHealthGuides((prev) => prev.filter((h) => !h.isMock));
-          _setDoctorProfiles((prev) => prev.filter((d) => !d.isMock));
-          _setAssociations((prev) => prev.filter((a) => !a.isMock));
-          _setMarketplaceListings((prev) => prev.filter((m) => !m.isMock));
-          _setLogisticsProviders((prev) => prev.filter((l) => !l.isMock));
-          _setDeliveryOrders((prev) => prev.filter((o) => !o.isMock));
-          _setLedger((prev) => prev.filter((t) => !t.isMock));
-          _setSavedBatches((prev) => prev.filter((b) => !b.isMock && b.id !== 'batch-1'));
-          _setRecognitions((prev) => prev.filter((r) => !r.isMock && r.id !== 'rec-1'));
-          _setP2pOrders((prev) => prev.filter((o) => !o.isMock));
+          _setPeaceForces((prev) => prev.filter((f) => !isMockRecordEntry(f)));
+          _setPeaceTasks((prev) => prev.filter((t) => !isMockRecordEntry(t)));
+          _setInterestPosts((prev) => prev.filter((i) => !isMockRecordEntry(i)));
+          _setInterestResponses((prev) => prev.filter((ir) => !isMockRecordEntry(ir)));
+          _setEducationLessons((prev) => prev.filter((e) => !isMockRecordEntry(e)));
+          _setAiFunctions((prev) => prev.filter((f) => !isMockRecordEntry(f)));
+          _setPhysicalProducts((prev) => prev.filter((p) => !isMockRecordEntry(p)));
+          _setEngineeringOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+          _setAolDevices((prev) => prev.filter((d) => !isMockRecordEntry(d)));
+          _setAolWorkflows((prev) => prev.filter((w) => !isMockRecordEntry(w)));
+          _setHealthGuides((prev) => prev.filter((h) => !isMockRecordEntry(h)));
+          _setDoctorProfiles((prev) => prev.filter((d) => !isMockRecordEntry(d)));
+          _setAssociations((prev) => prev.filter((a) => !isMockRecordEntry(a)));
+          _setMarketplaceListings((prev) => prev.filter((m) => !isMockRecordEntry(m)));
+          _setLogisticsProviders((prev) => prev.filter((l) => !isMockRecordEntry(l)));
+          _setDeliveryOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+          _setLedger((prev) => prev.filter((t) => !isMockRecordEntry(t, SEED_LEDGER_ID_SET)));
+          _setSavedBatches((prev) => prev.filter((b) => !isMockRecordEntry(b)));
+          _setRecognitions((prev) => prev.filter((r) => !isMockRecordEntry(r)));
+          _setP2pOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
         } else if (wasDisabledLocally) {
           _setUsers((prev) => mergeMockUsers(prev, SEED_USERS));
           _setMapPins((prev) => mergeSeedById(prev, SEED_MAP_PINS));
@@ -974,37 +1059,62 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const peaceCandLoaded: PeaceCandidate[] = [];
 
           recordsSnap.docs.forEach((d) => {
-            const rec = d.data() as { domain?: string; isMock?: boolean; payload?: unknown };
-            if (!rec?.payload || (remoteMockDisabled && rec.isMock)) return;
-            if (rec.domain === 'news_post') newsLoaded.push(rec.payload as NewsPost);
-            else if (rec.domain === 'group_room') roomsLoaded.push(rec.payload as GroupRoom);
-            else if (rec.domain === 'peace_record') peaceLoaded.push(rec.payload as PeaceRecord);
-            else if (rec.domain === 'peace_candidate') peaceCandLoaded.push(rec.payload as PeaceCandidate);
-            else if (rec.domain === 'peace_force') forcesLoaded.push(rec.payload as PeaceForceMember);
-            else if (rec.domain === 'peace_task') tasksLoaded.push(rec.payload as PeaceForceTask);
-            else if (rec.domain === 'health_guide') healthLoaded.push(rec.payload as HealthGuide);
-            else if (rec.domain === 'doctor_profile') doctorsLoaded.push(rec.payload as DoctorProfile);
-            else if (rec.domain === 'association') assocLoaded.push(rec.payload as Association);
-            else if (rec.domain === 'marketplace_listing') mktLoaded.push(rec.payload as MarketplaceListing);
-            else if (rec.domain === 'p2p_exchange') p2pLoaded.push(rec.payload as P2PExchangeOrder);
-            else if (rec.domain === 'education_lesson') eduLoaded.push(rec.payload as EducationLesson);
-            else if (rec.domain === 'ai_function') aiLoaded.push(rec.payload as AIFunctionItem);
-            else if (rec.domain === 'physical_product') physLoaded.push(rec.payload as PhysicalEngineeringProduct);
-            else if (rec.domain === 'engineering_order') engOrdersLoaded.push(rec.payload as EngineeringOrder);
-            else if (rec.domain === 'aol_device') aolDevicesLoaded.push(rec.payload as AOLDevice);
-            else if (rec.domain === 'aol_workflow') aolWorkflowsLoaded.push(rec.payload as AOLWorkflowRun);
+            const rec = d.data() as { id?: string; ownerUid?: string; domain?: string; isMock?: boolean; payload?: Record<string, unknown> };
+            if (!rec?.payload) return;
+            const pObj = rec.payload as { id?: string; ownerUid?: string; uid?: string; isMock?: boolean };
+            if (
+              remoteMockDisabled &&
+              (rec.isMock ||
+                pObj.isMock ||
+                SEED_RECORD_ID_SET.has(d.id) ||
+                SEED_RECORD_ID_SET.has(String(pObj.id || '')) ||
+                rec.ownerUid === 'admin-1' ||
+                rec.ownerUid === 'user-2' ||
+                pObj.ownerUid === 'admin-1' ||
+                pObj.ownerUid === 'user-2' ||
+                pObj.uid === 'admin-1' ||
+                pObj.uid === 'user-2')
+            ) {
+              return;
+            }
+            if (rec.domain === 'news_post') newsLoaded.push(rec.payload as unknown as NewsPost);
+            else if (rec.domain === 'group_room') roomsLoaded.push(rec.payload as unknown as GroupRoom);
+            else if (rec.domain === 'peace_record') peaceLoaded.push(rec.payload as unknown as PeaceRecord);
+            else if (rec.domain === 'peace_candidate') peaceCandLoaded.push(rec.payload as unknown as PeaceCandidate);
+            else if (rec.domain === 'peace_force') forcesLoaded.push(rec.payload as unknown as PeaceForceMember);
+            else if (rec.domain === 'peace_task') tasksLoaded.push(rec.payload as unknown as PeaceForceTask);
+            else if (rec.domain === 'health_guide') healthLoaded.push(rec.payload as unknown as HealthGuide);
+            else if (rec.domain === 'doctor_profile') doctorsLoaded.push(rec.payload as unknown as DoctorProfile);
+            else if (rec.domain === 'association') {
+              const rawAssoc = rec.payload as unknown as Association;
+              assocLoaded.push({
+                ...rawAssoc,
+                bin: getAssociationBin(rawAssoc, assocLoaded.length),
+                creatorUid: rawAssoc.creatorUid || rawAssoc.leaderUid,
+                creatorUin: rawAssoc.creatorUin || rawAssoc.leaderUin,
+                creatorName: rawAssoc.creatorName || rawAssoc.leaderName,
+              });
+            }
+            else if (rec.domain === 'marketplace_listing') mktLoaded.push(rec.payload as unknown as MarketplaceListing);
+            else if (rec.domain === 'p2p_exchange') p2pLoaded.push(rec.payload as unknown as P2PExchangeOrder);
+            else if (rec.domain === 'education_lesson') eduLoaded.push(rec.payload as unknown as EducationLesson);
+            else if (rec.domain === 'ai_function') aiLoaded.push(rec.payload as unknown as AIFunctionItem);
+            else if (rec.domain === 'physical_product') physLoaded.push(rec.payload as unknown as PhysicalEngineeringProduct);
+            else if (rec.domain === 'engineering_order') engOrdersLoaded.push(rec.payload as unknown as EngineeringOrder);
+            else if (rec.domain === 'aol_device') aolDevicesLoaded.push(rec.payload as unknown as AOLDevice);
+            else if (rec.domain === 'aol_workflow') aolWorkflowsLoaded.push(rec.payload as unknown as AOLWorkflowRun);
             else if (rec.domain === 'recognition_record') {
-              const rPayload = rec.payload as RecognitionRecord & { claimableAfterTs?: unknown };
+              const rPayload = rec.payload as unknown as RecognitionRecord & { claimableAfterTs?: unknown };
               recLoaded.push({
                 ...rPayload,
                 claimableAfter: toIsoDate(rPayload.claimableAfterTs) || rPayload.claimableAfter,
               });
             }
-            else if (rec.domain === 'interest_post') intPostsLoaded.push(rec.payload as InterestPost);
-            else if (rec.domain === 'interest_response') intRespLoaded.push(rec.payload as InterestResponse);
-            else if (rec.domain === 'logistics_provider') logProvLoaded.push(rec.payload as LogisticsProvider);
-            else if (rec.domain === 'delivery_order') delivLoaded.push(rec.payload as DeliveryOrder);
-            else if (rec.domain === 'saved_batch') batchesLoaded.push(rec.payload as SavedBatchPayment);
+            else if (rec.domain === 'interest_post') intPostsLoaded.push(rec.payload as unknown as InterestPost);
+            else if (rec.domain === 'interest_response') intRespLoaded.push(rec.payload as unknown as InterestResponse);
+            else if (rec.domain === 'logistics_provider') logProvLoaded.push(rec.payload as unknown as LogisticsProvider);
+            else if (rec.domain === 'delivery_order') delivLoaded.push(rec.payload as unknown as DeliveryOrder);
+            else if (rec.domain === 'saved_batch') batchesLoaded.push(rec.payload as unknown as SavedBatchPayment);
           });
 
           const mergeLoaded = <T extends { id: string }>(
@@ -1051,11 +1161,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (pinsSnap && !pinsSnap.empty) {
           const loadedPins = pinsSnap.docs
             .map((d) => d.data() as MapPin)
-            .filter((p) => !(remoteMockDisabled && p.isMock));
+            .filter((p) => !(remoteMockDisabled && isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)));
           if (loadedPins.length > 0) {
             _setMapPins((prev) => {
               const ids = new Set(loadedPins.map((p) => p.id));
-              return [...loadedPins, ...prev.filter((p) => !ids.has(p.id) && !(remoteMockDisabled && p.isMock))];
+              return [...loadedPins, ...prev.filter((p) => !ids.has(p.id) && !(remoteMockDisabled && isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)))];
             });
           }
         }
@@ -1086,13 +1196,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 leadershipHours: { faith: 0, technology: 0, service: 0, health: 0, family: 0, community: 0, creativity: 0, home: 0 },
               } as AkrmnaUser;
             })
-            .filter((u) => !(remoteMockDisabled && (u.isMock || u.uid === 'admin-1' || u.uid === 'user-2')));
+            .filter((u) => !(remoteMockDisabled && isMockUserEntry(u)));
           if (loadedUsers.length > 0) {
             _setUsers((prev) => {
               const combined = [...loadedUsers, ...prev];
               const seenUids = new Set<string>();
               const deduped = combined.filter((u) => {
-                if (remoteMockDisabled && (u.isMock || u.uid === 'admin-1' || u.uid === 'user-2')) return false;
+                if (remoteMockDisabled && isMockUserEntry(u)) return false;
                 if (seenUids.has(u.uid)) return false;
                 seenUids.add(u.uid);
                 return true;
@@ -1347,21 +1457,37 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             getDocs(query(collection(db, 'reports'), limit(100))).catch(() => null),
             getDocs(query(collection(db, 'ledger'), limit(200))).catch(() => null),
           ]);
+          const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
           if (privConfigSnap && privConfigSnap.exists()) {
             const p = privConfigSnap.data()?.payload as Partial<AdminConfig> | undefined;
             if (p) {
-              _setAdminConfig((prev) => ({ ...prev, ...p }));
+              _setAdminConfig((prev) => ({
+                ...prev,
+                ...p,
+                delegates: stripMockNow && Array.isArray(p.delegates)
+                  ? p.delegates.filter((d) => !d.isMock && d.uid !== 'user-2' && !d.email?.toLowerCase().includes('layla.alharbi@akrmna'))
+                  : (p.delegates ?? prev.delegates),
+                successorEmail:
+                  stripMockNow &&
+                  (p.successorEmail === 'layla.alharbi@akrmna.org' || p.successorEmail === 'layla.alharbi@akrmna.com')
+                    ? ''
+                    : (p.successorEmail ?? prev.successorEmail),
+              }));
             }
           }
           if (reportsSnap && !reportsSnap.empty) {
-            const loadedReports = reportsSnap.docs.map((d) => d.data() as AdminReport);
+            const loadedReports = reportsSnap.docs
+              .map((d) => d.data() as AdminReport)
+              .filter((r) => !(stripMockNow && (r.reporterUin === 'UIN-2' || SEED_RECORD_ID_SET.has(r.targetId))));
             _setReports((prev) => {
               const ids = new Set(loadedReports.map((r) => r.id));
               return [...loadedReports, ...prev.filter((r) => !ids.has(r.id))];
             });
           }
           if (ledgerSnap && !ledgerSnap.empty) {
-            const loadedLedger = ledgerSnap.docs.map((d) => d.data() as LedgerTransaction);
+            const loadedLedger = ledgerSnap.docs
+              .map((d) => d.data() as LedgerTransaction)
+              .filter((t) => !(stripMockNow && isMockRecordEntry(t, SEED_LEDGER_ID_SET)));
             incomingLedgerLoaded = loadedLedger.filter((t) => t.toUid === uid && t.fromUid !== uid);
             _setLedger((prev) => {
               const ids = new Set(loadedLedger.map((t) => t.id));
@@ -1369,6 +1495,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             });
           }
         } else {
+          const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
           const [outSnap, inSnap] = await Promise.all([
             getDocs(query(collection(db, 'ledger'), where('fromUid', '==', uid), limit(100))).catch(() => null),
             getDocs(query(collection(db, 'ledger'), where('toUid', '==', uid), limit(100))).catch(() => null),
@@ -1382,9 +1509,10 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             incomingLedgerLoaded = inList;
             combined.push(...inList);
           }
-          if (combined.length > 0) {
+          const filteredCombined = combined.filter((t) => !(stripMockNow && isMockRecordEntry(t, SEED_LEDGER_ID_SET)));
+          if (filteredCombined.length > 0) {
             const seen = new Set<string>();
-            const unique = combined.filter((t) => {
+            const unique = filteredCombined.filter((t) => {
               if (seen.has(t.id)) return false;
               seen.add(t.id);
               return true;
@@ -1406,9 +1534,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const claimedIds = new Set<string>(
           myClaimsSnap && !myClaimsSnap.empty ? myClaimsSnap.docs.map((d) => d.id) : []
         );
+        const stripMockOnOrders = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
 
         const loadedP2P = p2pSnap && !p2pSnap.empty
-          ? p2pSnap.docs.map((d) => d.data()?.payload as P2PExchangeOrder | undefined).filter((x): x is P2PExchangeOrder => Boolean(x))
+          ? p2pSnap.docs
+              .map((d) => d.data()?.payload as P2PExchangeOrder | undefined)
+              .filter((x): x is P2PExchangeOrder => Boolean(x) && !(stripMockOnOrders && isMockRecordEntry(x!)))
           : [];
         if (loadedP2P.length > 0) {
           _setP2pOrders((prev) => {
@@ -1418,7 +1549,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         const loadedEng = engSnap && !engSnap.empty
-          ? engSnap.docs.map((d) => d.data()?.payload as EngineeringOrder | undefined).filter((x): x is EngineeringOrder => Boolean(x))
+          ? engSnap.docs
+              .map((d) => d.data()?.payload as EngineeringOrder | undefined)
+              .filter((x): x is EngineeringOrder => Boolean(x) && !(stripMockOnOrders && isMockRecordEntry(x!)))
           : [];
         if (loadedEng.length > 0) {
           _setEngineeringOrders((prev) => {
@@ -1857,6 +1990,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
           if (pin.linkedEntityId && pin.linkedEntityId.length <= 128) {
             payload.linkedEntityId = pin.linkedEntityId;
+          }
+          if (pin.payload) {
+            payload.payload = pin.payload;
           }
           if (cleanMedia) {
             payload.media = cleanMedia;
@@ -3432,6 +3568,196 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser.city, currentUser.country, currentUser.district, notifyTaggedUsers, requireAuth, showToast, syncRecordToFirestore]
   );
 
+  const logActiveWorkHours = useCallback(
+    async (pinId: string, hours: number, note: string, dateStr?: string): Promise<boolean> => {
+      if (!requireAuth('log daily hours on active online work')) return false;
+      const fb = firebaseUserRef.current!;
+      const pin = mapPinsRef.current.find((p) => p.id === pinId);
+      if (!pin || pin.kind !== 'service') return false;
+      if (pin.ownerUid !== fb.uid) {
+        showToast('Only the worker who pinned this active work can log daily hours.', 'error');
+        return false;
+      }
+      if (pin.payload?.workStatus === 'Completed') {
+        showToast('This active work is already marked completed and sent to beneficiaries.', 'info');
+        return false;
+      }
+      const cleanHours = Number(Number(hours).toFixed(2));
+      if (!Number.isFinite(cleanHours) || cleanHours < 0.25 || cleanHours > 12) {
+        showToast('Enter valid hours between 0.25 and 12 hours per day.', 'error');
+        return false;
+      }
+      const logDate = (dateStr || new Date().toISOString().slice(0, 10)).slice(0, 16);
+      const existingLogs = pin.payload?.dailyHourLogs || [];
+      const hoursToday = existingLogs
+        .filter((l) => l.date === logDate)
+        .reduce((s, l) => s + Number(l.hours || 0), 0);
+      if (hoursToday + cleanHours > 12.01) {
+        showToast(`Daily 12-hour cap reached for ${logDate} (${hoursToday.toFixed(1)}h already logged).`, 'error');
+        return false;
+      }
+
+      const entry: ActiveWorkHourLog = {
+        id: `wh-${Date.now()}`,
+        date: logDate,
+        hours: cleanHours,
+        note: (note || pin.payload?.workFocus || pin.title).trim().slice(0, 240),
+        loggedAt: new Date().toISOString(),
+      };
+      const nextLogs = [...existingLogs, entry];
+      const nextTotalHours = Number(nextLogs.reduce((s, l) => s + Number(l.hours || 0), 0).toFixed(2));
+      const appScore = pin.payload?.appreciationScore || 5;
+      const availScore = Math.max(1, pin.payload?.availabilityScore || 3);
+      const nextComputedKaram = Number(((nextTotalHours * appScore) / availScore).toFixed(2));
+
+      const updatedPin: MapPin = {
+        ...pin,
+        priceKaram: nextComputedKaram,
+        payload: {
+          workStatus: pin.payload?.workStatus || 'ActiveOnline',
+          jobName: pin.payload?.jobName || pin.title,
+          serviceWords: pin.payload?.serviceWords || '',
+          workFocus: pin.payload?.workFocus || pin.description,
+          appreciationScore: appScore,
+          availabilityScore: availScore,
+          dailyHourLogs: nextLogs,
+          totalLoggedHours: nextTotalHours,
+          computedKaram: nextComputedKaram,
+          beneficiaryUids: pin.payload?.beneficiaryUids || [],
+          linkedRecognitionId: pin.payload?.linkedRecognitionId,
+          completedAt: pin.payload?.completedAt,
+        },
+      };
+      await addOrUpdateMapPin(updatedPin);
+      showToast(`Logged ${cleanHours}h on ${logDate} for "${updatedPin.title}".`, 'success');
+      return true;
+    },
+    [addOrUpdateMapPin, requireAuth, showToast]
+  );
+
+  const completeActiveWorkAndTagBeneficiaries = useCallback(
+    async (params: {
+      pinId: string;
+      beneficiaryUids: string[];
+      appreciationScore: number;
+      availabilityScore: number;
+      completionNote?: string;
+    }): Promise<RecognitionRecord | null> => {
+      if (!requireAuth('complete active work and tag beneficiaries for confirmation')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const pin = mapPinsRef.current.find((p) => p.id === params.pinId);
+      if (!pin || pin.kind !== 'service') return null;
+      if (pin.ownerUid !== fb.uid) {
+        showToast('Only the worker who pinned this active work can complete it.', 'error');
+        return null;
+      }
+      if (pin.payload?.workStatus === 'Completed' && pin.payload?.linkedRecognitionId) {
+        showToast('Beneficiaries have already been tagged for this completed job.', 'info');
+        return null;
+      }
+
+      const cleanBeneficiaries = Array.from(
+        new Set(params.beneficiaryUids.filter((id) => Boolean(id) && id !== fb.uid))
+      );
+      if (cleanBeneficiaries.length === 0) {
+        showToast('Tag at least 1 independent beneficiary to confirm or deny your completed work.', 'error');
+        return null;
+      }
+
+      const logs = pin.payload?.dailyHourLogs || [];
+      if (logs.length === 0) {
+        showToast('Log at least one day of worked hours before completing and tagging beneficiaries.', 'error');
+        return null;
+      }
+
+      const totalHours = Number(
+        Math.min(360, logs.reduce((s, l) => s + Math.min(12, Math.max(0.25, Number(l.hours || 0))), 0)).toFixed(2)
+      );
+      const appScore = Math.min(10, Math.max(1, Math.round(params.appreciationScore || pin.payload?.appreciationScore || 5)));
+      const availScore = Math.min(10, Math.max(1, Math.round(params.availabilityScore || pin.payload?.availabilityScore || 3)));
+      const karamVal = Number(((totalHours * appScore) / availScore).toFixed(2));
+      const nowIso = new Date().toISOString();
+      const recId = `rec-work-${Date.now()}`;
+      const minConfirm = Math.floor(cleanBeneficiaries.length / 2) + 1;
+
+      const beneficiaryLabels = cleanBeneficiaries.map((bUid) => {
+        const u = usersRef.current.find((x) => x.uid === bUid);
+        return u ? `Beneficiary: ${u.displayName} (${u.uin})` : `Beneficiary (${bUid})`;
+      });
+
+      const logsSummary = logs.map((l) => `${l.date}: ${l.hours}h (${l.note})`).join(' | ');
+      const rec: RecognitionRecord = {
+        id: recId,
+        fromUid: actor.uid,
+        fromUin: actor.uin,
+        fromName: actor.displayName,
+        toUid: actor.uid,
+        toUin: actor.uin,
+        toName: actor.displayName,
+        sentiment: 'good',
+        appreciationScore: appScore,
+        availabilityScore: availScore,
+        workHours: totalHours,
+        karamGenerated: karamVal,
+        serviceWords: pin.payload?.serviceWords || `${pin.scope} ${pin.category.split(/\s+/)[0] || 'Service'} Work`,
+        areaScope: pin.scope,
+        confirmationTargetType: 'beneficiary',
+        confirmationRuleLabel: 'Active Work Completed — Tagged Beneficiaries Confirm or Deny',
+        taggedConfirmationIds: cleanBeneficiaries,
+        taggedConfirmationLabels: beneficiaryLabels,
+        notifiedUids: cleanBeneficiaries,
+        confirmedByUids: [],
+        deniedByUids: [],
+        requiresMajority: cleanBeneficiaries.length > 1,
+        minConfirmationsRequired: minConfirm,
+        recipientCredited: false,
+        noConfirmationNeeded: false,
+        confirmationStatus: 'Pending Confirmation',
+        workFocus: pin.payload?.workFocus || pin.description,
+        dailyHourLogs: logs,
+        comment: `${pin.payload?.jobName || pin.title} — ${pin.payload?.workFocus || pin.description}. Daily Logs [${totalHours}h total]: ${logsSummary}${params.completionNote ? `. Note: ${params.completionNote}` : ''}`.slice(0, 1800),
+        createdAt: nowIso,
+        isMock: false,
+      };
+
+      _setRecognitions((prev) => [rec, ...prev]);
+      await syncRecordToFirestore('recognition_record', rec.id, rec.serviceWords || pin.title, rec, false, actor.uid);
+
+      const completedPin: MapPin = {
+        ...pin,
+        priceKaram: karamVal,
+        payload: {
+          workStatus: 'Completed',
+          jobName: pin.payload?.jobName || pin.title,
+          serviceWords: pin.payload?.serviceWords || rec.serviceWords,
+          workFocus: pin.payload?.workFocus || pin.description,
+          appreciationScore: appScore,
+          availabilityScore: availScore,
+          dailyHourLogs: logs,
+          totalLoggedHours: totalHours,
+          computedKaram: karamVal,
+          beneficiaryUids: cleanBeneficiaries,
+          linkedRecognitionId: rec.id,
+          completedAt: nowIso,
+        },
+      };
+      await addOrUpdateMapPin(completedPin);
+
+      notifyTaggedUsers(
+        cleanBeneficiaries,
+        `Confirm Active Work: ${completedPin.title}`,
+        `${actor.displayName} (${actor.uin}) finished ${totalHours}h (${karamVal} K). Confirm or deny if true.`
+      );
+      showToast(
+        `Active work completed (${totalHours}h · ${karamVal} K) and sent to ${cleanBeneficiaries.length} tagged beneficiary(ies).`,
+        'success'
+      );
+      return rec;
+    },
+    [addOrUpdateMapPin, currentUser, notifyTaggedUsers, requireAuth, showToast, syncRecordToFirestore]
+  );
+
   const voteServiceRecognition = useCallback(
     async (recId: string, decision: 'confirm' | 'deny'): Promise<boolean> => {
       if (!requireAuth('confirm or deny a service log')) return false;
@@ -3439,8 +3765,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const rec = recognitionsRef.current.find((r) => r.id === recId);
       if (!rec) return false;
       if (rec.noConfirmationNeeded) return false;
-      if (rec.fromUid === fb.uid) {
-        showToast('Security Policy: You cannot vote on a service log you submitted.', 'error');
+      const isBeneficiaryWorkLog = rec.confirmationTargetType === 'beneficiary';
+      if ((!isBeneficiaryWorkLog && rec.fromUid === fb.uid) || (isBeneficiaryWorkLog && (rec.fromUid === fb.uid || rec.toUid === fb.uid))) {
+        showToast('Security Policy: You cannot vote on your own service log.', 'error');
         return false;
       }
       if (rec.confirmationStatus === 'Authenticated' || rec.confirmationStatus === 'Denied') {
@@ -3492,11 +3819,35 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       _setRecognitions((prev) => prev.map((r) => (r.id === recId ? updated : r)));
+
+      const denyCount = updated.deniedByUids?.length || 0;
+      const confirmCount = updated.confirmedByUids?.length || 0;
+      if (updated.confirmationStatus === 'Denied' && denyCount > confirmCount) {
+        const autoRepId = `rep-deny-${rec.id}`;
+        const autoRep: AdminReport = {
+          id: autoRepId,
+          reporterUin: 'SYSTEM-AUTO',
+          targetType: 'ServiceLog',
+          targetId: rec.id,
+          targetTitle: (updated.serviceWords || updated.comment || `Service Log ${rec.id}`).slice(0, 240),
+          reason: `Auto-reported: Denials (${denyCount}) exceeded confirmations (${confirmCount}) for ${updated.toName} (${updated.toUin}).`,
+          status: 'Open',
+          createdAt: nowIso,
+        };
+        _setReports((prev) => [autoRep, ...prev.filter((r) => r.id !== autoRepId)]);
+        if (!rec.isMock) {
+          void setDoc(doc(db, 'reports', autoRepId), {
+            ...autoRep,
+            reporterUid: fb.uid,
+          }).catch((err) => console.error('Auto-report write warning:', err));
+        }
+      }
+
       showToast(
         updated.confirmationStatus === 'Authenticated'
           ? `Authenticated! ${updated.toName} can now claim +${updated.karamGenerated} K${updated.claimableAfter && updated.claimableAfter !== updated.authenticatedAt ? ' after the 24h hold.' : '.'}`
           : updated.confirmationStatus === 'Denied'
-            ? 'Service log denied & locked.'
+            ? 'Service log denied, locked, and automatically reported to Admin.'
             : decision === 'confirm'
               ? 'Recorded your confirmation vote.'
               : 'Recorded your denial vote.',
@@ -3883,43 +4234,55 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
 
+    if (configSyncTimerRef.current) {
+      window.clearTimeout(configSyncTimerRef.current);
+      configSyncTimerRef.current = null;
+    }
+
+    const nowMs = Date.now();
     try {
       localStorage.setItem(MOCK_DISABLED_STORAGE_KEY, 'true');
+      localStorage.setItem(MOCK_DISABLED_AT_KEY, String(nowMs));
+      localStorage.removeItem('akrmna_user_cache_admin-1');
+      localStorage.removeItem('akrmna_user_cache_user-2');
     } catch {
       // ignore storage quota errors
     }
 
-    _setUsers((prev) => prev.filter((u) => !u.isMock && u.uid !== 'admin-1' && u.uid !== 'user-2'));
-    _setMapPins((prev) => prev.filter((p) => !p.isMock));
-    _setNewsPosts((prev) => prev.filter((n) => !n.isMock));
-    _setRooms((prev) => prev.filter((r) => !r.isMock));
-    _setPeaceRecords((prev) => prev.filter((p) => !p.isMock));
+    _setUsers((prev) => prev.filter((u) => !isMockUserEntry(u)));
+    _setMapPins((prev) => prev.filter((p) => !isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)));
+    _setNewsPosts((prev) => prev.filter((n) => !isMockRecordEntry(n)));
+    _setRooms((prev) => prev.filter((r) => !isMockRecordEntry(r)));
+    _setPeaceRecords((prev) => prev.filter((p) => !isMockRecordEntry(p)));
     _setPeaceCandidates((prev) => prev.filter((c) => !c.isMock && c.uid !== 'admin-1' && c.uid !== 'user-2'));
-    _setPeaceForces((prev) => prev.filter((f) => !f.isMock));
-    _setPeaceTasks((prev) => prev.filter((t) => !t.isMock));
-    _setInterestPosts((prev) => prev.filter((i) => !i.isMock));
-    _setInterestResponses((prev) => prev.filter((ir) => !ir.isMock));
-    _setEducationLessons((prev) => prev.filter((e) => !e.isMock));
-    _setAiFunctions((prev) => prev.filter((f) => !f.isMock));
-    _setPhysicalProducts((prev) => prev.filter((p) => !p.isMock));
-    _setEngineeringOrders((prev) => prev.filter((o) => !o.isMock));
-    _setAolDevices((prev) => prev.filter((d) => !d.isMock));
-    _setAolWorkflows((prev) => prev.filter((w) => !w.isMock));
-    _setHealthGuides((prev) => prev.filter((h) => !h.isMock));
-    _setDoctorProfiles((prev) => prev.filter((d) => !d.isMock));
-    _setAssociations((prev) => prev.filter((a) => !a.isMock));
-    _setMarketplaceListings((prev) => prev.filter((m) => !m.isMock));
-    _setLogisticsProviders((prev) => prev.filter((l) => !l.isMock));
-    _setDeliveryOrders((prev) => prev.filter((o) => !o.isMock));
-    _setLedger((prev) => prev.filter((t) => !t.isMock));
-    _setSavedBatches((prev) => prev.filter((b) => !b.isMock && b.id !== 'batch-1'));
-    _setRecognitions((prev) => prev.filter((r) => !r.isMock && r.id !== 'rec-1'));
-    _setP2pOrders((prev) => prev.filter((o) => !o.isMock));
+    _setPeaceForces((prev) => prev.filter((f) => !isMockRecordEntry(f)));
+    _setPeaceTasks((prev) => prev.filter((t) => !isMockRecordEntry(t)));
+    _setInterestPosts((prev) => prev.filter((i) => !isMockRecordEntry(i)));
+    _setInterestResponses((prev) => prev.filter((ir) => !isMockRecordEntry(ir)));
+    _setEducationLessons((prev) => prev.filter((e) => !isMockRecordEntry(e)));
+    _setAiFunctions((prev) => prev.filter((f) => !isMockRecordEntry(f)));
+    _setPhysicalProducts((prev) => prev.filter((p) => !isMockRecordEntry(p)));
+    _setEngineeringOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+    _setAolDevices((prev) => prev.filter((d) => !isMockRecordEntry(d)));
+    _setAolWorkflows((prev) => prev.filter((w) => !isMockRecordEntry(w)));
+    _setHealthGuides((prev) => prev.filter((h) => !isMockRecordEntry(h)));
+    _setDoctorProfiles((prev) => prev.filter((d) => !isMockRecordEntry(d)));
+    _setAssociations((prev) => prev.filter((a) => !isMockRecordEntry(a)));
+    _setMarketplaceListings((prev) => prev.filter((m) => !isMockRecordEntry(m)));
+    _setLogisticsProviders((prev) => prev.filter((l) => !isMockRecordEntry(l)));
+    _setDeliveryOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+    _setLedger((prev) => prev.filter((t) => !isMockRecordEntry(t, SEED_LEDGER_ID_SET)));
+    _setSavedBatches((prev) => prev.filter((b) => !isMockRecordEntry(b)));
+    _setRecognitions((prev) => prev.filter((r) => !isMockRecordEntry(r)));
+    _setP2pOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+    _setReports((prev) => prev.filter((r) => r.reporterUin !== 'UIN-2' && !SEED_RECORD_ID_SET.has(r.targetId)));
 
     const nextCfg: AdminConfig = {
       ...adminConfigRef.current,
       mockDataDisabled: true,
-      delegates: (adminConfigRef.current.delegates || []).filter((d) => !d.isMock && d.uid !== 'user-2'),
+      delegates: (adminConfigRef.current.delegates || []).filter(
+        (d) => !d.isMock && d.uid !== 'user-2' && !d.email?.toLowerCase().includes('layla.alharbi@akrmna')
+      ),
       successorEmail:
         adminConfigRef.current.successorEmail === 'layla.alharbi@akrmna.org' ||
         adminConfigRef.current.successorEmail === 'layla.alharbi@akrmna.com'
@@ -3927,22 +4290,66 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : adminConfigRef.current.successorEmail,
     };
     _setAdminConfig(nextCfg);
+    try {
+      localStorage.setItem('akrmna_admin_config', JSON.stringify(nextCfg));
+    } catch {
+      // ignore storage errors
+    }
 
     const fb = firebaseUserRef.current;
     try {
-      const [mockPins, mockRecords, mockUsers, mockLedger] = await Promise.all([
-        getDocs(query(collection(db, 'map_pins'), where('isMock', '==', true), limit(300))),
-        getDocs(query(collection(db, 'platform_records'), where('isMock', '==', true), limit(300))),
+      const [
+        mockPins,
+        mockRecords,
+        mockUsers,
+        mockLedger,
+        ownerMockPins,
+        ownerMockRecords,
+        ownerMockLedger,
+        allReports,
+      ] = await Promise.all([
+        getDocs(query(collection(db, 'map_pins'), where('isMock', '==', true), limit(400))),
+        getDocs(query(collection(db, 'platform_records'), where('isMock', '==', true), limit(400))),
         getDocs(query(collection(db, 'users_public'), where('isMock', '==', true), limit(300))),
-        getDocs(query(collection(db, 'ledger'), where('isMock', '==', true), limit(300))),
+        getDocs(query(collection(db, 'ledger'), where('isMock', '==', true), limit(400))),
+        getDocs(query(collection(db, 'map_pins'), where('ownerUid', 'in', ['admin-1', 'user-2']), limit(300))).catch(() => null),
+        getDocs(query(collection(db, 'platform_records'), where('ownerUid', 'in', ['admin-1', 'user-2']), limit(300))).catch(() => null),
+        getDocs(query(collection(db, 'ledger'), where('fromUid', 'in', ['admin-1', 'user-2']), limit(300))).catch(() => null),
+        getDocs(query(collection(db, 'reports'), limit(300))).catch(() => null),
       ]);
-      await Promise.all([
-        ...mockPins.docs.map((d) => deleteDoc(d.ref)),
-        ...mockRecords.docs.map((d) => deleteDoc(d.ref)),
-        ...mockUsers.docs.map((d) => deleteDoc(d.ref)),
-        ...mockLedger.docs.map((d) => deleteDoc(d.ref)),
+
+      const seedDeletes: Promise<unknown>[] = [
+        ...Array.from(SEED_MAP_PIN_ID_SET).map((id) => deleteDoc(doc(db, 'map_pins', id)).catch(() => {})),
+        ...Array.from(SEED_RECORD_ID_SET).map((id) => deleteDoc(doc(db, 'platform_records', id)).catch(() => {})),
+        ...Array.from(SEED_LEDGER_ID_SET).map((id) => deleteDoc(doc(db, 'ledger', id)).catch(() => {})),
         deleteDoc(doc(db, 'users_public', 'admin-1')).catch(() => {}),
         deleteDoc(doc(db, 'users_public', 'user-2')).catch(() => {}),
+        deleteDoc(doc(db, 'users_private', 'admin-1')).catch(() => {}),
+        deleteDoc(doc(db, 'users_private', 'user-2')).catch(() => {}),
+      ];
+
+      await Promise.all([
+        ...mockPins.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+        ...mockRecords.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+        ...mockUsers.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+        ...mockLedger.docs.map((d) => deleteDoc(d.ref).catch(() => {})),
+        ...(ownerMockPins ? ownerMockPins.docs.map((d) => deleteDoc(d.ref).catch(() => {})) : []),
+        ...(ownerMockRecords ? ownerMockRecords.docs.map((d) => deleteDoc(d.ref).catch(() => {})) : []),
+        ...(ownerMockLedger ? ownerMockLedger.docs.map((d) => deleteDoc(d.ref).catch(() => {})) : []),
+        ...(allReports
+          ? allReports.docs
+              .filter((d) => {
+                const r = d.data() as Partial<AdminReport> & { reporterUid?: string };
+                return (
+                  r.reporterUid === 'admin-1' ||
+                  r.reporterUid === 'user-2' ||
+                  r.reporterUin === 'UIN-2' ||
+                  SEED_RECORD_ID_SET.has(String(r.targetId || ''))
+                );
+              })
+              .map((d) => deleteDoc(d.ref).catch(() => {}))
+          : []),
+        ...seedDeletes,
       ]);
 
       if (fb) {
@@ -3965,6 +4372,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               basketCategories: nextCfg.basketCategories,
               adminAbsent: nextCfg.adminAbsent,
               mockDataDisabled: true,
+              mockStateUpdatedAt: nowMs,
               blockedAreas: nextCfg.blockedAreas || { countries: [], cities: [], families: [] },
             },
             isMock: false,
@@ -3990,7 +4398,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     } catch (err) {
       console.error('Firestore mock cleanup warning:', err);
     }
-    showToast('All mock users and mock platform data removed across every section.', 'success');
+    showToast('All mock users, cards, numbers, and platform data permanently deleted.', 'success');
   }, [showToast]);
 
   const adminAddMockData = useCallback(async () => {
@@ -3999,13 +4407,20 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
 
+    if (configSyncTimerRef.current) {
+      window.clearTimeout(configSyncTimerRef.current);
+      configSyncTimerRef.current = null;
+    }
+
+    const nowMs = Date.now();
     try {
       localStorage.removeItem(MOCK_DISABLED_STORAGE_KEY);
+      localStorage.removeItem(MOCK_DISABLED_AT_KEY);
     } catch {
       // ignore storage quota errors
     }
 
-    const realUsers = usersRef.current.filter((u) => !u.isMock && u.uid !== 'admin-1' && u.uid !== 'user-2');
+    const realUsers = usersRef.current.filter((u) => !isMockUserEntry(u));
     const mergedUsers = mergeMockUsers(realUsers, SEED_USERS);
     const addedMockUsers = mergedUsers.filter((u) => u.isMock);
 
@@ -4119,6 +4534,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   basketCategories: nextCfg.basketCategories,
                   adminAbsent: nextCfg.adminAbsent,
                   mockDataDisabled: false,
+                  mockStateUpdatedAt: nowMs,
                   blockedAreas: nextCfg.blockedAreas || { countries: [], cities: [], families: [] },
                 },
                 isMock: false,
@@ -4271,6 +4687,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         adminSettleP2PDispute,
         payKaram,
         creditKaramReward,
+        logActiveWorkHours,
+        completeActiveWorkAndTagBeneficiaries,
         voteServiceRecognition,
         claimVerifiedKaram,
         reconcilePendingKaram,

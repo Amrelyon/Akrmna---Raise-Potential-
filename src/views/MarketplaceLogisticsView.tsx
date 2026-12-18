@@ -16,12 +16,12 @@ import {
   UserCheck,
   Wrench,
 } from 'lucide-react';
-import { useAkrmna } from '../context/AkrmnaContext';
+import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
 import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
-import type { AreaScope, DeliveryOrder, LogisticsProvider, MarketplaceListing, MarketplaceListingChoice, MediaAttachment } from '../types/akrmna';
+import type { AreaScope, Association, DeliveryOrder, LogisticsProvider, MarketplaceListing, MarketplaceListingChoice, MediaAttachment } from '../types/akrmna';
 
 type MarketTab = 'marketplace' | 'applicants' | 'logistics' | 'orders';
 
@@ -67,7 +67,9 @@ export const MarketplaceLogisticsView: React.FC = () => {
     scope: 'City' as AreaScope,
     priceKaram: 15,
     paymentModel: 'OneTime' as MarketplaceListing['paymentModel'],
+    actingAccountType: 'UIN' as 'UIN' | 'BIN',
     associationId: '',
+    projectId: '',
     qualification: '',
     courseLink: '',
     pinToMap: true,
@@ -75,10 +77,35 @@ export const MarketplaceLogisticsView: React.FC = () => {
   const [newChoices, setNewChoices] = useState<{ id: string; label: string; quantityAvailable: number; priceDeltaKaram: number }[]>([]);
   const [newMedia, setNewMedia] = useState<MediaAttachment>({});
 
-  // Unfolding Delivery Service for Product Purchase
+  // Unfolding Delivery Service & UIN/BIN Payment for Product/Service Purchase
   const [buyingListing, setBuyingListing] = useState<MarketplaceListing | null>(null);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string>('');
   const [selectedCarrierId, setSelectedCarrierId] = useState<string>(logisticsProviders[0]?.id || '');
+  const [buyerAccountType, setBuyerAccountType] = useState<'UIN' | 'BIN'>('UIN');
+  const [buyerAssociationId, setBuyerAssociationId] = useState<string>('');
+  const [buyerProjectId, setBuyerProjectId] = useState<string>('');
+
+  const canSellUnderAssoc = (a: Association): boolean =>
+    isAdminUser ||
+    a.creatorUid === currentUser.uid ||
+    a.leaderUid === currentUser.uid ||
+    Boolean(a.binPermissions?.find((p) => p.uid === currentUser.uid)?.canSell);
+
+  const canPurchaseUnderAssoc = (a: Association): boolean =>
+    isAdminUser ||
+    a.creatorUid === currentUser.uid ||
+    a.leaderUid === currentUser.uid ||
+    Boolean(a.binPermissions?.find((p) => p.uid === currentUser.uid)?.canPurchase);
+
+  const sellableAssocs = useMemo(
+    () => associations.filter(canSellUnderAssoc),
+    [associations, currentUser.uid, isAdminUser] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const purchasableAssocs = useMemo(
+    () => associations.filter(canPurchaseUnderAssoc),
+    [associations, currentUser.uid, isAdminUser] // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   // Logistics provider registration
   const [carrierForm, setCarrierForm] = useState({
@@ -115,6 +142,9 @@ export const MarketplaceLogisticsView: React.FC = () => {
   const openBuyModal = (item: MarketplaceListing) => {
     const firstInStock = item.choices?.find((c) => c.quantityAvailable > 0) || item.choices?.[0];
     setSelectedChoiceId(firstInStock?.id || '');
+    setBuyerAccountType('UIN');
+    setBuyerAssociationId(purchasableAssocs[0]?.id || '');
+    setBuyerProjectId('');
     setBuyingListing(item);
   };
 
@@ -122,9 +152,26 @@ export const MarketplaceLogisticsView: React.FC = () => {
     e.preventDefault();
     if (!requireAuth('publish a Marketplace listing')) return;
     if (!newForm.title.trim()) return;
+    const isJobType = newForm.listingType === 'JobOffer' || newForm.listingType === 'JobDemand';
+    const pickedAssoc = newForm.associationId
+      ? associations.find((a) => a.id === newForm.associationId)
+      : undefined;
+    if (newForm.actingAccountType === 'BIN') {
+      if (!pickedAssoc) {
+        showToast('Select an Association to list under its BIN.', 'error');
+        return;
+      }
+      if (!canSellUnderAssoc(pickedAssoc)) {
+        showToast(
+          `You do not have BIN Sell authorization for ${pickedAssoc.name}. Ask the Creator or Elected CEO.`,
+          'error'
+        );
+        return;
+      }
+    }
+
     const id = `mkt-${Date.now()}`;
     const hasM = Boolean(newMedia.videoUrl || newMedia.imageUrl || newMedia.documentUrl || newMedia.linkUrl);
-    const isJobType = newForm.listingType === 'JobOffer' || newForm.listingType === 'JobDemand';
     const cleanedChoices: MarketplaceListingChoice[] = !isJobType
       ? newChoices
           .filter((c) => c.label.trim())
@@ -153,7 +200,10 @@ export const MarketplaceLogisticsView: React.FC = () => {
       paymentModel: newForm.paymentModel,
       choices: cleanedChoices.length > 0 ? cleanedChoices : undefined,
       media: hasM ? newMedia : undefined,
-      associationId: newForm.associationId || undefined,
+      actingAccountType: newForm.actingAccountType,
+      associationId: pickedAssoc?.id || undefined,
+      associationBin: pickedAssoc && newForm.actingAccountType === 'BIN' ? getAssociationBin(pickedAssoc) : undefined,
+      projectId: newForm.projectId || undefined,
       jobMeta: isJobType
         ? {
             qualification: newForm.qualification || undefined,
@@ -218,17 +268,44 @@ export const MarketplaceLogisticsView: React.FC = () => {
       return;
     }
 
+    const buyerAssoc =
+      buyerAccountType === 'BIN'
+        ? associations.find((a) => a.id === buyerAssociationId) || purchasableAssocs[0]
+        : undefined;
+    if (buyerAccountType === 'BIN') {
+      if (!buyerAssoc) {
+        showToast('Select an Association BIN authorized for purchases.', 'error');
+        return;
+      }
+      if (!canPurchaseUnderAssoc(buyerAssoc)) {
+        showToast(
+          `You do not have BIN Purchase authorization for ${buyerAssoc.name}. Ask the Creator or Elected CEO.`,
+          'error'
+        );
+        return;
+      }
+    }
+
     const itemUnitPrice = Math.max(0, buyingListing.priceKaram + (chosen?.priceDeltaKaram || 0));
     const carrier = logisticsProviders.find((l) => l.id === selectedCarrierId);
     const deliveryFee = buyingListing.listingType.includes('Product') && carrier ? carrier.priceKaram : 0;
     const total = itemUnitPrice + deliveryFee;
+
+    const sellerAssoc = buyingListing.associationId
+      ? associations.find((a) => a.id === buyingListing.associationId)
+      : undefined;
+    const sellerBinLabel =
+      buyingListing.actingAccountType === 'BIN' && sellerAssoc
+        ? ` [${buyingListing.associationBin || getAssociationBin(sellerAssoc)}]`
+        : '';
+    const buyerBinLabel = buyerAssoc ? ` via ${getAssociationBin(buyerAssoc)}` : ` via ${currentUser.uin}`;
 
     const ok = await payKaram({
       toUin: buyingListing.ownerUin,
       toName: buyingListing.ownerName,
       amountKaram: itemUnitPrice,
       type: 'MarketplaceOrder',
-      description: `Order: ${buyingListing.title}${chosen ? ` (${chosen.label})` : ''}`,
+      description: `Order${buyerBinLabel}: ${buyingListing.title}${sellerBinLabel}${chosen ? ` (${chosen.label})` : ''}`,
       scope: buyingListing.scope,
       monthlyObligationAdd: buyingListing.paymentModel === 'Subscription' ? itemUnitPrice : 0,
     });
@@ -240,7 +317,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
         toName: carrier.providerName,
         amountKaram: deliveryFee,
         type: 'LogisticsDelivery',
-        description: `Delivery for ${buyingListing.title}`,
+        description: `Delivery${buyerBinLabel} for ${buyingListing.title}`,
         scope: carrier.scope,
       });
     }
@@ -262,14 +339,45 @@ export const MarketplaceLogisticsView: React.FC = () => {
       updatedListing.ownerUid
     );
 
-    if (buyingListing.associationId) {
-      const assoc = associations.find((a) => a.id === buyingListing.associationId);
-      if (assoc) {
-        const updatedAssoc = { ...assoc, totalIncomeKaram: assoc.totalIncomeKaram + itemUnitPrice };
-        setAssociations((prev) => prev.map((a) => (a.id === assoc.id ? updatedAssoc : a)));
-        void syncRecordToFirestore('association', updatedAssoc.id, updatedAssoc.name, updatedAssoc, Boolean(updatedAssoc.isMock), updatedAssoc.leaderUid);
-      }
+    const sellerAssocId =
+      buyingListing.associationId && (buyingListing.actingAccountType === 'BIN' || Boolean(buyingListing.associationId))
+        ? buyingListing.associationId
+        : undefined;
+    const buyerAssocId = buyerAssoc?.id;
+
+    if (sellerAssocId || buyerAssocId) {
+      const updatedAssocs: Association[] = [];
+      setAssociations((prev) =>
+        prev.map((a) => {
+          let next = a;
+          let changed = false;
+          if (sellerAssocId && a.id === sellerAssocId) {
+            next = { ...next, totalIncomeKaram: Number((next.totalIncomeKaram + itemUnitPrice).toFixed(2)) };
+            changed = true;
+          }
+          if (buyerAssocId && a.id === buyerAssocId) {
+            next = {
+              ...next,
+              totalSpendingKaram: Number((next.totalSpendingKaram + total).toFixed(2)),
+              projects: buyerProjectId
+                ? next.projects.map((p) =>
+                    p.id === buyerProjectId
+                      ? { ...p, binSpentCostKaram: Number(((p.binSpentCostKaram || 0) + total).toFixed(2)) }
+                      : p
+                  )
+                : next.projects,
+            };
+            changed = true;
+          }
+          if (changed) updatedAssocs.push(next);
+          return next;
+        })
+      );
+      updatedAssocs.forEach((ua) => {
+        void syncRecordToFirestore('association', ua.id, ua.name, ua, Boolean(ua.isMock), ua.creatorUid || ua.leaderUid);
+      });
     }
+
     const newOrder: DeliveryOrder = {
       id: `ord-${Date.now()}`,
       listingId: buyingListing.id,
@@ -278,7 +386,16 @@ export const MarketplaceLogisticsView: React.FC = () => {
       choiceLabel: chosen?.label,
       buyerUid: currentUser.uid,
       buyerUin: currentUser.uin,
+      buyerAccountType,
+      buyerAssociationId: buyerAssoc?.id,
+      buyerAssociationBin: buyerAssoc ? getAssociationBin(buyerAssoc) : undefined,
+      buyerProjectId: buyerAssoc && buyerProjectId ? buyerProjectId : undefined,
       sellerUin: buyingListing.ownerUin,
+      sellerAssociationId: sellerAssocId,
+      sellerAssociationBin:
+        buyingListing.actingAccountType === 'BIN' && sellerAssoc
+          ? buyingListing.associationBin || getAssociationBin(sellerAssoc)
+          : undefined,
       providerId: carrier?.id,
       providerName: carrier?.providerName,
       deliveryPriceKaram: deliveryFee,
@@ -297,7 +414,11 @@ export const MarketplaceLogisticsView: React.FC = () => {
     );
     setBuyingListing(null);
     setSelectedChoiceId('');
-    showToast(`Order placed (Total ${total} K). Confirm delivery once received.`, 'success');
+    setBuyerProjectId('');
+    showToast(
+      `Order placed (${total} K${buyerAssoc ? ` under ${getAssociationBin(buyerAssoc)}` : ''}). Confirm delivery once received.`,
+      'success'
+    );
   };
 
   const handleApplyJob = (listing: MarketplaceListing) => {
@@ -361,7 +482,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
       if (assoc && !assoc.memberUids.includes(applicantUid)) {
         const updatedAssoc = { ...assoc, memberUids: [...assoc.memberUids, applicantUid] };
         setAssociations((prev) => prev.map((a) => (a.id === assoc.id ? updatedAssoc : a)));
-        void syncRecordToFirestore('association', updatedAssoc.id, updatedAssoc.name, updatedAssoc, Boolean(updatedAssoc.isMock), updatedAssoc.leaderUid);
+        void syncRecordToFirestore('association', updatedAssoc.id, updatedAssoc.name, updatedAssoc, Boolean(updatedAssoc.isMock), updatedAssoc.creatorUid || updatedAssoc.leaderUid);
       }
     }
     showToast(`Hired ${applicantName}! Enrolled in linked Association.`, 'success');
@@ -521,6 +642,85 @@ export const MarketplaceLogisticsView: React.FC = () => {
                     className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
                   />
                 </div>
+                {/* Acting Account Linking: Personal UIN vs Authorized Association BIN */}
+                <div className="sm:col-span-3 rounded-xl border border-[#C5A059] bg-white/80 text-[#1A1610] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold">Acting Account (For Income &amp; Project Cost Tracking)</span>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setNewForm((f) => ({ ...f, actingAccountType: 'UIN', projectId: '' }))}
+                        className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                          newForm.actingAccountType === 'UIN'
+                            ? 'ak-gold-btn'
+                            : 'border border-[#C5A059]/60 bg-white'
+                        }`}
+                      >
+                        Personal UIN ({currentUser.uin})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setNewForm((f) => ({
+                            ...f,
+                            actingAccountType: 'BIN',
+                            associationId: f.associationId || sellableAssocs[0]?.id || '',
+                          }))
+                        }
+                        className={`px-3 py-1 rounded-lg font-semibold cursor-pointer ${
+                          newForm.actingAccountType === 'BIN'
+                            ? 'ak-gold-btn'
+                            : 'border border-[#C5A059]/60 bg-white'
+                        }`}
+                      >
+                        Association BIN ({sellableAssocs.length} Authorized)
+                      </button>
+                    </div>
+                  </div>
+
+                  {newForm.actingAccountType === 'BIN' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-[#C5A059]/30">
+                      {sellableAssocs.length === 0 ? (
+                        <p className="sm:col-span-2 text-red-700 font-medium">
+                          You are not authorized to sell under any Association BIN yet. Ask the Creator or Elected CEO in Associations to grant BIN Sell access.
+                        </p>
+                      ) : (
+                        <>
+                          <div>
+                            <label className="font-semibold block mb-1">Authorized Association BIN *</label>
+                            <select
+                              value={newForm.associationId}
+                              onChange={(e) => setNewForm((f) => ({ ...f, associationId: e.target.value, projectId: '' }))}
+                              className="w-full px-2.5 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                            >
+                              {sellableAssocs.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name} ({getAssociationBin(a)})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="font-semibold block mb-1">Linked Association Project (Optional)</label>
+                            <select
+                              value={newForm.projectId}
+                              onChange={(e) => setNewForm((f) => ({ ...f, projectId: e.target.value }))}
+                              className="w-full px-2.5 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                            >
+                              <option value="">General Entity Income (Chart)</option>
+                              {(associations.find((a) => a.id === newForm.associationId)?.projects || []).map((proj) => (
+                                <option key={proj.id} value={proj.id}>
+                                  Project: {proj.title}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {(newForm.listingType === 'JobOffer' || newForm.listingType === 'JobDemand') && (
                   <>
                     <div>
@@ -533,7 +733,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
                         <option value="">None</option>
                         {associations.map((a) => (
                           <option key={a.id} value={a.id}>
-                            {a.name}
+                            {a.name} ({getAssociationBin(a)})
                           </option>
                         ))}
                       </select>
@@ -711,6 +911,17 @@ export const MarketplaceLogisticsView: React.FC = () => {
                     </div>
 
                     <h3 className="font-bold text-base leading-snug">{item.title}</h3>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {item.actingAccountType === 'BIN' || item.associationBin ? (
+                        <span className="px-2 py-0.5 rounded bg-[#C5A059]/20 border border-[#C5A059] font-mono-num font-semibold">
+                          Entity BIN: {item.associationBin || (() => { const a = associations.find((x) => x.id === item.associationId); return a ? getAssociationBin(a) : item.associationId || 'BIN'; })()}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded border border-[var(--ak-border)] font-mono-num">
+                          Personal UIN: {item.ownerUin}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs opacity-65">{item.category} · {item.city}, {item.country} · {item.dealsCount} deals</p>
                     <p className="text-sm opacity-90 leading-relaxed">{item.description}</p>
                     <MediaBlock media={item.media} />
@@ -1284,7 +1495,9 @@ export const MarketplaceLogisticsView: React.FC = () => {
                     <h3 className="font-bold text-sm">{ord.listingTitle}</h3>
                   </div>
                   <p className="text-xs opacity-75 font-mono-num mt-1">
-                    Seller: {ord.sellerUin}
+                    Buyer: {ord.buyerAccountType === 'BIN' && ord.buyerAssociationBin ? `${ord.buyerAssociationBin} (by ${ord.buyerUin})` : ord.buyerUin}
+                    {' · '}
+                    Seller: {ord.sellerAssociationBin ? `${ord.sellerAssociationBin} (${ord.sellerUin})` : ord.sellerUin}
                     {ord.choiceLabel ? ` · Choice: ${ord.choiceLabel}` : ''}
                     {` · Item: ${ord.itemPriceKaram} K`}
                     {ord.providerName ? ` · Carrier: ${ord.providerName} (+${ord.deliveryPriceKaram} K)` : ''}
@@ -1364,7 +1577,81 @@ export const MarketplaceLogisticsView: React.FC = () => {
               </div>
             )}
 
-            <p className="text-xs opacity-85">Item Price: <strong className="font-mono-num">{unitPrice} K</strong></p>
+            <p className="text-xs opacity-85">
+              Item Price: <strong className="font-mono-num">{unitPrice} K</strong>
+              {buyingListing.associationBin && (
+                <span> · Credited to Seller BIN: <strong className="font-mono-num">{buyingListing.associationBin}</strong></span>
+              )}
+            </p>
+
+            {/* Buyer UIN vs Authorized Association BIN Account Selector */}
+            <div className="bg-white/80 p-3 rounded-xl border border-[#C5A059] space-y-2 text-[#1A1610] text-xs">
+              <p className="font-bold uppercase tracking-wider text-[#9C7A35]">Purchase Account (UIN or Association BIN)</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBuyerAccountType('UIN');
+                    setBuyerProjectId('');
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                    buyerAccountType === 'UIN' ? 'ak-gold-btn' : 'border border-[#C5A059]/50 bg-white'
+                  }`}
+                >
+                  Self ({currentUser.uin})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBuyerAccountType('BIN');
+                    if (!buyerAssociationId && purchasableAssocs[0]) {
+                      setBuyerAssociationId(purchasableAssocs[0].id);
+                    }
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                    buyerAccountType === 'BIN' ? 'ak-gold-btn' : 'border border-[#C5A059]/50 bg-white'
+                  }`}
+                >
+                  Association BIN ({purchasableAssocs.length})
+                </button>
+              </div>
+              {buyerAccountType === 'BIN' && (
+                purchasableAssocs.length === 0 ? (
+                  <p className="text-red-700 font-medium">
+                    No Association BIN Purchase authorization granted to your UIN yet.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 pt-1">
+                    <select
+                      value={buyerAssociationId}
+                      onChange={(e) => {
+                        setBuyerAssociationId(e.target.value);
+                        setBuyerProjectId('');
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-[#1A1610]"
+                    >
+                      {purchasableAssocs.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({getAssociationBin(a)})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={buyerProjectId}
+                      onChange={(e) => setBuyerProjectId(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-[#1A1610]"
+                    >
+                      <option value="">General Entity Spending (BIN)</option>
+                      {(associations.find((a) => a.id === buyerAssociationId)?.projects || []).map((proj) => (
+                        <option key={proj.id} value={proj.id}>
+                          Log Project Cost (Karam BIN): {proj.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )
+              )}
+            </div>
 
             {buyingListing.listingType.includes('Product') && (
               <div className="bg-white/80 p-3 rounded-xl border border-[#C5A059] space-y-2">
@@ -1389,7 +1676,12 @@ export const MarketplaceLogisticsView: React.FC = () => {
               <button type="button" onClick={() => setBuyingListing(null)} className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer">
                 Cancel
               </button>
-              <button type="button" onClick={() => void handleConfirmOrder()} className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">
+              <button
+                type="button"
+                disabled={buyerAccountType === 'BIN' && purchasableAssocs.length === 0}
+                onClick={() => void handleConfirmOrder()}
+                className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer disabled:opacity-50"
+              >
                 Pay & Confirm Order
               </button>
             </div>

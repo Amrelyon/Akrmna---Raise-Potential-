@@ -83,6 +83,8 @@
         "ownerAvatar": { "type": "string", "maxLength": 1024 },
         "linkedEntityId": { "type": "string", "maxLength": 128 },
         "media": { "type": "object" },
+        "payload": { "type": "object", "description": "Active Online Work state, daily hour logs, calculated Karam, and tagged beneficiaries for completed work." },
+        "editLog": { "type": "array", "maxLength": 50 },
         "emergencyStatus": { "type": "string", "enum": ["active", "responded"] },
         "emergencyTarget": { "type": "string", "enum": ["self", "other"] },
         "respondedByUid": { "type": "string", "maxLength": 128 },

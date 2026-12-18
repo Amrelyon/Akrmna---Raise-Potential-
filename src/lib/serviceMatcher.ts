@@ -658,93 +658,81 @@ export function resolveAppreciationConfirmation(params: {
   const noConfirmationNeeded = Boolean(scaleItem.noConfirmationNeeded);
   const excludeSubmitter = new Set<string>([currentUser.uid]);
 
-  // 10 — Saved Many Life -> Tag All The people in the Area scope for Confirmation (majority confirm or deny)
+  // 10 — Saved Many Life -> Only the Area Leader verifies or denies
   if (targetType === 'area') {
     const peaceLevel = areaScopeToPeaceLevel(areaScope);
     const matchingCandidates = peaceCandidates.filter((c) => c.level === peaceLevel);
-    const electedAreaCandidate = [...matchingCandidates].sort((a, b) => b.votes.length - a.votes.length)[0];
-
-    const matchScope = (scopeToCheck: AreaScope) =>
-      users.filter((u) => {
-        if (u.isBlocked || u.uid === currentUser.uid) return false;
-        if (scopeToCheck === 'Global') return true;
-        if (scopeToCheck === 'Country') return u.country.toLowerCase() === currentUser.country.toLowerCase();
-        if (scopeToCheck === 'City') {
-          return (
-            u.country.toLowerCase() === currentUser.country.toLowerCase() &&
-            u.city.toLowerCase() === currentUser.city.toLowerCase()
-          );
-        }
-        if (scopeToCheck === 'District') {
-          return (
-            u.country.toLowerCase() === currentUser.country.toLowerCase() &&
-            u.city.toLowerCase() === currentUser.city.toLowerCase() &&
-            u.district.toLowerCase() === currentUser.district.toLowerCase()
-          );
-        }
-        return u.familyGroup.toLowerCase() === currentUser.familyGroup.toLowerCase();
-      });
-
-    let effectiveScope: AreaScope = areaScope;
-    let areaUsers = matchScope(effectiveScope);
-    let escalatedNote: string | undefined;
-
-    // Anti-fake-district/house guard: escalate upward if fewer than 2 non-submitter voters exist
-    if (areaUsers.length < 2 && effectiveScope === 'House') {
-      effectiveScope = 'District';
-      areaUsers = matchScope('District');
-    }
-    if (areaUsers.length < 2 && effectiveScope === 'District') {
-      effectiveScope = 'City';
-      areaUsers = matchScope('City');
-    }
-    if (areaUsers.length < 2 && effectiveScope === 'City') {
-      effectiveScope = 'Country';
-      areaUsers = matchScope('Country');
-    }
-    if (areaUsers.length < 2) {
-      effectiveScope = 'Global';
-      areaUsers = matchScope('Global');
-    }
-    if (effectiveScope !== areaScope) {
-      escalatedNote = `Anti-Collusion Quorum: Escalated from ${areaScope} to ${effectiveScope} because fewer than 2 independent members exist in ${areaScope}.`;
-    }
-
-    const baseUids = new Set(areaUsers.map((u) => u.uid));
-    if (electedAreaCandidate && electedAreaCandidate.uid !== currentUser.uid) {
-      baseUids.add(electedAreaCandidate.uid);
-    }
-    const finalUids = Array.from(baseUids);
-    const minReq = majorityRequired ? Math.floor(Math.max(1, finalUids.length) / 2) + 1 : 1;
+    const sortedCandidates = [...matchingCandidates].sort((a, b) => b.votes.length - a.votes.length);
+    const electedAreaCandidate = sortedCandidates.find((c) => c.uid !== currentUser.uid) || sortedCandidates[0];
 
     const areaLabel =
-      effectiveScope === 'House'
+      areaScope === 'House'
         ? currentUser.familyGroup
-        : effectiveScope === 'District'
+        : areaScope === 'District'
           ? `${currentUser.district}, ${currentUser.city}`
-          : effectiveScope === 'City'
+          : areaScope === 'City'
             ? currentUser.city
-            : effectiveScope === 'Country'
+            : areaScope === 'Country'
               ? currentUser.country
               : 'Global';
 
-    const leaderText = electedAreaCandidate
-      ? `Area Leader: ${electedAreaCandidate.name} (${electedAreaCandidate.uin})`
-      : 'Area Scope Majority';
+    if (electedAreaCandidate && electedAreaCandidate.uid !== currentUser.uid) {
+      return {
+        targetType,
+        ruleLabel,
+        majorityRequired: false,
+        noConfirmationNeeded: false,
+        minConfirmationsRequired: 1,
+        targetUids: [electedAreaCandidate.uid],
+        notifyUids: [electedAreaCandidate.uid],
+        targetLabels: [
+          `Area Leader (${areaLabel}): ${electedAreaCandidate.name} (${electedAreaCandidate.uin})`,
+        ],
+      };
+    }
 
+    // Fallback: if no distinct elected area leader exists or submitter is the area leader, route to 1 independent guardian/admin
+    const higherLeaders = peaceCandidates
+      .filter((c) => c.uid !== currentUser.uid)
+      .sort((a, b) => b.votes.length - a.votes.length);
+    const fallbackLeader = higherLeaders[0];
+    if (fallbackLeader) {
+      return {
+        targetType,
+        ruleLabel,
+        majorityRequired: false,
+        noConfirmationNeeded: false,
+        minConfirmationsRequired: 1,
+        antiCheatNote:
+          electedAreaCandidate?.uid === currentUser.uid
+            ? 'Area Leader Self-Review Guard: Routed to independent Peace Leader for verification.'
+            : `No elected ${peaceLevel} Leader found; routed to independent Peace Leader.`,
+        targetUids: [fallbackLeader.uid],
+        notifyUids: [fallbackLeader.uid],
+        targetLabels: [
+          `Independent Area Leader (${fallbackLeader.level}): ${fallbackLeader.name} (${fallbackLeader.uin})`,
+        ],
+      };
+    }
+
+    const guard = pickIndependentGuardianUids({
+      excludeUids: excludeSubmitter,
+      users,
+      peaceCandidates,
+      city: currentUser.city,
+      country: currentUser.country,
+      needed: 1,
+    });
     return {
       targetType,
       ruleLabel,
-      majorityRequired: true,
+      majorityRequired: false,
       noConfirmationNeeded: false,
-      minConfirmationsRequired: Math.max(2, minReq),
-      antiCheatNote: escalatedNote,
-      targetUids: finalUids,
-      notifyUids: finalUids,
-      targetLabels: [
-        `All ${finalUids.length} Independent Voters in ${areaLabel} Scope (${leaderText})`,
-        ...areaUsers.map((u) => `${u.displayName} (${u.uin})`),
-      ],
+      minConfirmationsRequired: 1,
+      antiCheatNote: 'Routed to Admin / Independent Area Verifier because no distinct elected area leader exists.',
+      targetUids: guard.uids,
+      notifyUids: guard.uids,
+      targetLabels: guard.labels.length > 0 ? guard.labels : [`Area Leader (${areaLabel}) Required`],
     };
   }
 
@@ -777,7 +765,7 @@ export function resolveAppreciationConfirmation(params: {
     };
   }
 
-  // 7 — Helped an Entity to do their Work -> Tag the Entity (majority + minimum 3-member quorum)
+  // 7 — Helped an Entity to do their Work -> Only the Entity Leader verifies or denies
   if (targetType === 'entity') {
     const entity =
       associations.find((a) => a.id === selectedEntityId) || associations[0];
@@ -785,48 +773,63 @@ export function resolveAppreciationConfirmation(params: {
       return {
         targetType,
         ruleLabel,
-        majorityRequired: true,
+        majorityRequired: false,
         noConfirmationNeeded: false,
-        minConfirmationsRequired: 2,
+        minConfirmationsRequired: 1,
         targetUids: [],
         notifyUids: [],
         targetLabels: ['No entity selected'],
       };
     }
-    const entityUids = Array.from(
-      new Set([entity.leaderUid, ...entity.memberUids].filter((id) => Boolean(id) && id !== currentUser.uid))
-    );
-    const extraLabels: string[] = [];
-    let antiCheatNote: string | undefined;
 
-    if (entityUids.length < 2) {
-      const guard = pickIndependentGuardianUids({
-        excludeUids: new Set([currentUser.uid, ...entityUids]),
-        users,
-        peaceCandidates,
-        city: currentUser.city,
-        country: currentUser.country,
-        needed: 2 - entityUids.length,
-      });
-      guard.uids.forEach((uid) => entityUids.push(uid));
-      extraLabels.push(...guard.labels);
-      antiCheatNote = 'Small Entity Guard: Added independent Peace/Community verifier to meet minimum 2-voter quorum.';
+    // Prefer the elected entity Leader; if submitter IS the leader, route to entity Creator (if distinct) or independent verifier
+    const entityLeaderUid =
+      entity.leaderUid && entity.leaderUid !== currentUser.uid
+        ? entity.leaderUid
+        : entity.creatorUid && entity.creatorUid !== currentUser.uid
+          ? entity.creatorUid
+          : '';
+
+    if (entityLeaderUid) {
+      const isLeader = entityLeaderUid === entity.leaderUid;
+      const verifierName = isLeader ? entity.leaderName : (entity.creatorName || 'Entity Creator');
+      const verifierUin = isLeader ? entity.leaderUin : (entity.creatorUin || '');
+      return {
+        targetType,
+        ruleLabel,
+        majorityRequired: false,
+        noConfirmationNeeded: false,
+        minConfirmationsRequired: 1,
+        antiCheatNote: !isLeader
+          ? 'Entity Leader Self-Review Guard: Routed to Association Creator because submitter is the Entity Leader.'
+          : undefined,
+        targetUids: [entityLeaderUid],
+        notifyUids: [entityLeaderUid],
+        targetLabels: [
+          `Entity Leader (${entity.name}): ${verifierName}${verifierUin ? ` (${verifierUin})` : ''}`,
+        ],
+      };
     }
 
-    const majorityMin = Math.floor(Math.max(1, entityUids.length) / 2) + 1;
+    const guard = pickIndependentGuardianUids({
+      excludeUids: new Set([currentUser.uid]),
+      users,
+      peaceCandidates,
+      city: entity.city || currentUser.city,
+      country: entity.country || currentUser.country,
+      needed: 1,
+    });
+
     return {
       targetType,
       ruleLabel,
-      majorityRequired: true,
+      majorityRequired: false,
       noConfirmationNeeded: false,
-      minConfirmationsRequired: Math.max(2, majorityMin),
-      antiCheatNote,
-      targetUids: entityUids,
-      notifyUids: entityUids,
-      targetLabels: [
-        `Entity: ${entity.name} (${entityUids.length} independent voters · Leader: ${entity.leaderName})`,
-        ...extraLabels,
-      ],
+      minConfirmationsRequired: 1,
+      antiCheatNote: 'Entity Leader Self-Review Guard: Routed to independent Peace/Admin verifier.',
+      targetUids: guard.uids,
+      notifyUids: guard.uids,
+      targetLabels: guard.labels.length > 0 ? guard.labels : [`Entity Leader (${entity.name}) Required`],
     };
   }
 
@@ -1109,23 +1112,28 @@ export function evaluateRecognitionAntiCheat(params: {
   const isRepeatPair = recentPairLogs >= 2;
   const isHighValue = rawKaram >= 15;
 
-  if (!confirmationRes.noConfirmationNeeded && (isHighValue || isRepeatPair || isNewAccountPair)) {
-    if (isHighValue) flagReasons.push('High-Value Log (>=15 K): 24h escrow hold & 2-witness co-sign active.');
-    if (isRepeatPair) flagReasons.push(`Repeat Pair Guard (${recentPairLogs} recent mutual logs in 7d): Independent co-sign required.`);
-    if (isNewAccountPair) flagReasons.push('New-Account Guard (<7 days): Independent established co-sign & 24h hold active.');
+  const isLeaderOnlyTarget =
+    confirmationRes.targetType === 'area' || confirmationRes.targetType === 'entity';
 
-    minConfirmationsRequired = Math.max(minConfirmationsRequired, 2);
-    if (taggedUids.length < minConfirmationsRequired) {
-      const guard = pickIndependentGuardianUids({
-        excludeUids: new Set([fromUser.uid, toUser.uid, ...taggedUids]),
-        users,
-        peaceCandidates,
-        city: toUser.city || fromUser.city,
-        country: toUser.country || fromUser.country,
-        needed: minConfirmationsRequired - taggedUids.length,
-      });
-      taggedUids = Array.from(new Set([...taggedUids, ...guard.uids]));
-      taggedLabels.push(...guard.labels);
+  if (!confirmationRes.noConfirmationNeeded && (isHighValue || isRepeatPair || isNewAccountPair)) {
+    if (isHighValue) flagReasons.push('High-Value Log (>=15 K): 24h escrow hold active.');
+    if (isRepeatPair) flagReasons.push(`Repeat Pair Guard (${recentPairLogs} recent mutual logs in 7d): 24h audit hold active.`);
+    if (isNewAccountPair) flagReasons.push('New-Account Guard (<7 days): 24h audit hold active.');
+
+    if (!isLeaderOnlyTarget) {
+      minConfirmationsRequired = Math.max(minConfirmationsRequired, 2);
+      if (taggedUids.length < minConfirmationsRequired) {
+        const guard = pickIndependentGuardianUids({
+          excludeUids: new Set([fromUser.uid, toUser.uid, ...taggedUids]),
+          users,
+          peaceCandidates,
+          city: toUser.city || fromUser.city,
+          country: toUser.country || fromUser.country,
+          needed: minConfirmationsRequired - taggedUids.length,
+        });
+        taggedUids = Array.from(new Set([...taggedUids, ...guard.uids]));
+        taggedLabels.push(...guard.labels);
+      }
     }
   }
 
@@ -1147,8 +1155,10 @@ export function applyConfirmationVote(
   decision: 'confirm' | 'deny'
 ): RecognitionRecord {
   if (record.noConfirmationNeeded) return record;
-  // Submitter cannot confirm/deny own submission & terminal states are locked
-  if (voterUid === record.fromUid) return record;
+  // Independent voters only (never the person being credited if self-submitted, or submitter on third-party log)
+  const isBeneficiaryWorkLog = record.confirmationTargetType === 'beneficiary';
+  if (!isBeneficiaryWorkLog && voterUid === record.fromUid) return record;
+  if (isBeneficiaryWorkLog && (voterUid === record.fromUid || voterUid === record.toUid)) return record;
   if (record.confirmationStatus === 'Authenticated' || record.confirmationStatus === 'Denied') {
     return record;
   }
@@ -1178,7 +1188,10 @@ export function applyConfirmationVote(
   let authenticatedAt = record.authenticatedAt;
   let claimableAfter = record.claimableAfter;
 
-  if (confirmedByUids.length >= majorityThreshold) {
+  const allTaggedVoted = confirmedByUids.length + deniedByUids.length >= totalTagged;
+  if (deniedByUids.length > confirmedByUids.length && (deniedByUids.length >= majorityThreshold || allTaggedVoted)) {
+    confirmationStatus = 'Denied';
+  } else if (confirmedByUids.length >= majorityThreshold) {
     confirmationStatus = 'Authenticated';
     const nowMs = Date.now();
     authenticatedAt = new Date(nowMs).toISOString();
@@ -1186,8 +1199,6 @@ export function applyConfirmationVote(
     claimableAfter = needsHold
       ? new Date(nowMs + 24 * 3600 * 1000).toISOString()
       : authenticatedAt;
-  } else if (deniedByUids.length >= majorityThreshold) {
-    confirmationStatus = 'Denied';
   }
 
   return {

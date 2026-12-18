@@ -157,7 +157,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'ownerUid', 'ownerUin', 'ownerName', 'ownerAvatar', 'kind', 'category',
           'title', 'description', 'lat', 'lng', 'scope', 'country', 'city',
-          'district', 'priceKaram', 'media', 'linkedEntityId', 'expiresAt', 'isMock', 'createdAt', 'payload',
+          'district', 'priceKaram', 'media', 'editLog', 'linkedEntityId', 'expiresAt', 'isMock', 'createdAt', 'payload',
           'emergencyStatus', 'emergencyTarget', 'respondedByUid', 'respondedByUin', 'respondedByName', 'respondedByRole', 'respondedAt'
         ]) &&
         isValidId(data.id) &&
@@ -173,6 +173,14 @@ service cloud.firestore {
         (!('ownerAvatar' in data) || (data.ownerAvatar is string && data.ownerAvatar.size() <= 1024)) &&
         (!('linkedEntityId' in data) || (data.linkedEntityId is string && data.linkedEntityId.size() <= 128)) &&
         (!('media' in data) || isValidPinMedia(data.media)) &&
+        (!('editLog' in data) || (data.editLog is list && data.editLog.size() <= 50 && (data.editLog.size() == 0 || data.editLog[0] is map))) &&
+        (!('payload' in data) || (
+          data.payload is map &&
+          data.payload.keys().size() <= 30 &&
+          (!('workStatus' in data.payload) || (data.payload.workStatus is string && data.payload.workStatus in ['ActiveOnline', 'Completed'])) &&
+          (!('dailyHourLogs' in data.payload) || (data.payload.dailyHourLogs is list && data.payload.dailyHourLogs.size() <= 200)) &&
+          (!('beneficiaryUids' in data.payload) || (data.payload.beneficiaryUids is list && data.payload.beneficiaryUids.size() <= 100))
+        )) &&
         (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
         (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
         (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
@@ -225,8 +233,22 @@ service cloud.firestore {
       return p is map &&
         p.fromUid == uid &&
         p.toUid is string && p.toUid.size() > 0 &&
-        (p.toUid != uid || p.confirmationStatus == 'Help Requested (No Confirmation Needed)' || p.confirmationTargetType == 'doctor') &&
-        p.workHours is number && p.workHours >= 0.5 && p.workHours <= 12 &&
+        (
+          p.toUid != uid ||
+          p.confirmationStatus == 'Help Requested (No Confirmation Needed)' ||
+          p.confirmationTargetType == 'doctor' ||
+          (
+            p.confirmationTargetType == 'beneficiary' &&
+            p.taggedConfirmationIds is list &&
+            p.taggedConfirmationIds.size() >= 1 &&
+            !(uid in p.taggedConfirmationIds)
+          )
+        ) &&
+        p.workHours is number &&
+        (
+          (p.workHours >= 0.5 && p.workHours <= 12) ||
+          (p.confirmationTargetType == 'beneficiary' && p.workHours >= 0.25 && p.workHours <= 360)
+        ) &&
         p.appreciationScore is number && p.appreciationScore >= 1 && p.appreciationScore <= 10 &&
         p.availabilityScore is number && p.availabilityScore >= 1 && p.availabilityScore <= 10 &&
         p.karamGenerated is number && p.karamGenerated >= 0 &&
@@ -258,7 +280,14 @@ service cloud.firestore {
             (!(uid in oldP.confirmedByUids) && newP.confirmedByUids == oldP.confirmedByUids)));
       let statusOk = (
         (newP.confirmationStatus == 'Authenticated' && newP.confirmedByUids.size() >= minReq) ||
-        (newP.confirmationStatus == 'Denied' && newP.deniedByUids.size() >= minReq) ||
+        (
+          newP.confirmationStatus == 'Denied' &&
+          newP.deniedByUids.size() > newP.confirmedByUids.size() &&
+          (
+            newP.deniedByUids.size() >= minReq ||
+            newP.confirmedByUids.size() + newP.deniedByUids.size() >= oldP.taggedConfirmationIds.size()
+          )
+        ) ||
         (newP.confirmationStatus == 'Pending Confirmation')
       );
       return oldP.confirmationStatus == 'Pending Confirmation' &&
@@ -411,13 +440,19 @@ service cloud.firestore {
             (
               get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.fromUid != request.auth.uid ||
               (
-                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmationTargetType == 'doctor' &&
-                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmedByUids.size() > 0 &&
+                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmationTargetType in ['doctor', 'beneficiary'] &&
+                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmedByUids.size() > get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.deniedByUids.size() &&
                 !(request.auth.uid in get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmedByUids)
               )
             ) &&
             get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated > 0 &&
-            get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated <= 120 &&
+            (
+              get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated <= 120 ||
+              (
+                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmationTargetType == 'beneficiary' &&
+                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated <= 3600
+              )
+            ) &&
             incoming().amountKaram >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated - 0.02 &&
             incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated + 0.02 &&
             (
@@ -729,10 +764,36 @@ service cloud.firestore {
                 existing().ownerUid == request.auth.uid ||
                 (
                   existing().domain == 'association' &&
-                  incoming().payload.leaderUid == existing().payload.leaderUid &&
-                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
-                    'pendingRequestUids', 'memberUids', 'leaderVotes', 'scopeChat', 'projects', 'totalIncomeKaram', 'totalSpendingKaram'
-                  ])
+                  (
+                    (
+                      (('creatorUid' in existing().payload && existing().payload.creatorUid == request.auth.uid) || existing().payload.leaderUid == request.auth.uid) &&
+                      incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
+                      (!('creatorUid' in existing().payload) || incoming().payload.creatorUid == existing().payload.creatorUid) &&
+                      incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
+                        'bin', 'creatorUid', 'creatorUin', 'creatorName', 'leaderUid', 'leaderUin', 'leaderName',
+                        'binPermissions', 'memberStaffRoles', 'profitDistributions', 'areaScopes',
+                        'pendingRequestUids', 'memberUids', 'leaderVotes', 'scopeChat', 'projects',
+                        'totalIncomeKaram', 'totalSpendingKaram'
+                      ])
+                    ) ||
+                    (
+                      ('memberUids' in existing().payload && request.auth.uid in existing().payload.memberUids) &&
+                      incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
+                      (!('creatorUid' in existing().payload) || incoming().payload.creatorUid == existing().payload.creatorUid) &&
+                      incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
+                        'pendingRequestUids', 'memberUids', 'leaderVotes', 'leaderUid', 'leaderUin', 'leaderName',
+                        'scopeChat', 'projects', 'totalIncomeKaram', 'totalSpendingKaram'
+                      ])
+                    ) ||
+                    (
+                      incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
+                      incoming().payload.leaderUid == existing().payload.leaderUid &&
+                      (!('creatorUid' in existing().payload) || incoming().payload.creatorUid == existing().payload.creatorUid) &&
+                      incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
+                        'pendingRequestUids', 'memberUids', 'projects', 'totalIncomeKaram', 'totalSpendingKaram'
+                      ])
+                    )
+                  )
                 ) ||
                 (
                   existing().domain != 'association' &&
