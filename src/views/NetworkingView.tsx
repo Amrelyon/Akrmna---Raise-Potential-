@@ -111,7 +111,7 @@ export const NetworkingView: React.FC = () => {
 
   // Recognition & Service Log Matcher form
   const firstOtherMember = users.find((u) => u.uid !== currentUser.uid) || users[0];
-  const [recTargetUin, setRecTargetUin] = useState(firstOtherMember?.uin || '');
+  const [recTargetUin, setRecTargetUin] = useState('');
   const [recSentiment, setRecSentiment] = useState<'good' | 'bad'>('good');
   const [recServiceWords, setRecServiceWords] = useState('City Health Care');
   const [recAreaScope, setRecAreaScope] = useState<AreaScope>('City');
@@ -360,9 +360,12 @@ export const NetworkingView: React.FC = () => {
       showToast('Use 3 words: <Scope: Global/Country/City/District/House> <One-Word Industry> <Action>.', 'error');
       return;
     }
-    const target = users.find((u) => u.uin.toUpperCase() === recTargetUin.trim().toUpperCase());
+    const trimmedRecUin = recTargetUin.trim().toUpperCase();
+    const target = trimmedRecUin
+      ? users.find((u) => u.uin.toUpperCase() === trimmedRecUin)
+      : currentUser;
     if (!target || !recComment.trim()) {
-      showToast('Provide a valid target UIN and comment.', 'error');
+      showToast('Enter a valid optional Target UIN (or leave blank for your service) and a comment.', 'error');
       return;
     }
     const availMatch = computeAvailabilityMatch({
@@ -483,7 +486,7 @@ export const NetworkingView: React.FC = () => {
     showToast(
       confirmRes.noConfirmationNeeded
         ? 'Work help request broadcast to area entities.'
-        : `Submitted ${recSentiment} recognition (${karamVal} K impact) for Pending Confirmation.`,
+        : `Submitted ${recSentiment} log (+${karamVal} K in Unverified Karam) — can't deal until tagged verifier confirms.`,
       'success'
     );
   };
@@ -1130,12 +1133,13 @@ export const NetworkingView: React.FC = () => {
             <h2 className="font-bold text-lg flex items-center gap-2">
               <HeartHandshake className="w-5 h-5 text-[#9C7A35]" /> Issue Authenticated Service Recognition
             </h2>
-            <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
               <input
                 type="text"
                 value={recTargetUin}
                 onChange={(e) => setRecTargetUin(e.target.value)}
-                placeholder="Target UIN"
+                placeholder="Optional UIN (blank = your service)"
+                title="Leave blank to provide a service without a target UID — only the tag verifies or denies it"
                 className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
               />
               <select
@@ -1242,7 +1246,9 @@ export const NetworkingView: React.FC = () => {
                                 : 'bg-amber-500/15 text-amber-600'
                         }`}
                       >
-                        {r.confirmationStatus}
+                        {r.confirmationStatus === 'Pending Confirmation'
+                          ? 'Unverified (Pending Tag) — Can\'t Deal'
+                          : r.confirmationStatus}
                       </span>
                     )}
                     <span className="font-mono-num opacity-70">{r.karamGenerated} K Impact</span>

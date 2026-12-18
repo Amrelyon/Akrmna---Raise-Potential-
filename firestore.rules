@@ -233,12 +233,12 @@ service cloud.firestore {
       return p is map &&
         p.fromUid == uid &&
         p.toUid is string && p.toUid.size() > 0 &&
+        (!('recipientCredited' in p) || p.recipientCredited == false) &&
         (
           p.toUid != uid ||
-          p.confirmationStatus == 'Help Requested (No Confirmation Needed)' ||
-          p.confirmationTargetType == 'doctor' ||
+          (p.confirmationStatus == 'Help Requested (No Confirmation Needed)' && p.karamGenerated == 0) ||
           (
-            p.confirmationTargetType == 'beneficiary' &&
+            p.confirmationStatus == 'Pending Confirmation' &&
             p.taggedConfirmationIds is list &&
             p.taggedConfirmationIds.size() >= 1 &&
             !(uid in p.taggedConfirmationIds)
@@ -293,6 +293,7 @@ service cloud.firestore {
       return oldP.confirmationStatus == 'Pending Confirmation' &&
         uid in oldP.taggedConfirmationIds &&
         uid != oldP.fromUid &&
+        (oldP.fromUid != oldP.toUid || uid != oldP.toUid) &&
         newP.diff(oldP).affectedKeys().hasOnly(['confirmedByUids', 'deniedByUids', 'confirmationStatus', 'authenticatedAt', 'claimableAfter', 'claimableAfterTs']) &&
         confirmDeltaOk &&
         statusOk &&
@@ -440,7 +441,7 @@ service cloud.firestore {
             (
               get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.fromUid != request.auth.uid ||
               (
-                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmationTargetType in ['doctor', 'beneficiary'] &&
+                get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmedByUids.size() >= 1 &&
                 get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmedByUids.size() > get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.deniedByUids.size() &&
                 !(request.auth.uid in get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.confirmedByUids)
               )

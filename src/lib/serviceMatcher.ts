@@ -1305,14 +1305,31 @@ export function evaluateRecognitionAntiCheat(params: {
     peaceCandidates,
   } = params;
 
-  const isHelpSelf =
+  let taggedUids = [...confirmationRes.targetUids].filter((uid) => uid !== fromUser.uid);
+  const hasIndependentTag = taggedUids.length >= 1;
+  const isSelfProvidedWithTag =
     fromUser.uid === toUser.uid &&
-    (confirmationRes.noConfirmationNeeded || confirmationRes.targetType === 'doctor');
+    (confirmationRes.noConfirmationNeeded || confirmationRes.targetType === 'doctor' || hasIndependentTag);
 
-  if (fromUser.uid === toUser.uid && !isHelpSelf) {
+  if (fromUser.uid === toUser.uid && !isSelfProvidedWithTag) {
     return {
       allowed: false,
-      blockReason: 'Anti-Cheat: You cannot submit a Karam-earning Service Log for yourself.',
+      blockReason:
+        'Select/tag at least 1 independent verifier (Person, Area Leader, Entity, Family, or Doctor) to verify or deny this service.',
+      karamVal: 0,
+      taggedUids: [],
+      taggedLabels: [],
+      notifyUids: [],
+      minConfirmationsRequired: 1,
+      hold24Hours: false,
+    };
+  }
+
+  if (!confirmationRes.noConfirmationNeeded && !hasIndependentTag) {
+    return {
+      allowed: false,
+      blockReason:
+        'At least 1 independent verifier must be tagged to confirm or deny this service.',
       karamVal: 0,
       taggedUids: [],
       taggedLabels: [],
@@ -1366,7 +1383,7 @@ export function evaluateRecognitionAntiCheat(params: {
     }
   }
 
-  let taggedUids = [...confirmationRes.targetUids].filter((uid) => uid !== fromUser.uid);
+  taggedUids = Array.from(new Set(taggedUids));
   const taggedLabels = [...confirmationRes.targetLabels];
   let minConfirmationsRequired = confirmationRes.minConfirmationsRequired || (confirmationRes.majorityRequired ? Math.floor(Math.max(1, taggedUids.length) / 2) + 1 : 1);
   const flagReasons: string[] = [];
@@ -1376,17 +1393,20 @@ export function evaluateRecognitionAntiCheat(params: {
   const fromAgeDays = (Date.now() - new Date(fromUser.createdAt || Date.now()).getTime()) / 86400000;
   const toAgeDays = (Date.now() - new Date(toUser.createdAt || Date.now()).getTime()) / 86400000;
 
-  const recentPairLogs = recognitions.filter(
-    (r) =>
-      !r.isMock &&
-      new Date(r.createdAt).getTime() >= sevenDaysAgo &&
-      r.confirmationStatus !== 'Denied' &&
-      ((r.fromUid === fromUser.uid && r.toUid === toUser.uid) ||
-        (r.fromUid === toUser.uid && r.toUid === fromUser.uid))
-  ).length;
+  const recentPairLogs =
+    fromUser.uid !== toUser.uid
+      ? recognitions.filter(
+          (r) =>
+            !r.isMock &&
+            new Date(r.createdAt).getTime() >= sevenDaysAgo &&
+            r.confirmationStatus !== 'Denied' &&
+            ((r.fromUid === fromUser.uid && r.toUid === toUser.uid) ||
+              (r.fromUid === toUser.uid && r.toUid === fromUser.uid))
+        ).length
+      : 0;
 
   const isNewAccountPair = !fromUser.isVerified && (fromAgeDays < 7 || toAgeDays < 7);
-  const isRepeatPair = recentPairLogs >= 2;
+  const isRepeatPair = fromUser.uid !== toUser.uid && recentPairLogs >= 2;
   const isHighValue = rawKaram >= 15;
 
   const isLeaderOnlyTarget =
@@ -1433,10 +1453,10 @@ export function applyConfirmationVote(
   decision: 'confirm' | 'deny'
 ): RecognitionRecord {
   if (record.noConfirmationNeeded) return record;
-  // Independent voters only (never the person being credited if self-submitted, or submitter on third-party log)
-  const isBeneficiaryWorkLog = record.confirmationTargetType === 'beneficiary';
-  if (!isBeneficiaryWorkLog && voterUid === record.fromUid) return record;
-  if (isBeneficiaryWorkLog && (voterUid === record.fromUid || voterUid === record.toUid)) return record;
+  // Independent voters only (never the submitter, and when self-submitted never the provider/recipient)
+  const isSelfOrBeneficiaryLog = record.fromUid === record.toUid || record.confirmationTargetType === 'beneficiary';
+  if (!isSelfOrBeneficiaryLog && voterUid === record.fromUid) return record;
+  if (isSelfOrBeneficiaryLog && (voterUid === record.fromUid || voterUid === record.toUid)) return record;
   if (record.confirmationStatus === 'Authenticated' || record.confirmationStatus === 'Denied') {
     return record;
   }

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
 import {
   Timestamp,
@@ -291,6 +291,8 @@ interface AkrmnaContextValue {
     calculatedAvailabilityScore?: number;
     completionNote?: string;
   }) => Promise<RecognitionRecord | null>;
+  unverifiedKaram: number;
+  verifiedUnclaimedKaram: number;
   voteServiceRecognition: (recId: string, decision: 'confirm' | 'deny') => Promise<boolean>;
   claimVerifiedKaram: (recId: string) => Promise<boolean>;
   reconcilePendingKaram: () => Promise<number>;
@@ -2605,17 +2607,37 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const isTreasuryFee = TREASURY_FEE_TYPES.has(type);
       const currentSpendable = Number(actor.balanceKaram || 0);
       const currentTrial = Number(actor.lockedTrialKaram || 0);
+      const unverifiedBal = Number(
+        recognitionsRef.current
+          .filter(
+            (r) =>
+              !r.isMock &&
+              r.toUid === actor.uid &&
+              !r.recipientCredited &&
+              r.confirmationStatus === 'Pending Confirmation' &&
+              r.karamGenerated > 0
+          )
+          .reduce((sum, r) => sum + Number(r.karamGenerated || 0), 0)
+          .toFixed(2)
+      );
 
       if (isTreasuryFee) {
         if (currentSpendable + currentTrial < totalOut) {
-          showToast(`Insufficient Balance + Trial Credits (need ${totalOut} K).`, 'error');
+          showToast(
+            unverifiedBal > 0
+              ? `Insufficient Verified Balance + Trial Credits (need ${totalOut} K). Your ${unverifiedBal} K in Unverified Karam cannot be dealt until verified.`
+              : `Insufficient Balance + Trial Credits (need ${totalOut} K).`,
+            'error'
+          );
           return false;
         }
       } else if (currentSpendable < totalOut) {
         showToast(
-          currentTrial > 0
-            ? `Need ${totalOut} Spendable Karam (your ${currentTrial} Locked Trial Credits can only pay platform fees).`
-            : `Insufficient Spendable Karam balance (need ${totalOut} Karam).`,
+          unverifiedBal > 0
+            ? `Need ${totalOut} Verified Spendable Karam. Your ${unverifiedBal} K in Unverified Karam cannot be dealt with until tagged verifier(s) confirm it.`
+            : currentTrial > 0
+              ? `Need ${totalOut} Spendable Karam (your ${currentTrial} Locked Trial Credits can only pay platform fees).`
+              : `Insufficient Spendable Karam balance (need ${totalOut} Karam).`,
           'error'
         );
         return false;
@@ -2812,7 +2834,25 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (input.side === 'sell' && activeUser.balanceKaram < amount) {
-        showToast(`Insufficient Karam balance to escrow ${amount} Karam for a Sell order.`, 'error');
+        const unverifiedBal = Number(
+          recognitionsRef.current
+            .filter(
+              (r) =>
+                !r.isMock &&
+                r.toUid === activeUser.uid &&
+                !r.recipientCredited &&
+                r.confirmationStatus === 'Pending Confirmation' &&
+                r.karamGenerated > 0
+            )
+            .reduce((sum, r) => sum + Number(r.karamGenerated || 0), 0)
+            .toFixed(2)
+        );
+        showToast(
+          unverifiedBal > 0
+            ? `Insufficient Verified Karam to sell (${amount} K needed). Your ${unverifiedBal} K in Unverified Karam cannot be dealt until verified.`
+            : `Insufficient Karam balance to escrow ${amount} Karam for a Sell order.`,
+          'error'
+        );
         return null;
       }
 
@@ -2914,7 +2954,25 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nowIso = new Date().toISOString();
       const actorIsSeller = order.side === 'buy';
       if (actorIsSeller && actor.balanceKaram < order.karamAmount) {
-        showToast(`You need ${order.karamAmount} Karam in balance to fulfill this Buy request.`, 'error');
+        const unverifiedBal = Number(
+          recognitionsRef.current
+            .filter(
+              (r) =>
+                !r.isMock &&
+                r.toUid === actor.uid &&
+                !r.recipientCredited &&
+                r.confirmationStatus === 'Pending Confirmation' &&
+                r.karamGenerated > 0
+            )
+            .reduce((sum, r) => sum + Number(r.karamGenerated || 0), 0)
+            .toFixed(2)
+        );
+        showToast(
+          unverifiedBal > 0
+            ? `Need ${order.karamAmount} Verified Karam to deal. Your ${unverifiedBal} K in Unverified Karam cannot be dealt until verified.`
+            : `You need ${order.karamAmount} Karam in balance to fulfill this Buy request.`,
+          'error'
+        );
         return false;
       }
 
@@ -3309,7 +3367,25 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const totalPaid = Number((price + feeKaram).toFixed(2));
 
       if (buyer.balanceKaram < totalPaid) {
-        showToast(`Insufficient Karam balance (need ${totalPaid} Karam including tech fee).`, 'error');
+        const unverifiedBal = Number(
+          recognitionsRef.current
+            .filter(
+              (r) =>
+                !r.isMock &&
+                r.toUid === buyer.uid &&
+                !r.recipientCredited &&
+                r.confirmationStatus === 'Pending Confirmation' &&
+                r.karamGenerated > 0
+            )
+            .reduce((sum, r) => sum + Number(r.karamGenerated || 0), 0)
+            .toFixed(2)
+        );
+        showToast(
+          unverifiedBal > 0
+            ? `Insufficient Verified Karam (need ${totalPaid} K). Your ${unverifiedBal} K in Unverified Karam cannot be dealt until verified.`
+            : `Insufficient Karam balance (need ${totalPaid} Karam including tech fee).`,
+          'error'
+        );
         return null;
       }
 
@@ -3827,8 +3903,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const rec = recognitionsRef.current.find((r) => r.id === recId);
       if (!rec) return false;
       if (rec.noConfirmationNeeded) return false;
-      const isBeneficiaryWorkLog = rec.confirmationTargetType === 'beneficiary';
-      if ((!isBeneficiaryWorkLog && rec.fromUid === fb.uid) || (isBeneficiaryWorkLog && (rec.fromUid === fb.uid || rec.toUid === fb.uid))) {
+      const isSelfOrBeneficiaryLog = rec.fromUid === rec.toUid || rec.confirmationTargetType === 'beneficiary';
+      if ((!isSelfOrBeneficiaryLog && rec.fromUid === fb.uid) || (isSelfOrBeneficiaryLog && (rec.fromUid === fb.uid || rec.toUid === fb.uid))) {
         showToast('Security Policy: You cannot vote on your own service log.', 'error');
         return false;
       }
@@ -4626,6 +4702,46 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Global Akrmna mock users and dataset restored.', 'success');
   }, [showToast]);
 
+  const unverifiedKaram = useMemo(
+    () =>
+      isSignedIn
+        ? Number(
+            recognitions
+              .filter(
+                (r) =>
+                  !r.isMock &&
+                  r.toUid === currentUser.uid &&
+                  !r.recipientCredited &&
+                  r.confirmationStatus === 'Pending Confirmation' &&
+                  r.karamGenerated > 0
+              )
+              .reduce((sum, r) => sum + Number(r.karamGenerated || 0), 0)
+              .toFixed(2)
+          )
+        : 0,
+    [currentUser.uid, isSignedIn, recognitions]
+  );
+
+  const verifiedUnclaimedKaram = useMemo(
+    () =>
+      isSignedIn
+        ? Number(
+            recognitions
+              .filter(
+                (r) =>
+                  !r.isMock &&
+                  r.toUid === currentUser.uid &&
+                  !r.recipientCredited &&
+                  r.confirmationStatus === 'Authenticated' &&
+                  r.karamGenerated > 0
+              )
+              .reduce((sum, r) => sum + Number(r.karamGenerated || 0), 0)
+              .toFixed(2)
+          )
+        : 0,
+    [currentUser.uid, isSignedIn, recognitions]
+  );
+
   return (
     <AkrmnaContext.Provider
       value={{
@@ -4751,6 +4867,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         creditKaramReward,
         logActiveWorkHours,
         completeActiveWorkAndTagBeneficiaries,
+        unverifiedKaram,
+        verifiedUnclaimedKaram,
         voteServiceRecognition,
         claimVerifiedKaram,
         reconcilePendingKaram,

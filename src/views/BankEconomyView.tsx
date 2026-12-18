@@ -67,6 +67,8 @@ export const BankEconomyView: React.FC = () => {
     peaceCandidates,
     peaceTasks,
     notifyTaggedUsers,
+    unverifiedKaram,
+    verifiedUnclaimedKaram,
     voteServiceRecognition,
     claimVerifiedKaram,
     reconcilePendingKaram,
@@ -116,7 +118,7 @@ export const BankEconomyView: React.FC = () => {
   const [selectedFamilyGroup, setSelectedFamilyGroup] = useState(currentUser.familyGroup || '');
   const [selectedDoctorUid, setSelectedDoctorUid] = useState(doctorProfiles[0]?.doctorUid || '');
   const [extraSynonyms, setExtraSynonyms] = useState<string[]>([]);
-  const [calcTargetUin, setCalcTargetUin] = useState(firstOtherUser?.uin || '');
+  const [calcTargetUin, setCalcTargetUin] = useState('');
   const [calcComment, setCalcComment] = useState('Verified 3-word service log & appreciation contribution.');
 
   // Batch creator
@@ -250,9 +252,12 @@ export const BankEconomyView: React.FC = () => {
       showToast('Use 3 words: <Scope: Global/Country/City/District/House> <One-Word Industry> <Action>.', 'error');
       return;
     }
-    const target = users.find((u) => u.uin.toUpperCase() === calcTargetUin.trim().toUpperCase());
+    const trimmedTargetUin = calcTargetUin.trim().toUpperCase();
+    const target = trimmedTargetUin
+      ? users.find((u) => u.uin.toUpperCase() === trimmedTargetUin)
+      : currentUser;
     if (!target) {
-      showToast('Target UIN not found.', 'error');
+      showToast('Target UIN not found. Leave Target UIN blank to log your own provided service with tag verification.', 'error');
       return;
     }
     const availMatch = computeAvailabilityMatch({
@@ -376,7 +381,7 @@ export const BankEconomyView: React.FC = () => {
     showToast(
       confirmRes.noConfirmationNeeded
         ? 'Work help request broadcast to city entities.'
-        : `Submitted Service Log (${finalKaram} K) for Pending Confirmation.`,
+        : `Submitted Service Log (+${finalKaram} K in Unverified Karam) — can't deal with it until tagged verifier confirms.`,
       'success'
     );
   };
@@ -538,22 +543,34 @@ export const BankEconomyView: React.FC = () => {
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="ak-gold-container rounded-2xl p-4">
-          <p className="text-xs uppercase tracking-wider opacity-70">Spendable Balance</p>
+          <p className="text-xs uppercase tracking-wider opacity-70">Verified Spendable Balance</p>
           <p className="text-3xl font-bold font-mono-num mt-1">{currentUser.balanceKaram.toLocaleString()} K</p>
           <p className="text-xs font-mono-num opacity-75 mt-1">${usdVal} USD · {sarVal} SAR</p>
-          <div className="flex flex-wrap items-center justify-between gap-2 mt-2 pt-2 border-t border-[#C5A059]/40">
-            <span className="text-[11px] font-mono-num opacity-80">
-              Locked Trial: <strong>{(currentUser.lockedTrialKaram || 0).toLocaleString()} K</strong> (Fees Only)
-            </span>
-            {isSignedIn && (
-              <button
-                type="button"
-                onClick={() => void reconcilePendingKaram()}
-                className="px-2 py-1 rounded-md ak-gold-btn text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" /> Sync &amp; Claim Payouts
-              </button>
-            )}
+          <div className="mt-2 pt-2 border-t border-[#C5A059]/40 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num">
+              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-950 dark:text-amber-200 font-semibold">
+                Unverified: {unverifiedKaram.toLocaleString()} K (Can&apos;t Deal Until Verified)
+              </span>
+              {verifiedUnclaimedKaram > 0 && (
+                <span className="px-2 py-0.5 rounded bg-emerald-600/20 text-emerald-900 dark:text-emerald-200 font-semibold">
+                  Verified Ready: {verifiedUnclaimedKaram.toLocaleString()} K
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-mono-num opacity-80">
+                Locked Trial: <strong>{(currentUser.lockedTrialKaram || 0).toLocaleString()} K</strong> (Fees Only)
+              </span>
+              {isSignedIn && (
+                <button
+                  type="button"
+                  onClick={() => void reconcilePendingKaram()}
+                  className="px-2 py-1 rounded-md ak-gold-btn text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" /> Sync &amp; Claim Payouts
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -650,12 +667,13 @@ export const BankEconomyView: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                   <input
                     type="text"
                     value={calcTargetUin}
                     onChange={(e) => setCalcTargetUin(e.target.value)}
-                    placeholder="UIN-2"
+                    placeholder="Optional Target UIN (blank = your service)"
+                    title="Leave blank to provide a service yourself using only the tagged verifier"
                     className="px-2.5 py-2 rounded-lg bg-white/90 text-[#1A1610] border border-[#C5A059] text-xs font-mono-num"
                   />
                   <input
@@ -663,16 +681,19 @@ export const BankEconomyView: React.FC = () => {
                     value={calcComment}
                     onChange={(e) => setCalcComment(e.target.value)}
                     placeholder="Service log note"
-                    className="col-span-2 px-2.5 py-2 rounded-lg bg-white/90 text-[#1A1610] border border-[#C5A059] text-xs"
+                    className="sm:col-span-2 px-2.5 py-2 rounded-lg bg-white/90 text-[#1A1610] border border-[#C5A059] text-xs"
                   />
                 </div>
+                <p className="text-[11px] opacity-80">
+                  Target UID/UIN is optional — only the tagged verifier is needed to verify or deny. Earned Karam stays in <strong>Unverified Karam</strong> (cannot deal with it) until verified.
+                </p>
 
                 <button
                   type="button"
                   onClick={() => void handleMintRecognition()}
                   className="w-full ak-gold-btn py-2.5 rounded-lg text-sm cursor-pointer flex items-center justify-center gap-2"
                 >
-                  <ArrowUpRight className="w-4 h-4" /> Submit Service Log for Confirmation
+                  <ArrowUpRight className="w-4 h-4" /> Submit Service Log (Tag Verifies)
                 </button>
               </div>
             </div>
@@ -753,7 +774,10 @@ export const BankEconomyView: React.FC = () => {
                                     : 'bg-amber-500/15 text-amber-600'
                             }`}
                           >
-                            {r.confirmationStatus || 'Authenticated'} · +{r.karamGenerated} K
+                            {r.confirmationStatus === 'Pending Confirmation'
+                              ? 'Unverified (Pending Tag) — Can\'t Deal'
+                              : r.confirmationStatus || 'Authenticated'}{' '}
+                            · +{r.karamGenerated} K
                           </span>
                         </div>
                         <p className="opacity-85">{r.comment}</p>

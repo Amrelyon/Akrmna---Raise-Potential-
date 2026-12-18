@@ -91,6 +91,8 @@ export const ProfileModal: React.FC = () => {
     peaceTasks,
     notifyTaggedUsers,
     payKaram,
+    unverifiedKaram,
+    verifiedUnclaimedKaram,
     voteServiceRecognition,
     claimVerifiedKaram,
     submitReport,
@@ -317,7 +319,7 @@ export const ProfileModal: React.FC = () => {
       associations,
       doctorProfiles,
       peaceCandidates,
-      selectedPersonUid: selectedPersonUid || user.uid,
+      selectedPersonUid: selectedPersonUid || (isSelf ? users.find((u) => u.uid !== currentUser.uid)?.uid : user.uid),
       selectedEntityId,
       selectedFamilyGroup,
       selectedDoctorUid,
@@ -407,7 +409,7 @@ export const ProfileModal: React.FC = () => {
       confirmRes.noConfirmationNeeded
         ? 'Work help request broadcast to area entities.'
         : karamVal > 0
-          ? `Service Log posted for Pending Confirmation (${karamVal} K escrowed until confirmed).`
+          ? `Service Log posted (+${karamVal} K in Unverified Karam) — can't deal until tagged verifier confirms.`
           : 'Recognition feedback posted for confirmation.',
       'success'
     );
@@ -650,10 +652,20 @@ export const ProfileModal: React.FC = () => {
                     {Object.values(user.masteryHours).reduce((a, b) => a + b, 0).toLocaleString()} h
                   </div>
                   {isSelf && (
-                    <div className="text-[11px] font-mono-num ak-container-muted pt-1">
-                      Spendable: <strong>{user.balanceKaram.toLocaleString()} K</strong>
+                    <div className="text-[11px] font-mono-num ak-container-muted pt-1 space-y-0.5">
+                      <div>
+                        Verified Spendable: <strong>{user.balanceKaram.toLocaleString()} K</strong>
+                      </div>
+                      <div className="text-amber-700 dark:text-amber-300 font-semibold">
+                        Unverified: <strong>{unverifiedKaram.toLocaleString()} K</strong> (Can&apos;t Deal Until Verified)
+                      </div>
+                      {verifiedUnclaimedKaram > 0 && (
+                        <div className="text-emerald-700 dark:text-emerald-300 font-semibold">
+                          Verified Ready to Claim: <strong>{verifiedUnclaimedKaram.toLocaleString()} K</strong>
+                        </div>
+                      )}
                       {(user.lockedTrialKaram || 0) > 0 && (
-                        <span> · Trial (Fees Only): <strong>{user.lockedTrialKaram} K</strong></span>
+                        <div>Trial (Fees Only): <strong>{user.lockedTrialKaram} K</strong></div>
                       )}
                     </div>
                   )}
@@ -1330,9 +1342,13 @@ export const ProfileModal: React.FC = () => {
                     Sign in to Participate
                   </button>
                 </div>
-              ) : !isSelf ? (
+              ) : (
                 <form onSubmit={handleSubmitRecognition} className="ak-gold-container-soft rounded-xl p-4 space-y-3">
-                  <h4 className="text-sm font-semibold">Recognize {user.displayName} (Calculates Karam Value)</h4>
+                  <h4 className="text-sm font-semibold">
+                    {isSelf
+                      ? 'Provide Service Log (No Target UID Needed — Only Tag Verifies or Denies into Spendable Karam)'
+                      : `Recognize ${user.displayName} (Calculates Karam Value)`}
+                  </h4>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -1380,7 +1396,7 @@ export const ProfileModal: React.FC = () => {
                     onAvailabilityChange={setAvailability}
                     appreciation={appreciation}
                     onAppreciationChange={setAppreciation}
-                    selectedPersonUid={selectedPersonUid || user.uid}
+                    selectedPersonUid={selectedPersonUid || (isSelf ? users.find((u) => u.uid !== currentUser.uid)?.uid || '' : user.uid)}
                     onSelectedPersonUidChange={setSelectedPersonUid}
                     selectedEntityId={selectedEntityId}
                     onSelectedEntityIdChange={setSelectedEntityId}
@@ -1410,7 +1426,7 @@ export const ProfileModal: React.FC = () => {
                     </button>
                   </div>
                 </form>
-              ) : null}
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
@@ -1461,7 +1477,9 @@ export const ProfileModal: React.FC = () => {
                                         : 'bg-amber-500/15 text-amber-600'
                                 }`}
                               >
-                                {r.confirmationStatus}
+                                {r.confirmationStatus === 'Pending Confirmation'
+                                  ? 'Unverified (Pending Tag) — Can\'t Deal'
+                                  : r.confirmationStatus}
                               </span>
                             )}
                             {r.availabilityOverrideRequested && (

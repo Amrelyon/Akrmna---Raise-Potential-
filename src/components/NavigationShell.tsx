@@ -67,6 +67,7 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
     logoutUser,
     openProfileModal,
     triggerEmergencySos,
+    unverifiedKaram,
   } = useAkrmna();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -270,6 +271,11 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
                   {showBalanceInline && (
                     <span className="text-[11px] font-mono-num text-[#B89246] font-semibold whitespace-nowrap">
                       {currentUser.balanceKaram.toFixed(0)}K
+                      {unverifiedKaram > 0 && (
+                        <span className="text-amber-600 ml-1" title="Unverified Karam (Cannot deal until verified)">
+                          (+{unverifiedKaram.toFixed(0)} Unv)
+                        </span>
+                      )}
                     </span>
                   )}
                 </button>
@@ -404,7 +410,8 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
                     <div className="min-w-0">
                       <div className="font-semibold truncate">{currentUser.displayName}</div>
                       <div className="font-mono-num text-[11px] text-[#B89246]">
-                        {currentUser.uin} · {currentUser.balanceKaram.toFixed(2)} Karam
+                        {currentUser.uin} · {currentUser.balanceKaram.toFixed(2)} Verified K
+                        {unverifiedKaram > 0 ? ` · ${unverifiedKaram.toFixed(2)} Unverified K` : ''}
                       </div>
                     </div>
                     {!showSignOutInline && (
