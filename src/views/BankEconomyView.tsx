@@ -139,7 +139,7 @@ export const BankEconomyView: React.FC = () => {
   const [ledgerMonth, setLedgerMonth] = useState<string>('all');
 
   // Widget preview
-  const [widgetReceiver, setWidgetReceiver] = useState(firstOtherUser?.uin || currentUser.uin || '');
+  const [widgetReceiver, setWidgetReceiver] = useState('');
   const [widgetAmount, setWidgetAmount] = useState(12);
   const [widgetRef, setWidgetRef] = useState('External Store Order #409');
   const [widgetModalOpen, setWidgetModalOpen] = useState(false);
@@ -479,10 +479,10 @@ export const BankEconomyView: React.FC = () => {
 <script src="${window.location.origin}/api/widget/sdk.js"></script>
 <script>
   const akPay = new AkrmnaBankWidget({
-    receiverUin: '${widgetReceiver || 'UIN-MERCHANT'}',
+    ${widgetReceiver.trim() ? `receiverUin: '${widgetReceiver.trim().replace(/'/g, "\\'")}', // locked to this merchant UIN` : `// receiverUin: 'UIN-MERCHANT', // omit to leave receiver open for the payer`}
     amountKaram: ${Number(widgetAmount) || 0},
     reference: '${widgetRef.replace(/'/g, "\\'")}',
-    onConfirmed: (res) => console.log('Confirmed Karam Tx:', res.confirmationId, res.senderUin),
+    onConfirmed: (res) => console.log('Confirmed Karam Tx:', res.confirmationId, res.senderUin, '->', res.receiverUin),
     onCancel: () => console.log('Checkout closed')
   });
   akPay.renderButton('#akrmna-pay-button');
@@ -1646,7 +1646,7 @@ export const BankEconomyView: React.FC = () => {
                   value={widgetReceiver}
                   onChange={(e) => setWidgetReceiver(e.target.value)}
                   className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-[#1A1610] text-xs font-mono-num"
-                  placeholder="Merchant UIN"
+                  placeholder="Receiver UIN (blank = open)"
                 />
                 <input
                   type="number"

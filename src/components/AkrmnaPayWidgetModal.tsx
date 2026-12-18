@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Lock,
   LogIn,
   RefreshCw,
   ShieldCheck,
@@ -74,11 +75,14 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
 
   const [signingIn, setSigningIn] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [manualReceiverUin, setManualReceiverUin] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<WidgetConfirmationResult | null>(null);
 
   const safeParentOrigin = useMemo(() => getSafeOrigin(parentOrigin), [parentOrigin]);
-  const cleanReceiverUin = receiverUin.trim();
+  const lockedReceiverUin = receiverUin.trim();
+  const isReceiverLocked = lockedReceiverUin.length > 0;
+  const cleanReceiverUin = isReceiverLocked ? lockedReceiverUin : manualReceiverUin.trim();
   const cleanAmount = Number.isFinite(Number(amountKaram)) ? Number(Number(amountKaram).toFixed(2)) : 0;
   const cleanFee = Number(((cleanAmount * feePct) / 100).toFixed(2));
   const totalRequired = Number((cleanAmount + cleanFee).toFixed(2));
@@ -111,6 +115,7 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
     if (processing) return;
     setErrorMsg(null);
     setReceipt(null);
+    setManualReceiverUin('');
     notifyParent('akrmna-payment-closed');
     onClose();
   };
@@ -140,7 +145,7 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
       return;
     }
     if (isInvalidOrder) {
-      setErrorMsg('Invalid merchant UIN or Karam payment amount.');
+      setErrorMsg('Enter a valid receiver UIN and Karam payment amount.');
       return;
     }
     if (isSelfPayment) {
@@ -236,13 +241,46 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
       <div className="p-5 space-y-4">
         {/* Order Summary */}
         <div className="rounded-xl bg-white border border-[#C5A059]/60 p-3.5 space-y-2 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[#6E5C38] font-medium">Merchant UIN</span>
-            <span className="font-mono-num font-bold text-[#1A1610]">
-              {cleanReceiverUin || 'Not specified'}
-              {merchantUser ? ` · ${merchantUser.displayName}` : ''}
-            </span>
-          </div>
+          {isReceiverLocked ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#6E5C38] font-medium inline-flex items-center gap-1">
+                <Lock className="w-3 h-3 text-[#9C7A35]" /> Receiver UIN (Locked)
+              </span>
+              <span className="font-mono-num font-bold text-[#1A1610]">
+                {cleanReceiverUin}
+                {merchantUser ? ` · ${merchantUser.displayName}` : ''}
+              </span>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <label className="text-[#6E5C38] font-medium block">
+                Receiver UIN (Open — Enter Recipient UIN)
+              </label>
+              <input
+                type="text"
+                list="akrmna-widget-receiver-uins"
+                value={manualReceiverUin}
+                disabled={processing || Boolean(receipt)}
+                onChange={(e) => setManualReceiverUin(e.target.value)}
+                placeholder="e.g. UIN-2"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-[#FFFDFA] text-[#1A1610] text-xs font-mono-num disabled:opacity-60"
+              />
+              <datalist id="akrmna-widget-receiver-uins">
+                {users
+                  .filter((u) => (!isSignedIn || u.uid !== currentUser.uid) && !u.isBlocked && u.uin)
+                  .map((u) => (
+                    <option key={u.uid} value={u.uin}>
+                      {u.displayName} ({u.uin})
+                    </option>
+                  ))}
+              </datalist>
+              {merchantUser && (
+                <p className="text-[11px] text-emerald-700 font-medium">
+                  Recipient: {merchantUser.displayName} ({merchantUser.uin})
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2">
             <span className="text-[#6E5C38] font-medium">Order Reference</span>
             <span className="font-medium truncate max-w-[200px]">{cleanReference}</span>
@@ -356,9 +394,12 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
                 <div className="min-w-0">
                   <p className="font-bold truncate">{currentUser.displayName}</p>
                   <p className="text-[11px] text-neutral-500 truncate">{currentUser.email}</p>
+                  <p className="text-[10px] text-[#7A5B1F] font-medium inline-flex items-center gap-1 mt-0.5">
+                    <Lock className="w-2.5 h-2.5" /> Sender UIN locked to signed-in Google account
+                  </p>
                 </div>
-                <span className="px-2.5 py-1 rounded-lg bg-[#F5ECDA] border border-[#C5A059] font-mono-num font-bold text-[#7A5B1F] shrink-0">
-                  {currentUser.uin}
+                <span className="px-2.5 py-1 rounded-lg bg-[#F5ECDA] border border-[#C5A059] font-mono-num font-bold text-[#7A5B1F] shrink-0 inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3" /> {currentUser.uin}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
@@ -388,9 +429,9 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
                 <span>
                   {errorMsg ||
                     (isInvalidOrder
-                      ? 'Enter a valid merchant UIN and a positive Karam amount.'
+                      ? 'Enter a valid receiver UIN and a positive Karam amount.'
                       : isSelfPayment
-                        ? 'Your signed-in UIN matches the merchant UIN. Switch account or update the merchant UIN.'
+                        ? 'Your signed-in sender UIN matches the receiver UIN. Enter a different receiver UIN or switch account.'
                         : `Insufficient Verified Spendable Balance (need ${totalRequired.toFixed(2)} K).`)}
                 </span>
               </div>
