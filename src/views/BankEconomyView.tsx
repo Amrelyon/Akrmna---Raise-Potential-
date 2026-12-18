@@ -40,6 +40,7 @@ import {
   parseThreeWords,
   resolveAppreciationConfirmation,
 } from '../lib/serviceMatcher';
+import { authFetch } from '../lib/firebase';
 import type { AreaScope, SavedBatchPayment, WealthSuccessor } from '../types/akrmna';
 
 type BankTab = 'overview' | 'p2p' | 'transfer' | 'basket' | 'widget' | 'ledger' | 'successors';
@@ -425,7 +426,7 @@ export const BankEconomyView: React.FC = () => {
   const handleWidgetTestPay = async () => {
     if (!requireAuth('test widget payments')) return;
     try {
-      const res = await fetch('/api/widget/pay', {
+      const res = await authFetch('/api/widget/pay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -437,7 +438,7 @@ export const BankEconomyView: React.FC = () => {
       });
       const data = await res.json();
       setWidgetResponse(JSON.stringify(data, null, 2));
-      if (data.ok) {
+      if (res.ok && data.ok) {
         await payKaram({
           toUin: widgetReceiver,
           amountKaram: Number(widgetAmount),

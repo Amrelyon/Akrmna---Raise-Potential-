@@ -915,14 +915,15 @@ app.get('/api/widget/sdk.js', (_req, res) => {
   `);
 });
 
-// Akrmna Bank General Widget Listener & Confirmation endpoint
-app.post('/api/widget/pay', widgetRateLimiter, (req, res) => {
+// Akrmna Bank General Widget Listener & Confirmation endpoint (requires Firebase Auth token & UIN verification)
+app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, async (req: AuthedRequest, res) => {
   const { senderUin, receiverUin, amountKaram, reference } = req.body as {
     senderUin?: string;
     receiverUin?: string;
     amountKaram?: number;
     reference?: string;
   };
+  const firebaseUser = req.firebaseUser!;
   if (
     typeof senderUin !== 'string' ||
     typeof receiverUin !== 'string' ||
@@ -938,11 +939,38 @@ app.post('/api/widget/pay', widgetRateLimiter, (req, res) => {
     res.status(400).json({ ok: false, error: 'Invalid UIN or Karam amount.' });
     return;
   }
+
+  // Look up user in Firestore or verify UIN
+  let verifiedSenderUin = senderUin.trim();
+  if (firebaseProjectId && adminApp) {
+    try {
+      const dbAdmin = await import('firebase-admin/firestore');
+      const firestoreAdmin = dbAdmin.getFirestore(adminApp);
+      const userPrivSnap = await firestoreAdmin.doc(`users_private/${firebaseUser.uid}`).get();
+      if (userPrivSnap.exists) {
+        const uData = userPrivSnap.data() as { uin?: string };
+        if (typeof uData.uin === 'string' && uData.uin.trim()) {
+          verifiedSenderUin = uData.uin.trim();
+        }
+      }
+    } catch (e) {
+      console.warn('Widget UIN verification lookup warning:', e);
+    }
+  }
+
+  if (verifiedSenderUin.toUpperCase() !== senderUin.trim().toUpperCase()) {
+    res.status(403).json({
+      ok: false,
+      error: `Sender UIN (${senderUin}) does not match your signed-in Akrmna UIN (${verifiedSenderUin}). Please sign in with the correct account.`,
+    });
+    return;
+  }
+
   const safeRef = typeof reference === 'string' ? reference.slice(0, 200) : 'Widget Payment';
   res.json({
     ok: true,
     confirmationId: `AKR-${Date.now()}`,
-    senderUin: senderUin.trim(),
+    senderUin: verifiedSenderUin,
     receiverUin: receiverUin.trim(),
     amountKaram,
     monthlyServiceFeeRate: 0.01,
