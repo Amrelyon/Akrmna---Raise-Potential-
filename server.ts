@@ -884,64 +884,182 @@ Produce a complete, production-ready Akrmna Universal Function package following
 });
 
 // Akrmna Bank Cross-Platform Widget JS SDK endpoint
-app.get('/api/widget/sdk.js', (_req, res) => {
+app.get('/api/widget/sdk.js', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');
+  const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'https';
+  const host = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() || req.get('host') || '';
+  const serverOrigin = host ? `${proto}://${host}` : '';
+  const safeDefaultOrigin = JSON.stringify(serverOrigin);
+
   res.type('application/javascript').send(`
 (function (global) {
-  function AkrmnaPayButton(config) {
-    this.config = config || {};
-  }
-  AkrmnaPayButton.prototype.pay = async function (payload) {
-    let token = '';
+  var detectedOrigin = ${safeDefaultOrigin};
+  try {
+    if (document.currentScript && document.currentScript.src) {
+      detectedOrigin = new URL(document.currentScript.src).origin;
+    }
+  } catch (e) {}
+
+  function normalizeOrigin(raw) {
     try {
-      if (global.firebase && global.firebase.auth && global.firebase.auth().currentUser) {
-        token = await global.firebase.auth().currentUser.getIdToken();
-      } else if (global.AkrmnaAuth && typeof global.AkrmnaAuth.getIdToken === 'function') {
-        token = await global.AkrmnaAuth.getIdToken();
-      }
+      var u = new URL(raw || detectedOrigin || global.location.origin);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      return u.origin;
     } catch (e) {
-      console.warn('AkrmnaPay token acquisition warning:', e);
+      return '';
     }
+  }
 
-    if (!token) {
-      const confirmed = window.confirm('You must be signed in with your Akrmna account to complete this Karam transaction. Open Akrmna sign-in?');
-      if (confirmed) {
-        window.open(window.location.origin + '/?action=signin', '_blank');
-      }
-      throw new Error('User not signed in to Akrmna. Please sign in to complete payment.');
-    }
+  function AkrmnaPayWidget(config) {
+    this.config = config || {};
+    this.origin = normalizeOrigin(this.config.origin || detectedOrigin);
+  }
 
-    const res = await fetch('/api/widget/pay', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + token
-      },
-      body: JSON.stringify({
-        senderUin: this.config.senderUin || payload.senderUin,
-        receiverUin: payload.receiverUin,
-        amountKaram: payload.amountKaram,
-        reference: payload.reference || 'External Integration',
-        callbackUrl: this.config.callbackUrl || ''
-      })
+  AkrmnaPayWidget.prototype.renderButton = function (target) {
+    var self = this;
+    var container = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!container) return null;
+
+    var amount = Number(this.config.amountKaram || 0);
+    var label = amount > 0
+      ? 'Pay ' + amount + ' Karam with Akrmna'
+      : 'Pay with Akrmna';
+
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    btn.style.cssText = [
+      'display:inline-flex',
+      'align-items:center',
+      'justify-content:center',
+      'gap:8px',
+      'padding:11px 18px',
+      'border-radius:10px',
+      'border:1px solid #96722D',
+      'background:linear-gradient(135deg,#D8B76F,#B89246)',
+      'color:#1A1610',
+      'font-family:system-ui,-apple-system,sans-serif',
+      'font-weight:700',
+      'font-size:14px',
+      'cursor:pointer',
+      'box-shadow:0 4px 14px rgba(150,114,45,0.28)'
+    ].join(';');
+
+    btn.addEventListener('click', function () {
+      self.open();
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || 'Payment transaction failed.');
+
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
     }
-    if (typeof this.config.onConfirmed === 'function') {
-      this.config.onConfirmed(data);
-    }
-    global.dispatchEvent(new CustomEvent('akrmna-payment-confirmed', { detail: data }));
-    return data;
+    container.appendChild(btn);
+    return btn;
   };
-  global.AkrmnaBankWidget = AkrmnaPayButton;
+
+  AkrmnaPayWidget.prototype.open = function (overrides) {
+    var self = this;
+    var opts = Object.assign({}, this.config, overrides || {});
+    var akOrigin = normalizeOrigin(opts.origin || this.origin);
+    var receiverUin = String(opts.receiverUin || '').trim();
+    var amountKaram = Number(opts.amountKaram || 0);
+    var reference = String(opts.reference || 'External Integration').slice(0, 200);
+
+    return new Promise(function (resolve) {
+      var existing = document.getElementById('akrmna-pay-overlay');
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+
+      var overlay = document.createElement('div');
+      overlay.id = 'akrmna-pay-overlay';
+      overlay.style.cssText = [
+        'position:fixed',
+        'inset:0',
+        'z-index:2147483646',
+        'background:rgba(15,12,8,0.72)',
+        'display:flex',
+        'align-items:center',
+        'justify-content:center',
+        'padding:16px'
+      ].join(';');
+
+      var frame = document.createElement('iframe');
+      var params = new URLSearchParams({
+        widgetCheckout: '1',
+        receiverUin: receiverUin,
+        amountKaram: String(amountKaram),
+        reference: reference,
+        origin: global.location.origin
+      });
+      frame.src = akOrigin + '/?' + params.toString();
+      frame.title = 'Akrmna Pay Checkout';
+      frame.allow = 'identity-credentials-get';
+      frame.style.cssText = [
+        'width:100%',
+        'max-width:460px',
+        'height:640px',
+        'max-height:92vh',
+        'border:1px solid #C5A059',
+        'border-radius:16px',
+        'background:#1A1610',
+        'box-shadow:0 24px 60px rgba(0,0,0,0.45)'
+      ].join(';');
+
+      function cleanup() {
+        global.removeEventListener('message', onMessage);
+        if (overlay.parentNode) {
+          overlay.parentNode.removeChild(overlay);
+        }
+      }
+
+      function onMessage(event) {
+        if (event.origin !== akOrigin || event.source !== frame.contentWindow) return;
+        var msg = event.data;
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'akrmna-payment-confirmed') {
+          var detail = msg.detail || {};
+          if (typeof opts.onConfirmed === 'function') {
+            opts.onConfirmed(detail);
+          }
+          global.dispatchEvent(new CustomEvent('akrmna-payment-confirmed', { detail: detail }));
+          cleanup();
+          resolve(detail);
+        } else if (msg.type === 'akrmna-payment-closed') {
+          if (typeof opts.onCancel === 'function') {
+            opts.onCancel();
+          }
+          cleanup();
+          resolve({ ok: false, canceled: true });
+        }
+      }
+
+      overlay.addEventListener('click', function (e) {
+        if (e.target === overlay) {
+          if (typeof opts.onCancel === 'function') {
+            opts.onCancel();
+          }
+          cleanup();
+          resolve({ ok: false, canceled: true });
+        }
+      });
+
+      global.addEventListener('message', onMessage);
+      overlay.appendChild(frame);
+      document.body.appendChild(overlay);
+    });
+  };
+
+  AkrmnaPayWidget.prototype.pay = function (payload) {
+    return this.open(payload);
+  };
+
+  global.AkrmnaBankWidget = AkrmnaPayWidget;
 })(typeof window !== 'undefined' ? window : globalThis);
   `);
 });
 
-// Akrmna Bank General Widget Listener & Confirmation endpoint (requires Firebase Auth token & UIN verification)
-app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, async (req: AuthedRequest, res) => {
+// Akrmna Bank Widget Authorization Receipt endpoint (verifies Firebase ID token; no Admin IAM required)
+app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, (req: AuthedRequest, res) => {
   const { senderUin, receiverUin, amountKaram, reference } = req.body as {
     senderUin?: string;
     receiverUin?: string;
@@ -954,50 +1072,40 @@ app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, async (req: 
     typeof receiverUin !== 'string' ||
     !senderUin.trim() ||
     !receiverUin.trim() ||
-    senderUin.length > 64 ||
-    receiverUin.length > 64 ||
+    senderUin.trim().length > 64 ||
+    receiverUin.trim().length > 64 ||
+    !/^[a-zA-Z0-9_-]+$/.test(senderUin.trim()) ||
+    !/^[a-zA-Z0-9_-]+$/.test(receiverUin.trim()) ||
     typeof amountKaram !== 'number' ||
     !Number.isFinite(amountKaram) ||
     amountKaram <= 0 ||
     amountKaram > 1_000_000
   ) {
-    res.status(400).json({ ok: false, error: 'Invalid UIN or Karam amount.' });
+    res.status(400).json({ ok: false, error: 'Invalid UIN format or Karam amount.' });
     return;
   }
 
-  // Look up user in Firestore or verify UIN
-  let verifiedSenderUin = senderUin.trim();
-  if (firebaseProjectId && adminApp) {
-    try {
-      const dbAdmin = await import('firebase-admin/firestore');
-      const firestoreAdmin = dbAdmin.getFirestore(adminApp);
-      const userPrivSnap = await firestoreAdmin.doc(`users_private/${firebaseUser.uid}`).get();
-      if (userPrivSnap.exists) {
-        const uData = userPrivSnap.data() as { uin?: string };
-        if (typeof uData.uin === 'string' && uData.uin.trim()) {
-          verifiedSenderUin = uData.uin.trim();
-        }
-      }
-    } catch (e) {
-      console.warn('Widget UIN verification lookup warning:', e);
-    }
-  }
-
-  if (verifiedSenderUin.toUpperCase() !== senderUin.trim().toUpperCase()) {
-    res.status(403).json({
-      ok: false,
-      error: `Sender UIN (${senderUin}) does not match your signed-in Akrmna UIN (${verifiedSenderUin}). Please sign in with the correct account.`,
-    });
+  const cleanSenderUin = senderUin.trim();
+  const cleanReceiverUin = receiverUin.trim();
+  if (cleanSenderUin.toUpperCase() === cleanReceiverUin.toUpperCase()) {
+    res.status(400).json({ ok: false, error: 'Cannot send an Akrmna Pay transaction to your own UIN.' });
     return;
   }
 
-  const safeRef = typeof reference === 'string' ? reference.slice(0, 200) : 'Widget Payment';
+  const cleanAmount = Number(amountKaram.toFixed(2));
+  const feeKaram = Number((cleanAmount * 0.01).toFixed(2));
+  const totalKaram = Number((cleanAmount + feeKaram).toFixed(2));
+  const safeRef = typeof reference === 'string' ? reference.trim().slice(0, 200) : 'Widget Payment';
+
   res.json({
     ok: true,
-    confirmationId: `AKR-${Date.now()}`,
-    senderUin: verifiedSenderUin,
-    receiverUin: receiverUin.trim(),
-    amountKaram,
+    confirmationId: `AKR-${Date.now()}-${firebaseUser.uid.slice(0, 6).toUpperCase()}`,
+    senderUid: firebaseUser.uid,
+    senderUin: cleanSenderUin,
+    receiverUin: cleanReceiverUin,
+    amountKaram: cleanAmount,
+    feeKaram,
+    totalKaram,
     monthlyServiceFeeRate: 0.01,
     reference: safeRef,
     confirmedAt: new Date().toISOString(),

@@ -3,6 +3,7 @@ import { AkrmnaProvider, useAkrmna } from './context/AkrmnaContext';
 import { NavigationShell } from './components/NavigationShell';
 import { ProfileModal } from './components/ProfileModal';
 import { EmergencyModal } from './components/EmergencyModal';
+import { AkrmnaPayWidgetModal } from './components/AkrmnaPayWidgetModal';
 import { FrontMapView } from './views/FrontMapView';
 import { NewsFeedView } from './views/NewsFeedView';
 import { ScheduleMasteryView } from './views/ScheduleMasteryView';
@@ -58,7 +59,63 @@ const AkrmnaWorkspace: React.FC = () => {
     authPromptReason,
     closeAuthPrompt,
     signInWithGoogle,
+    adminConfig,
   } = useAkrmna();
+
+  const [widgetCheckoutParams] = useState<{
+    receiverUin: string;
+    amountKaram: number;
+    reference: string;
+    parentOrigin?: string;
+  } | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('widgetCheckout') !== '1') return null;
+    return {
+      receiverUin: (params.get('receiverUin') || '').trim(),
+      amountKaram: Number(params.get('amountKaram') || 0),
+      reference: (params.get('reference') || 'External Integration').slice(0, 200),
+      parentOrigin: params.get('origin') || undefined,
+    };
+  });
+  const [widgetStandaloneOpen, setWidgetStandaloneOpen] = useState(Boolean(widgetCheckoutParams));
+
+  if (widgetCheckoutParams) {
+    return (
+      <>
+        <AkrmnaPayWidgetModal
+          open={widgetStandaloneOpen}
+          standalone
+          receiverUin={widgetCheckoutParams.receiverUin}
+          amountKaram={widgetCheckoutParams.amountKaram}
+          reference={widgetCheckoutParams.reference}
+          feePct={adminConfig.monthlyServiceFeePct || 1}
+          parentOrigin={widgetCheckoutParams.parentOrigin}
+          onClose={() => {
+            setWidgetStandaloneOpen(false);
+            if (window.parent === window) {
+              window.history.replaceState({}, '', window.location.pathname);
+              window.location.reload();
+            }
+          }}
+        />
+        {toast && (
+          <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 sm:max-w-sm pointer-events-none">
+            <div
+              className={`pointer-events-auto px-4 py-3 rounded-xl shadow-xl border text-xs font-medium ${
+                toast.kind === 'error'
+                  ? 'bg-red-950 text-red-100 border-red-500'
+                  : toast.kind === 'success'
+                    ? 'ak-gold-container border-[#C5A059] shadow-2xl'
+                    : 'bg-[var(--ak-surface)] text-[var(--ak-text)] border-[#C5A059]'
+              }`}
+            >
+              {toast.message}
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
 
   const renderSection = () => {
     switch (activeSection) {

@@ -40,7 +40,7 @@ import {
   parseThreeWords,
   resolveAppreciationConfirmation,
 } from '../lib/serviceMatcher';
-import { authFetch } from '../lib/firebase';
+import { AkrmnaPayWidgetModal } from '../components/AkrmnaPayWidgetModal';
 import type { AreaScope, SavedBatchPayment, WealthSuccessor } from '../types/akrmna';
 
 type BankTab = 'overview' | 'p2p' | 'transfer' | 'basket' | 'widget' | 'ledger' | 'successors';
@@ -142,6 +142,7 @@ export const BankEconomyView: React.FC = () => {
   const [widgetReceiver, setWidgetReceiver] = useState(firstOtherUser?.uin || currentUser.uin || '');
   const [widgetAmount, setWidgetAmount] = useState(12);
   const [widgetRef, setWidgetRef] = useState('External Store Order #409');
+  const [widgetModalOpen, setWidgetModalOpen] = useState(false);
   const [widgetResponse, setWidgetResponse] = useState<string | null>(null);
 
   // Successors
@@ -423,34 +424,9 @@ export const BankEconomyView: React.FC = () => {
     }
   };
 
-  const handleWidgetTestPay = async () => {
-    if (!requireAuth('test widget payments')) return;
-    try {
-      const res = await authFetch('/api/widget/pay', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          senderUin: currentUser.uin,
-          receiverUin: widgetReceiver,
-          amountKaram: Number(widgetAmount),
-          reference: widgetRef,
-        }),
-      });
-      const data = await res.json();
-      setWidgetResponse(JSON.stringify(data, null, 2));
-      if (res.ok && data.ok) {
-        await payKaram({
-          toUin: widgetReceiver,
-          amountKaram: Number(widgetAmount),
-          feeKaram: Number((Number(widgetAmount) * 0.01).toFixed(2)),
-          type: 'Transfer',
-          description: `External Widget: ${widgetRef}`,
-          scope: 'Global',
-        });
-      }
-    } catch (err) {
-      setWidgetResponse(err instanceof Error ? err.message : 'Widget call failed');
-    }
+  const handleWidgetOpenCheckout = () => {
+    setWidgetResponse(null);
+    setWidgetModalOpen(true);
   };
 
   const exportLedgerCsv = () => {
@@ -499,13 +475,17 @@ export const BankEconomyView: React.FC = () => {
   const usdVal = (currentUser.balanceKaram * adminConfig.karamToUsd).toLocaleString();
   const sarVal = (currentUser.balanceKaram * adminConfig.karamToUsd * adminConfig.usdToSar).toLocaleString();
 
-  const sdkSnippet = `<script src="${window.location.origin}/api/widget/sdk.js"></script>
+  const sdkSnippet = `<div id="akrmna-pay-button"></div>
+<script src="${window.location.origin}/api/widget/sdk.js"></script>
 <script>
   const akPay = new AkrmnaBankWidget({
-    senderUin: '${currentUser.uin}',
-    onConfirmed: (res) => console.log('Confirmed Karam Tx:', res.confirmationId)
+    receiverUin: '${widgetReceiver || 'UIN-MERCHANT'}',
+    amountKaram: ${Number(widgetAmount) || 0},
+    reference: '${widgetRef.replace(/'/g, "\\'")}',
+    onConfirmed: (res) => console.log('Confirmed Karam Tx:', res.confirmationId, res.senderUin),
+    onCancel: () => console.log('Checkout closed')
   });
-  akPay.pay({ receiverUin: '${widgetReceiver}', amountKaram: ${widgetAmount}, reference: '${widgetRef}' });
+  akPay.renderButton('#akrmna-pay-button');
 </script>`;
 
   return (
@@ -1685,11 +1665,16 @@ export const BankEconomyView: React.FC = () => {
               />
               <button
                 type="button"
-                onClick={() => void handleWidgetTestPay()}
+                onClick={handleWidgetOpenCheckout}
                 className="w-full ak-gold-btn py-2.5 rounded-lg text-sm cursor-pointer"
               >
-                Pay {widgetAmount} Karam via Akrmna Bank Widget
+                Pay {widgetAmount} Karam with Akrmna
               </button>
+              <p className="text-[11px] text-[#5A4B2E] text-center">
+                {isSignedIn
+                  ? `Signed in as ${currentUser.uin} — click to review your UIN & confirm (or switch account).`
+                  : 'Click the widget button to open Akrmna Sign-In and complete payment with your UIN.'}
+              </p>
               {widgetResponse && (
                 <pre className="p-2.5 rounded-lg bg-[#1A1610] text-[#F5EFE1] text-[11px] overflow-x-auto font-mono-num">
                   {widgetResponse}
@@ -1700,7 +1685,7 @@ export const BankEconomyView: React.FC = () => {
 
           <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold">JavaScript SDK & REST Integration</h3>
+              <h3 className="font-bold">JavaScript SDK &amp; Embedded Checkout</h3>
               <button
                 type="button"
                 onClick={() => {
@@ -1716,10 +1701,24 @@ export const BankEconomyView: React.FC = () => {
               {sdkSnippet}
             </pre>
             <div className="text-xs space-y-1 opacity-80">
+              <p><strong>Checkout Flow:</strong> Click button → Sign in to Akrmna → Review your UIN &amp; balance → Confirm &amp; pay</p>
               <p><strong>SDK Script:</strong> <span className="font-mono-num">GET /api/widget/sdk.js</span></p>
-              <p><strong>Confirmation Endpoint:</strong> <span className="font-mono-num">POST /api/widget/pay</span></p>
+              <p><strong>Standalone Checkout URL:</strong> <span className="font-mono-num">/?widgetCheckout=1</span></p>
+              <p><strong>Authorization Endpoint:</strong> <span className="font-mono-num">POST /api/widget/pay</span></p>
             </div>
           </div>
+
+          <AkrmnaPayWidgetModal
+            open={widgetModalOpen}
+            receiverUin={widgetReceiver}
+            amountKaram={Number(widgetAmount)}
+            reference={widgetRef}
+            feePct={adminConfig.monthlyServiceFeePct || 1}
+            onClose={() => setWidgetModalOpen(false)}
+            onConfirmed={(res) => {
+              setWidgetResponse(JSON.stringify(res, null, 2));
+            }}
+          />
         </div>
       )}
 
