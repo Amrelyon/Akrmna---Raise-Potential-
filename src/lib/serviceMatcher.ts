@@ -5,6 +5,7 @@ import type {
   Association,
   ConfirmationTargetType,
   DoctorProfile,
+  GroupRoom,
   MapPin,
   MarketplaceListing,
   PeaceCandidate,
@@ -239,6 +240,7 @@ export interface AvailabilityMatchResult {
   matchedMeaningTerms: string[];
   computedScore: number;
   scaleLabel: string;
+  allLevels: { value: number; label: string }[];
 }
 
 interface MatchInput {
@@ -252,6 +254,33 @@ interface MatchInput {
   associations: Association[];
   doctorProfiles: DoctorProfile[];
   mapPins: MapPin[];
+  recognitions?: RecognitionRecord[];
+  rooms?: GroupRoom[];
+}
+
+function getCategoryTerms(categoryWord: string | null): string[] {
+  if (!categoryWord) return [];
+  const low = categoryWord.toLowerCase();
+  const direct = WORD_TO_CLUSTER.get(low);
+  const set = new Set<string>([low, stemServiceWord(low)]);
+  if (direct) {
+    for (const peer of direct) set.add(peer);
+  }
+  return Array.from(set);
+}
+
+function extractAddedScopesFromText(text: string): AreaScope[] {
+  const segments = text
+    .split(/[\n,;/|&]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const found = new Set<AreaScope>();
+  for (const seg of segments) {
+    const tokens = seg.split(/\s+/).filter(Boolean);
+    const first = normalizeScopeWord(tokens[0]);
+    if (first) found.add(first);
+  }
+  return Array.from(found);
 }
 
 export function computeAvailabilityMatch({
@@ -265,57 +294,63 @@ export function computeAvailabilityMatch({
   associations,
   doctorProfiles,
   mapPins,
+  recognitions = [],
+  rooms = [],
 }: MatchInput): AvailabilityMatchResult {
   const parsed = parseThreeWords(serviceWordsRaw);
   const effectiveScope = parsed.scopeWord || explicitScope;
+  const categoryWord = parsed.industryWord;
+  const actionWord = (parsed.actionWord || '').trim();
 
-  // Match on Industry + Action (words 2 and 3), ignoring Scope word (word 1) so "Global Health Care" matches health care providers
-  const semanticWords =
-    parsed.words.length >= 3
-      ? parsed.words.slice(1).filter((w) => w.length >= 2)
-      : parsed.words.filter((w) => !normalizeScopeWord(w) && w.length >= 2);
-  const effectiveSearchWords =
-    semanticWords.length > 0
-      ? semanticWords
-      : parsed.words.filter((w) => w.length >= 2);
-
-  const expansion = expandServiceWordsByMeaning(effectiveSearchWords, extraSynonyms);
+  // Action-only same-meaning expansion (Word 3), evaluated strictly within Scope (Word 1) & Category (Word 2)
+  const actionWordsList = actionWord ? [actionWord] : [];
+  const actionExpansion = expandServiceWordsByMeaning(actionWordsList, extraSynonyms);
+  const categoryTerms = getCategoryTerms(categoryWord);
   const matchedSynonymsObserved = new Set<string>();
 
-  const matchesText = (haystack: string): boolean => {
-    if (expansion.perWordVariants.length === 0) return false;
+  const matchesCategory = (explicitCat: string | undefined, textHint: string): boolean => {
+    if (!categoryWord) return true;
+    const normExplicit = normalizeIndustryWord(explicitCat);
+    if (normExplicit && normExplicit.toLowerCase() === categoryWord.toLowerCase()) return true;
+    if (explicitCat && explicitCat.trim().toLowerCase() === categoryWord.toLowerCase()) return true;
+
+    // Semantic fallback only when explicitCat wasn't set to a different 22-category name
+    if (normExplicit && normExplicit.toLowerCase() !== categoryWord.toLowerCase()) return false;
+
+    const low = textHint.toLowerCase();
+    const tokens = low.split(/[^a-z0-9\u0600-\u06FF]+/).filter((tk) => tk.length >= 2);
+    const tokenStems = tokens.map(stemServiceWord);
+    return categoryTerms.some(
+      (term) =>
+        tokens.includes(term) ||
+        (term.length >= 4 && (low.includes(term) || tokenStems.includes(term)))
+    );
+  };
+
+  const matchesAction = (haystack: string): boolean => {
+    if (!actionWord) return true;
+    if (actionExpansion.perWordVariants.length === 0) return false;
     const low = haystack.toLowerCase();
     const tokens = low.split(/[^a-z0-9\u0600-\u06FF]+/).filter((tk) => tk.length >= 2);
     const tokenStems = tokens.map(stemServiceWord);
 
-    let matchedConceptGroups = 0;
-    for (const variants of expansion.perWordVariants) {
-      let groupMatched = false;
+    for (const variants of actionExpansion.perWordVariants) {
       for (const variant of variants) {
         const directHit =
           tokens.includes(variant) ||
           (variant.length >= 4 && (low.includes(variant) || tokenStems.includes(variant)));
         if (directHit) {
-          groupMatched = true;
           matchedSynonymsObserved.add(variant);
-          break;
+          return true;
         }
       }
-      if (groupMatched) matchedConceptGroups += 1;
     }
-
-    if (expansion.perWordVariants.length >= 2) {
-      return (
-        matchedConceptGroups >= 2 ||
-        (matchedConceptGroups >= 1 &&
-          expansion.perWordVariants.some((vars) => vars.some((v) => v.length >= 5 && low.includes(v))))
-      );
-    }
-    return matchedConceptGroups >= 1;
+    return false;
   };
 
-  interface ProviderEntry {
-    key: string;
+  interface ScopedProviderEntry {
+    providerKey: string;
+    addedScope: AreaScope;
     label: string;
     country: string;
     city: string;
@@ -324,29 +359,82 @@ export function computeAvailabilityMatch({
   }
 
   const userByUid = new Map(users.map((u) => [u.uid, u]));
-  const matchedProviders = new Map<string, ProviderEntry>();
+  const scopedMatches = new Map<string, ScopedProviderEntry>();
 
-  for (const u of users) {
-    const hay = `${u.serviceProfile} ${u.bio} ${u.resumeSummary} ${u.roles.join(' ')}`;
-    if (matchesText(hay)) {
-      matchedProviders.set(`u:${u.uid}`, {
-        key: `u:${u.uid}`,
-        label: `${u.displayName} (${u.uin})`,
-        country: u.country,
-        city: u.city,
-        district: u.district,
-        house: u.familyGroup,
+  const registerMatch = (
+    addedScope: AreaScope | null | undefined,
+    providerKey: string,
+    entry: Omit<ScopedProviderEntry, 'providerKey' | 'addedScope'>
+  ) => {
+    if (!addedScope) return;
+    const dedupKey = `${addedScope}::${providerKey}`;
+    if (!scopedMatches.has(dedupKey)) {
+      scopedMatches.set(dedupKey, {
+        providerKey,
+        addedScope,
+        ...entry,
       });
+    }
+  };
+
+  // 1. Users: count ONLY clauses/jobs with an explicitly added Scope word + matching Category & same-meaning Action
+  for (const u of users) {
+    if (u.isBlocked) continue;
+    const clauses: { text: string; explicitCat?: string; addedScope?: AreaScope | null }[] = [];
+
+    if (u.serviceProfile) {
+      u.serviceProfile
+        .split(/[\n,;|&]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((seg) => {
+          const p = parseThreeWords(seg);
+          clauses.push({
+            text: seg,
+            explicitCat: p.industryWord || undefined,
+            addedScope: p.scopeWord || extractAddedScopesFromText(seg)[0] || null,
+          });
+        });
+    }
+
+    (u.resume?.targetedJobs || []).forEach((job) => {
+      const combined = `${job.industryOrScope || ''} ${job.title || ''} ${job.notes || ''}`.trim();
+      const p = parseThreeWords(job.title || '');
+      const scopeFromField =
+        normalizeScopeWord((job.industryOrScope || '').split(/\s+/)[0]) ||
+        p.scopeWord ||
+        extractAddedScopesFromText(combined)[0] ||
+        null;
+      clauses.push({
+        text: combined,
+        explicitCat: p.industryWord || normalizeIndustryWord(job.industryOrScope) || undefined,
+        addedScope: scopeFromField,
+      });
+    });
+
+    for (const clause of clauses) {
+      if (!clause.addedScope) continue;
+      if (matchesCategory(clause.explicitCat, clause.text) && matchesAction(clause.text)) {
+        registerMatch(clause.addedScope, `u:${u.uid}`, {
+          label: `${u.displayName} (${u.uin})`,
+          country: u.country,
+          city: u.city,
+          district: u.district,
+          house: u.familyGroup,
+        });
+      }
     }
   }
 
+  // 2. Marketplace Listings (Supply & Job Offers): must match added scope word, category, and action same-meaning
   for (const m of marketplaceListings) {
     if (m.listingType === 'ServiceSupply' || m.listingType === 'ProductSupply' || m.listingType === 'JobOffer') {
-      const hay = `${m.title} ${m.description} ${m.category}`;
-      if (matchesText(hay)) {
+      const parsedTitle = parseThreeWords(m.title);
+      const addedScope = parsedTitle.scopeWord || m.scope;
+      const hay = `${m.title} ${m.description}`;
+      if (matchesCategory(m.category, hay) && matchesAction(hay)) {
         const ownerHouse = userByUid.get(m.ownerUid)?.familyGroup || '';
-        matchedProviders.set(`u:${m.ownerUid}`, {
-          key: `u:${m.ownerUid}`,
+        registerMatch(addedScope, `u:${m.ownerUid}`, {
           label: `${m.ownerName} (${m.title})`,
           country: m.country,
           city: m.city,
@@ -357,43 +445,74 @@ export function computeAvailabilityMatch({
     }
   }
 
+  // 3. Associations: must match entity category / projects + same-meaning action + explicitly added areaScopes
+  const entityCategoryToIndustry: Record<Association['entityCategory'], string> = {
+    Govern: 'Government',
+    Educate: 'Education',
+    Work: 'Business',
+    Social: 'Charity',
+  };
   for (const a of associations) {
-    const hay = `${a.name} ${a.entityCategory} ${a.projects.map((p) => `${p.title} ${p.description}`).join(' ')}`;
-    if (matchesText(hay)) {
+    const projectHay = a.projects.map((p) => `${p.title} ${p.description}`).join(' ');
+    const hay = `${a.name} ${a.entityCategory} ${projectHay}`;
+    const catHit =
+      matchesCategory(undefined, hay) ||
+      (categoryWord && entityCategoryToIndustry[a.entityCategory].toLowerCase() === categoryWord.toLowerCase());
+    if (catHit && matchesAction(hay)) {
       const leaderHouse = userByUid.get(a.leaderUid)?.familyGroup || '';
-      matchedProviders.set(`a:${a.id}`, {
-        key: `a:${a.id}`,
-        label: `Entity: ${a.name}`,
-        country: a.country,
-        city: a.city,
-        district: a.district,
-        house: leaderHouse,
-      });
+      const addedScopes = Array.from(
+        new Set(
+          a.areaScopes
+            .map((sc) => normalizeScopeWord(sc.scopeName.split(/\s+/)[0]) || normalizeScopeWord(sc.scopeName))
+            .filter((x): x is AreaScope => Boolean(x))
+        )
+      );
+      for (const sc of addedScopes) {
+        registerMatch(sc, `a:${a.id}`, {
+          label: `Entity: ${a.name}`,
+          country: a.country,
+          city: a.city,
+          district: a.district,
+          house: leaderHouse,
+        });
+      }
     }
   }
 
+  // 4. Doctor Profiles (Category: Health, matched when user's pin/profile/service includes an added scope word)
   for (const d of doctorProfiles) {
-    const hay = `${d.specialty} ${d.doctorName} health doctor physician clinic medical care`;
-    if (matchesText(hay)) {
+    const hay = `${d.specialty} ${d.doctorName} doctor clinic medical treatment care`;
+    if (matchesCategory('Health', hay) && matchesAction(hay)) {
       const docUser = userByUid.get(d.doctorUid);
-      matchedProviders.set(`u:${d.doctorUid}`, {
-        key: `u:${d.doctorUid}`,
-        label: `Dr. ${d.doctorName} (${d.specialty})`,
-        country: d.country,
-        city: d.city,
-        district: docUser?.district || location.district,
-        house: docUser?.familyGroup || '',
-      });
+      const docPins = mapPins.filter((p) => p.ownerUid === d.doctorUid && p.kind === 'health');
+      const docScopes = new Set<AreaScope>();
+      docPins.forEach((p) => docScopes.add(p.scope));
+      if (docUser?.serviceProfile) {
+        extractAddedScopesFromText(docUser.serviceProfile).forEach((s) => docScopes.add(s));
+      }
+      if (docScopes.size === 0) docScopes.add('City');
+      for (const sc of docScopes) {
+        registerMatch(sc, `u:${d.doctorUid}`, {
+          label: `Dr. ${d.doctorName} (${d.specialty})`,
+          country: d.country,
+          city: d.city,
+          district: docUser?.district || location.district,
+          house: docUser?.familyGroup || '',
+        });
+      }
     }
   }
 
+  // 5. Map Pins (Services, Products, Health, Entities — each carries explicit pin scope + category)
   for (const p of mapPins) {
     if (p.kind === 'service' || p.kind === 'product' || p.kind === 'health' || p.kind === 'entity') {
-      const hay = `${p.title} ${p.description} ${p.category}`;
-      if (matchesText(hay)) {
+      const serviceRaw = p.payload?.serviceWords || p.title;
+      const parsedPin = parseThreeWords(serviceRaw);
+      const addedScope = parsedPin.scopeWord || p.scope;
+      const hay = `${p.title} ${p.description} ${p.payload?.workFocus || ''} ${p.payload?.jobName || ''}`;
+      if (matchesCategory(p.category, hay) && matchesAction(hay)) {
         const ownerHouse = userByUid.get(p.ownerUid)?.familyGroup || '';
-        matchedProviders.set(`u:${p.ownerUid}`, {
-          key: `u:${p.ownerUid}`,
+        registerMatch(addedScope, `u:${p.ownerUid}`, {
           label: `${p.ownerName} (${p.title})`,
           country: p.country,
           city: p.city,
@@ -404,23 +523,77 @@ export function computeAvailabilityMatch({
     }
   }
 
-  const entries = Array.from(matchedProviders.values());
+  // 6. Authenticated / Active Service Recognition Logs (3-word records with explicit added areaScope)
+  for (const r of recognitions) {
+    if (r.confirmationStatus === 'Denied' || r.noConfirmationNeeded) continue;
+    const parsedRec = parseThreeWords(r.serviceWords || '');
+    const addedScope = parsedRec.scopeWord || r.areaScope;
+    const hay = `${r.serviceWords || ''} ${r.workFocus || ''} ${r.comment || ''}`;
+    if (addedScope && matchesCategory(r.serviceIndustry || parsedRec.industryWord || undefined, hay) && matchesAction(hay)) {
+      const worker = userByUid.get(r.toUid);
+      if (worker) {
+        registerMatch(addedScope, `u:${worker.uid}`, {
+          label: `${worker.displayName} (${worker.uin})`,
+          country: worker.country,
+          city: worker.city,
+          district: worker.district,
+          house: worker.familyGroup,
+        });
+      }
+    }
+  }
+
+  // 7. Rooms (with explicit areaScope & category)
+  for (const rm of rooms) {
+    if (matchesCategory(rm.category, rm.title) && matchesAction(rm.title)) {
+      const leaderHouse = userByUid.get(rm.leaderUid)?.familyGroup || '';
+      registerMatch(rm.areaScope, `u:${rm.leaderUid}`, {
+        label: `${rm.leaderName} (${rm.title})`,
+        country: rm.country,
+        city: rm.city,
+        district: rm.district,
+        house: leaderHouse,
+      });
+    }
+  }
+
+  const entries = Array.from(scopedMatches.values());
   const norm = (v: string) => v.trim().toLowerCase();
 
-  const countryEntries = entries.filter((e) => norm(e.country) === norm(location.country));
-  const cityEntries = countryEntries.filter((e) => norm(e.city) === norm(location.city));
-  const districtEntries = cityEntries.filter((e) => norm(e.district) === norm(location.district));
-  const houseEntries = districtEntries.filter(
-    (e) => location.house && norm(e.house) === norm(location.house)
+  // Only count entries whose added Scope Word matches each specific scope AND whose geography is within that area
+  const globalEntries = entries.filter((e) => e.addedScope === 'Global');
+  const countryEntries = entries.filter(
+    (e) => e.addedScope === 'Country' && norm(e.country) === norm(location.country)
+  );
+  const cityEntries = entries.filter(
+    (e) =>
+      e.addedScope === 'City' &&
+      norm(e.country) === norm(location.country) &&
+      norm(e.city) === norm(location.city)
+  );
+  const districtEntries = entries.filter(
+    (e) =>
+      e.addedScope === 'District' &&
+      norm(e.country) === norm(location.country) &&
+      norm(e.city) === norm(location.city) &&
+      norm(e.district) === norm(location.district)
+  );
+  const houseEntries = entries.filter(
+    (e) =>
+      e.addedScope === 'House' &&
+      norm(e.country) === norm(location.country) &&
+      norm(e.city) === norm(location.city) &&
+      norm(e.district) === norm(location.district) &&
+      Boolean(location.house) &&
+      norm(e.house) === norm(location.house)
   );
 
-  const globalCount = entries.length;
+  const globalCount = globalEntries.length;
   const countryCount = countryEntries.length;
   const cityCount = cityEntries.length;
   const districtCount = districtEntries.length;
   const houseCount = houseEntries.length;
 
-  // Known distinct geographic sub-units across platform records
   const knownCountries = new Set(
     [...users.map((u) => norm(u.country)), ...mapPins.map((p) => norm(p.country)), norm(location.country)].filter(Boolean)
   );
@@ -454,12 +627,13 @@ export function computeAvailabilityMatch({
       .map((u) => norm(u.familyGroup))
   );
 
-  const coveredCountries = new Set(entries.map((e) => norm(e.country)).filter(Boolean));
+  const coveredCountries = new Set(globalEntries.map((e) => norm(e.country)).filter(Boolean));
   const coveredCities = new Set(countryEntries.map((e) => norm(e.city)).filter(Boolean));
   const coveredDistricts = new Set(cityEntries.map((e) => norm(e.district)).filter(Boolean));
   const coveredHouses = new Set(districtEntries.map((e) => norm(e.house)).filter(Boolean));
 
   const usersInScope = users.filter((u) => {
+    if (u.isBlocked) return false;
     if (effectiveScope === 'Global') return true;
     if (effectiveScope === 'Country') return norm(u.country) === norm(location.country);
     if (effectiveScope === 'City')
@@ -478,55 +652,6 @@ export function computeAvailabilityMatch({
     );
   });
 
-  const matchedUsersInScope = usersInScope.filter((u) => matchedProviders.has(`u:${u.uid}`)).length;
-
-  const activeDemandCount = marketplaceListings.filter(
-    (m) =>
-      (m.listingType === 'ServiceDemand' || m.listingType === 'ProductDemand' || m.listingType === 'JobDemand') &&
-      matchesText(`${m.title} ${m.description} ${m.category}`)
-  ).length;
-
-  let computedScore = 4;
-  let coverageDetail = '';
-
-  if (allPeopleServe || (usersInScope.length >= 2 && matchedUsersInScope >= usersInScope.length)) {
-    computedScore = 10;
-    coverageDetail = `All ${usersInScope.length} people in ${effectiveScope} serve it`;
-  } else if (effectiveScope === 'House') {
-    if (houseCount <= 1) {
-      computedScore = 9;
-      coverageDetail = `1 person serves it in ${location.house || 'House'}`;
-    } else {
-      computedScore = 10;
-      coverageDetail = `All (${houseCount}) serve it in ${location.house || 'House'}`;
-    }
-  } else if (globalCount <= 1) {
-    computedScore = 1;
-    coverageDetail = 'Only 1 person or entity serves it globally';
-  } else if (countryCount <= 1) {
-    computedScore = 2;
-    coverageDetail = `Only 1 person or entity serves it in ${location.country}`;
-  } else if (cityCount <= 1) {
-    computedScore = 3;
-    coverageDetail = `Only 1 person or entity serves it in ${location.city}`;
-  } else if (districtCount <= 1) {
-    computedScore = 4;
-    coverageDetail = `Only 1 person or group serves it in ${location.district}`;
-  } else if (effectiveScope === 'Global') {
-    computedScore = 5;
-    coverageDetail = `Countries covered: ${coveredCountries.size}/${Math.max(coveredCountries.size + 1, knownCountries.size)}`;
-  } else if (effectiveScope === 'Country') {
-    computedScore = 6;
-    coverageDetail = `Cities covered in ${location.country}: ${coveredCities.size}/${Math.max(coveredCities.size + 1, knownCitiesInCountry.size)}`;
-  } else if (effectiveScope === 'City') {
-    computedScore = 7;
-    coverageDetail = `Districts covered in ${location.city}: ${coveredDistricts.size}/${Math.max(coveredDistricts.size + 1, knownDistrictsInCity.size)}`;
-  } else {
-    // District with multiple providers
-    computedScore = 8;
-    coverageDetail = `Houses covered in ${location.district}: ${coveredHouses.size}/${Math.max(coveredHouses.size + 1, knownHousesInDistrict.size)}`;
-  }
-
   const scopeEntries =
     effectiveScope === 'House'
       ? houseEntries
@@ -536,7 +661,67 @@ export function computeAvailabilityMatch({
           ? cityEntries
           : effectiveScope === 'Country'
             ? countryEntries
-            : entries;
+            : globalEntries;
+
+  const matchedUserKeysInScope = new Set(scopeEntries.map((e) => e.providerKey));
+  const matchedUsersInScope = usersInScope.filter((u) => matchedUserKeysInScope.has(`u:${u.uid}`)).length;
+
+  const activeDemandCount = marketplaceListings.filter((m) => {
+    if (!(m.listingType === 'ServiceDemand' || m.listingType === 'ProductDemand' || m.listingType === 'JobDemand')) {
+      return false;
+    }
+    const demandScope = parseThreeWords(m.title).scopeWord || m.scope;
+    const hay = `${m.title} ${m.description}`;
+    return demandScope === effectiveScope && matchesCategory(m.category, hay) && matchesAction(hay);
+  }).length;
+
+  // Map strictly by added Scope Word + Category + Same-Meaning Action into the 10-Level Availability Scale
+  let computedScore = 3;
+  let coverageDetail = '';
+
+  if (allPeopleServe || (usersInScope.length >= 2 && matchedUsersInScope >= usersInScope.length)) {
+    computedScore = 10;
+    coverageDetail = `All ${usersInScope.length || matchedUsersInScope} people in ${effectiveScope} serve it`;
+  } else if (effectiveScope === 'House') {
+    computedScore = 9;
+    coverageDetail =
+      houseCount <= 1
+        ? `Only 1 person/entity added scope "House" (${location.house || 'House'})`
+        : `${houseCount} in ${location.house || 'House'} added scope "House"`;
+  } else if (effectiveScope === 'District') {
+    if (districtCount <= 1) {
+      computedScore = 4;
+      coverageDetail = `Only ${districtCount} person or group added scope "District" in ${location.district}`;
+    } else {
+      computedScore = 8;
+      coverageDetail = `${districtCount} added "District" in ${location.district} (Houses covered: ${coveredHouses.size}/${Math.max(coveredHouses.size + 1, knownHousesInDistrict.size)})`;
+    }
+  } else if (effectiveScope === 'City') {
+    if (cityCount <= 1) {
+      computedScore = 3;
+      coverageDetail = `Only ${cityCount} person/entity added scope "City" in ${location.city}`;
+    } else {
+      computedScore = 7;
+      coverageDetail = `${cityCount} added "City" in ${location.city} (Districts covered: ${coveredDistricts.size}/${Math.max(coveredDistricts.size + 1, knownDistrictsInCity.size)})`;
+    }
+  } else if (effectiveScope === 'Country') {
+    if (countryCount <= 1) {
+      computedScore = 2;
+      coverageDetail = `Only ${countryCount} person/entity added scope "Country" in ${location.country}`;
+    } else {
+      computedScore = 6;
+      coverageDetail = `${countryCount} added "Country" in ${location.country} (Cities covered: ${coveredCities.size}/${Math.max(coveredCities.size + 1, knownCitiesInCountry.size)})`;
+    }
+  } else {
+    // Global
+    if (globalCount <= 1) {
+      computedScore = 1;
+      coverageDetail = `Only ${globalCount} person/entity added scope "Global"`;
+    } else {
+      computedScore = 5;
+      coverageDetail = `${globalCount} added "Global" (Countries covered: ${coveredCountries.size}/${Math.max(coveredCountries.size + 1, knownCountries.size)})`;
+    }
+  }
 
   const scaleMeta = AVAILABILITY_SCALE.find((a) => a.value === computedScore);
 
@@ -558,7 +743,88 @@ export function computeAvailabilityMatch({
     matchedMeaningTerms: Array.from(matchedSynonymsObserved).slice(0, 12),
     computedScore,
     scaleLabel: scaleMeta?.label || `${computedScore}`,
+    allLevels: AVAILABILITY_SCALE,
   };
+}
+
+export interface ConfirmationResolution {
+  targetType: ConfirmationTargetType;
+  ruleLabel: string;
+  majorityRequired: boolean;
+  noConfirmationNeeded: boolean;
+  /** UIDs eligible to vote confirm/deny (or receive help request for Level 1) */
+  targetUids: string[];
+  /** All UIDs notified */
+  notifyUids: string[];
+  targetLabels: string[];
+  minConfirmationsRequired?: number;
+  antiCheatNote?: string;
+  availabilityOverrideRequested?: boolean;
+  areaLeaderApprovalUid?: string;
+  areaLeaderApprovalLabel?: string;
+}
+
+export function resolveAreaLeaderForScope(params: {
+  areaScope: AreaScope;
+  currentUser: AkrmnaUser;
+  users: AkrmnaUser[];
+  peaceCandidates?: PeaceCandidate[];
+  excludeUids?: Set<string>;
+}): { uid: string; label: string; isFallback: boolean } | null {
+  const { areaScope, currentUser, users, peaceCandidates = [], excludeUids } = params;
+  const blockedUids = excludeUids || new Set<string>([currentUser.uid]);
+  const peaceLevel = areaScopeToPeaceLevel(areaScope);
+  const matchingCandidates = peaceCandidates.filter((c) => c.level === peaceLevel);
+  const sortedCandidates = [...matchingCandidates].sort((a, b) => b.votes.length - a.votes.length);
+  const electedAreaCandidate =
+    sortedCandidates.find((c) => !blockedUids.has(c.uid)) || sortedCandidates[0];
+
+  const areaLabel =
+    areaScope === 'House'
+      ? currentUser.familyGroup
+      : areaScope === 'District'
+        ? `${currentUser.district}, ${currentUser.city}`
+        : areaScope === 'City'
+          ? currentUser.city
+          : areaScope === 'Country'
+            ? currentUser.country
+            : 'Global';
+
+  if (electedAreaCandidate && !blockedUids.has(electedAreaCandidate.uid)) {
+    return {
+      uid: electedAreaCandidate.uid,
+      label: `Area Leader (${areaLabel}): ${electedAreaCandidate.name} (${electedAreaCandidate.uin})`,
+      isFallback: false,
+    };
+  }
+
+  const higherLeaders = peaceCandidates
+    .filter((c) => !blockedUids.has(c.uid))
+    .sort((a, b) => b.votes.length - a.votes.length);
+  if (higherLeaders[0]) {
+    return {
+      uid: higherLeaders[0].uid,
+      label: `Independent Area Leader (${higherLeaders[0].level}): ${higherLeaders[0].name} (${higherLeaders[0].uin})`,
+      isFallback: true,
+    };
+  }
+
+  const guard = pickIndependentGuardianUids({
+    excludeUids: blockedUids,
+    users,
+    peaceCandidates,
+    city: currentUser.city,
+    country: currentUser.country,
+    needed: 1,
+  });
+  if (guard.uids[0]) {
+    return {
+      uid: guard.uids[0],
+      label: guard.labels[0] || `Area Leader (${areaLabel})`,
+      isFallback: true,
+    };
+  }
+  return null;
 }
 
 export interface ConfirmationResolution {
@@ -635,6 +901,8 @@ export function resolveAppreciationConfirmation(params: {
   selectedEntityId?: string;
   selectedFamilyGroup?: string;
   selectedDoctorUid?: string;
+  selectedAvailability?: number;
+  calculatedAvailability?: number;
 }): ConfirmationResolution {
   const {
     appreciationScore,
@@ -648,6 +916,8 @@ export function resolveAppreciationConfirmation(params: {
     selectedEntityId,
     selectedFamilyGroup,
     selectedDoctorUid,
+    selectedAvailability,
+    calculatedAvailability,
   } = params;
 
   const scaleItem =
@@ -657,83 +927,92 @@ export function resolveAppreciationConfirmation(params: {
   const majorityRequired = scaleItem.majorityRequired;
   const noConfirmationNeeded = Boolean(scaleItem.noConfirmationNeeded);
   const excludeSubmitter = new Set<string>([currentUser.uid]);
+  const availabilityOverridden =
+    typeof selectedAvailability === 'number' &&
+    typeof calculatedAvailability === 'number' &&
+    selectedAvailability !== calculatedAvailability;
+
+  const applyAvailabilityOverrideApproval = (base: ConfirmationResolution): ConfirmationResolution => {
+    if (!availabilityOverridden) return base;
+    const areaLeader = resolveAreaLeaderForScope({
+      areaScope,
+      currentUser,
+      users,
+      peaceCandidates,
+      excludeUids: new Set([currentUser.uid]),
+    });
+    const overrideNote = `Custom Availability Level (${selectedAvailability}/10 vs calculated ${calculatedAvailability}/10): Requires Area Leader approval.`;
+
+    if (base.noConfirmationNeeded) {
+      const uids = areaLeader ? [areaLeader.uid] : [];
+      return {
+        ...base,
+        noConfirmationNeeded: false,
+        majorityRequired: false,
+        minConfirmationsRequired: 1,
+        targetUids: uids,
+        notifyUids: uids,
+        targetLabels: areaLeader
+          ? [`Availability Override — ${areaLeader.label}`]
+          : ['Area Leader Approval Required for Availability Override'],
+        antiCheatNote: overrideNote,
+        availabilityOverrideRequested: true,
+        areaLeaderApprovalUid: areaLeader?.uid,
+        areaLeaderApprovalLabel: areaLeader?.label,
+      };
+    }
+
+    const baseUids = [...base.targetUids];
+    const nextLabels = [...base.targetLabels];
+    if (areaLeader && !baseUids.includes(areaLeader.uid)) {
+      baseUids.push(areaLeader.uid);
+      nextLabels.push(`Availability Override Approval — ${areaLeader.label}`);
+    } else if (areaLeader) {
+      nextLabels.push(`Includes Availability Override Approval — ${areaLeader.label}`);
+    }
+    const baseMin = base.minConfirmationsRequired || 1;
+    const nextMin =
+      areaLeader && !base.targetUids.includes(areaLeader.uid)
+        ? Math.max(baseMin + 1, baseUids.length)
+        : baseMin;
+
+    return {
+      ...base,
+      noConfirmationNeeded: false,
+      targetUids: baseUids,
+      notifyUids: Array.from(new Set([...base.notifyUids, ...baseUids])),
+      targetLabels: nextLabels,
+      minConfirmationsRequired: nextMin,
+      antiCheatNote: [base.antiCheatNote, overrideNote].filter(Boolean).join(' '),
+      availabilityOverrideRequested: true,
+      areaLeaderApprovalUid: areaLeader?.uid,
+      areaLeaderApprovalLabel: areaLeader?.label,
+    };
+  };
 
   // 10 — Saved Many Life -> Only the Area Leader verifies or denies
   if (targetType === 'area') {
-    const peaceLevel = areaScopeToPeaceLevel(areaScope);
-    const matchingCandidates = peaceCandidates.filter((c) => c.level === peaceLevel);
-    const sortedCandidates = [...matchingCandidates].sort((a, b) => b.votes.length - a.votes.length);
-    const electedAreaCandidate = sortedCandidates.find((c) => c.uid !== currentUser.uid) || sortedCandidates[0];
-
-    const areaLabel =
-      areaScope === 'House'
-        ? currentUser.familyGroup
-        : areaScope === 'District'
-          ? `${currentUser.district}, ${currentUser.city}`
-          : areaScope === 'City'
-            ? currentUser.city
-            : areaScope === 'Country'
-              ? currentUser.country
-              : 'Global';
-
-    if (electedAreaCandidate && electedAreaCandidate.uid !== currentUser.uid) {
-      return {
-        targetType,
-        ruleLabel,
-        majorityRequired: false,
-        noConfirmationNeeded: false,
-        minConfirmationsRequired: 1,
-        targetUids: [electedAreaCandidate.uid],
-        notifyUids: [electedAreaCandidate.uid],
-        targetLabels: [
-          `Area Leader (${areaLabel}): ${electedAreaCandidate.name} (${electedAreaCandidate.uin})`,
-        ],
-      };
-    }
-
-    // Fallback: if no distinct elected area leader exists or submitter is the area leader, route to 1 independent guardian/admin
-    const higherLeaders = peaceCandidates
-      .filter((c) => c.uid !== currentUser.uid)
-      .sort((a, b) => b.votes.length - a.votes.length);
-    const fallbackLeader = higherLeaders[0];
-    if (fallbackLeader) {
-      return {
-        targetType,
-        ruleLabel,
-        majorityRequired: false,
-        noConfirmationNeeded: false,
-        minConfirmationsRequired: 1,
-        antiCheatNote:
-          electedAreaCandidate?.uid === currentUser.uid
-            ? 'Area Leader Self-Review Guard: Routed to independent Peace Leader for verification.'
-            : `No elected ${peaceLevel} Leader found; routed to independent Peace Leader.`,
-        targetUids: [fallbackLeader.uid],
-        notifyUids: [fallbackLeader.uid],
-        targetLabels: [
-          `Independent Area Leader (${fallbackLeader.level}): ${fallbackLeader.name} (${fallbackLeader.uin})`,
-        ],
-      };
-    }
-
-    const guard = pickIndependentGuardianUids({
-      excludeUids: excludeSubmitter,
+    const areaLeader = resolveAreaLeaderForScope({
+      areaScope,
+      currentUser,
       users,
       peaceCandidates,
-      city: currentUser.city,
-      country: currentUser.country,
-      needed: 1,
+      excludeUids: excludeSubmitter,
     });
-    return {
+    const uids = areaLeader ? [areaLeader.uid] : [];
+    return applyAvailabilityOverrideApproval({
       targetType,
       ruleLabel,
       majorityRequired: false,
       noConfirmationNeeded: false,
       minConfirmationsRequired: 1,
-      antiCheatNote: 'Routed to Admin / Independent Area Verifier because no distinct elected area leader exists.',
-      targetUids: guard.uids,
-      notifyUids: guard.uids,
-      targetLabels: guard.labels.length > 0 ? guard.labels : [`Area Leader (${areaLabel}) Required`],
-    };
+      antiCheatNote: areaLeader?.isFallback
+        ? 'Area Leader Self-Review / Fallback Guard: Routed to independent Area Leader.'
+        : undefined,
+      targetUids: uids,
+      notifyUids: uids,
+      targetLabels: areaLeader ? [areaLeader.label] : [`Area Leader (${areaScope}) Required`],
+    });
   }
 
   // 9, 8, 6 — Tag The Person for Confirmation (Submitter excluded)
@@ -742,7 +1021,7 @@ export function resolveAppreciationConfirmation(params: {
       users.find((u) => u.uid === selectedPersonUid && u.uid !== currentUser.uid && !u.isBlocked) ||
       users.find((u) => u.uid !== currentUser.uid && !u.isBlocked);
     if (!candidate) {
-      return {
+      return applyAvailabilityOverrideApproval({
         targetType,
         ruleLabel,
         majorityRequired: false,
@@ -751,9 +1030,9 @@ export function resolveAppreciationConfirmation(params: {
         targetUids: [],
         notifyUids: [],
         targetLabels: ['No eligible independent confirmer available'],
-      };
+      });
     }
-    return {
+    return applyAvailabilityOverrideApproval({
       targetType,
       ruleLabel,
       majorityRequired: false,
@@ -762,7 +1041,7 @@ export function resolveAppreciationConfirmation(params: {
       targetUids: [candidate.uid],
       notifyUids: [candidate.uid],
       targetLabels: [`Person: ${candidate.displayName} (${candidate.uin})`],
-    };
+    });
   }
 
   // 7 — Helped an Entity to do their Work -> Only the Entity Leader verifies or denies
@@ -770,7 +1049,7 @@ export function resolveAppreciationConfirmation(params: {
     const entity =
       associations.find((a) => a.id === selectedEntityId) || associations[0];
     if (!entity) {
-      return {
+      return applyAvailabilityOverrideApproval({
         targetType,
         ruleLabel,
         majorityRequired: false,
@@ -779,10 +1058,9 @@ export function resolveAppreciationConfirmation(params: {
         targetUids: [],
         notifyUids: [],
         targetLabels: ['No entity selected'],
-      };
+      });
     }
 
-    // Prefer the elected entity Leader; if submitter IS the leader, route to entity Creator (if distinct) or independent verifier
     const entityLeaderUid =
       entity.leaderUid && entity.leaderUid !== currentUser.uid
         ? entity.leaderUid
@@ -794,7 +1072,7 @@ export function resolveAppreciationConfirmation(params: {
       const isLeader = entityLeaderUid === entity.leaderUid;
       const verifierName = isLeader ? entity.leaderName : (entity.creatorName || 'Entity Creator');
       const verifierUin = isLeader ? entity.leaderUin : (entity.creatorUin || '');
-      return {
+      return applyAvailabilityOverrideApproval({
         targetType,
         ruleLabel,
         majorityRequired: false,
@@ -808,7 +1086,7 @@ export function resolveAppreciationConfirmation(params: {
         targetLabels: [
           `Entity Leader (${entity.name}): ${verifierName}${verifierUin ? ` (${verifierUin})` : ''}`,
         ],
-      };
+      });
     }
 
     const guard = pickIndependentGuardianUids({
@@ -820,7 +1098,7 @@ export function resolveAppreciationConfirmation(params: {
       needed: 1,
     });
 
-    return {
+    return applyAvailabilityOverrideApproval({
       targetType,
       ruleLabel,
       majorityRequired: false,
@@ -830,7 +1108,7 @@ export function resolveAppreciationConfirmation(params: {
       targetUids: guard.uids,
       notifyUids: guard.uids,
       targetLabels: guard.labels.length > 0 ? guard.labels : [`Entity Leader (${entity.name}) Required`],
-    };
+    });
   }
 
   // 5, 4, 3 — Family (majority confirm or deny; >= 2 independent voters or Peace Leader escalation)
@@ -881,7 +1159,7 @@ export function resolveAppreciationConfirmation(params: {
       ? ` · Leader: ${electedFamilyCandidate.name}`
       : '';
 
-    return {
+    return applyAvailabilityOverrideApproval({
       targetType,
       ruleLabel,
       majorityRequired: true,
@@ -895,7 +1173,7 @@ export function resolveAppreciationConfirmation(params: {
         ...famMembers.map((m) => `${m.displayName} (${m.uin})`),
         ...extraLabels,
       ],
-    };
+    });
   }
 
   // 2 — I'm sick or unable to work -> Strictly Admin-Verified Certified Doctor (cannot self-confirm)
@@ -920,7 +1198,7 @@ export function resolveAppreciationConfirmation(params: {
       (docProfile ? users.find((u) => u.uid === docProfile.doctorUid && u.uid !== currentUser.uid) : undefined);
 
     if (docUser) {
-      return {
+      return applyAvailabilityOverrideApproval({
         targetType,
         ruleLabel,
         majorityRequired: false,
@@ -931,10 +1209,10 @@ export function resolveAppreciationConfirmation(params: {
         targetLabels: [
           `Verified Dr. ${docUser.displayName} (${docUser.uin}${docProfile ? ` · ${docProfile.specialty}` : ''})`,
         ],
-      };
+      });
     }
     if (docProfile) {
-      return {
+      return applyAvailabilityOverrideApproval({
         targetType,
         ruleLabel,
         majorityRequired: false,
@@ -943,9 +1221,8 @@ export function resolveAppreciationConfirmation(params: {
         targetUids: [docProfile.doctorUid],
         notifyUids: [docProfile.doctorUid],
         targetLabels: [`Verified Dr. ${docProfile.doctorName} (${docProfile.doctorUin})`],
-      };
+      });
     }
-    // Fallback to Admin/Peace Leader if no verified doctor exists in directory
     const fallback = pickIndependentGuardianUids({
       excludeUids: excludeSubmitter,
       users,
@@ -954,7 +1231,7 @@ export function resolveAppreciationConfirmation(params: {
       country: currentUser.country,
       needed: 1,
     });
-    return {
+    return applyAvailabilityOverrideApproval({
       targetType,
       ruleLabel,
       majorityRequired: false,
@@ -964,7 +1241,7 @@ export function resolveAppreciationConfirmation(params: {
       targetUids: fallback.uids,
       notifyUids: fallback.uids,
       targetLabels: fallback.labels.length > 0 ? fallback.labels : ['Verified Doctor / Admin Required'],
-    };
+    });
   }
 
   // 1 — I don't have work -> Tag all Entities in your city (no confirmation / 0 Karam minted; help request only)
@@ -975,7 +1252,7 @@ export function resolveAppreciationConfirmation(params: {
   const uids = Array.from(
     new Set(effectiveEntities.flatMap((a) => [a.leaderUid, ...a.memberUids]).filter((id) => Boolean(id) && id !== currentUser.uid))
   );
-  return {
+  return applyAvailabilityOverrideApproval({
     targetType,
     ruleLabel,
     majorityRequired: false,
@@ -986,7 +1263,7 @@ export function resolveAppreciationConfirmation(params: {
     targetLabels: effectiveEntities.map(
       (a) => `${a.name} (${a.city} · Leader: ${a.leaderName}) — Work Help Request`
     ),
-  };
+  });
 }
 
 export interface RecognitionAntiCheatResult {
@@ -1113,14 +1390,15 @@ export function evaluateRecognitionAntiCheat(params: {
   const isHighValue = rawKaram >= 15;
 
   const isLeaderOnlyTarget =
-    confirmationRes.targetType === 'area' || confirmationRes.targetType === 'entity';
+    (confirmationRes.targetType === 'area' || confirmationRes.targetType === 'entity') &&
+    !confirmationRes.availabilityOverrideRequested;
 
   if (!confirmationRes.noConfirmationNeeded && (isHighValue || isRepeatPair || isNewAccountPair)) {
     if (isHighValue) flagReasons.push('High-Value Log (>=15 K): 24h escrow hold active.');
     if (isRepeatPair) flagReasons.push(`Repeat Pair Guard (${recentPairLogs} recent mutual logs in 7d): 24h audit hold active.`);
     if (isNewAccountPair) flagReasons.push('New-Account Guard (<7 days): 24h audit hold active.');
 
-    if (!isLeaderOnlyTarget) {
+    if (!isLeaderOnlyTarget && !confirmationRes.availabilityOverrideRequested) {
       minConfirmationsRequired = Math.max(minConfirmationsRequired, 2);
       if (taggedUids.length < minConfirmationsRequired) {
         const guard = pickIndependentGuardianUids({
@@ -1144,7 +1422,7 @@ export function evaluateRecognitionAntiCheat(params: {
     taggedLabels,
     notifyUids: Array.from(new Set([...confirmationRes.notifyUids, ...taggedUids])).filter((id) => id !== fromUser.uid),
     minConfirmationsRequired,
-    hold24Hours: isHighValue || isRepeatPair || isNewAccountPair,
+    hold24Hours: isHighValue || isRepeatPair || isNewAccountPair || Boolean(confirmationRes.availabilityOverrideRequested),
     collusionFlagReason: flagReasons.length > 0 ? flagReasons.join(' ') : undefined,
   };
 }

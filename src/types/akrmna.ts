@@ -123,6 +123,10 @@ export interface RecognitionRecord {
   authenticatedAt?: string;
   claimableAfter?: string;
   recipientCredited?: boolean;
+  calculatedAvailabilityScore?: number;
+  availabilityOverrideRequested?: boolean;
+  areaLeaderApprovalUid?: string;
+  areaLeaderApprovalLabel?: string;
   collusionFlagReason?: string;
   comment: string;
   workFocus?: string;
@@ -265,6 +269,8 @@ export interface ActiveWorkPinPayload {
   workFocus?: string;
   appreciationScore?: number;
   availabilityScore?: number;
+  calculatedAvailabilityScore?: number;
+  availabilityOverrideRequested?: boolean;
   dailyHourLogs?: ActiveWorkHourLog[];
   totalLoggedHours?: number;
   computedKaram?: number;

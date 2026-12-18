@@ -15,7 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType, testFirestoreConnection } from '../lib/firebase';
-import { applyConfirmationVote } from '../lib/serviceMatcher';
+import { applyConfirmationVote, resolveAreaLeaderForScope } from '../lib/serviceMatcher';
 import {
   ASSETS,
   DEFAULT_ADMIN_CONFIG,
@@ -288,6 +288,7 @@ interface AkrmnaContextValue {
     beneficiaryUids: string[];
     appreciationScore: number;
     availabilityScore: number;
+    calculatedAvailabilityScore?: number;
     completionNote?: string;
   }) => Promise<RecognitionRecord | null>;
   voteServiceRecognition: (recId: string, decision: 'confirm' | 'deny') => Promise<boolean>;
@@ -3620,6 +3621,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           workFocus: pin.payload?.workFocus || pin.description,
           appreciationScore: appScore,
           availabilityScore: availScore,
+          calculatedAvailabilityScore: pin.payload?.calculatedAvailabilityScore,
+          availabilityOverrideRequested: pin.payload?.availabilityOverrideRequested,
           dailyHourLogs: nextLogs,
           totalLoggedHours: nextTotalHours,
           computedKaram: nextComputedKaram,
@@ -3641,6 +3644,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       beneficiaryUids: string[];
       appreciationScore: number;
       availabilityScore: number;
+      calculatedAvailabilityScore?: number;
       completionNote?: string;
     }): Promise<RecognitionRecord | null> => {
       if (!requireAuth('complete active work and tag beneficiaries for confirmation')) return null;
@@ -3676,17 +3680,62 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
       const appScore = Math.min(10, Math.max(1, Math.round(params.appreciationScore || pin.payload?.appreciationScore || 5)));
       const availScore = Math.min(10, Math.max(1, Math.round(params.availabilityScore || pin.payload?.availabilityScore || 3)));
+      const calcScore = Math.min(
+        10,
+        Math.max(
+          1,
+          Math.round(
+            params.calculatedAvailabilityScore ??
+              pin.payload?.calculatedAvailabilityScore ??
+              availScore
+          )
+        )
+      );
+      const isOverride = availScore !== calcScore;
       const karamVal = Number(((totalHours * appScore) / availScore).toFixed(2));
       const nowIso = new Date().toISOString();
       const recId = `rec-work-${Date.now()}`;
-      const minConfirm = Math.floor(cleanBeneficiaries.length / 2) + 1;
 
       const beneficiaryLabels = cleanBeneficiaries.map((bUid) => {
         const u = usersRef.current.find((x) => x.uid === bUid);
         return u ? `Beneficiary: ${u.displayName} (${u.uin})` : `Beneficiary (${bUid})`;
       });
 
+      const taggedIds = [...cleanBeneficiaries];
+      const taggedLabels = [...beneficiaryLabels];
+      let areaLeaderUid: string | undefined;
+      let areaLeaderLabel: string | undefined;
+
+      if (isOverride) {
+        const leaderRes = resolveAreaLeaderForScope({
+          areaScope: pin.scope,
+          currentUser: actor,
+          users: usersRef.current,
+          peaceCandidates,
+          excludeUids: new Set([actor.uid]),
+        });
+        if (leaderRes) {
+          areaLeaderUid = leaderRes.uid;
+          areaLeaderLabel = leaderRes.label;
+          if (!taggedIds.includes(leaderRes.uid)) {
+            taggedIds.push(leaderRes.uid);
+          }
+          taggedLabels.push(
+            `Availability Override (${availScore}/10 vs calc ${calcScore}/10) — ${leaderRes.label}`
+          );
+        }
+      }
+
+      const baseBeneficiaryMin = Math.floor(cleanBeneficiaries.length / 2) + 1;
+      const minConfirm =
+        isOverride && areaLeaderUid && !cleanBeneficiaries.includes(areaLeaderUid)
+          ? Math.max(baseBeneficiaryMin + 1, taggedIds.length)
+          : baseBeneficiaryMin;
+
       const logsSummary = logs.map((l) => `${l.date}: ${l.hours}h (${l.note})`).join(' | ');
+      const serviceWords =
+        pin.payload?.serviceWords ||
+        `${pin.scope} ${pin.category.split(/\s+/)[0] || 'Service'} ${(pin.payload?.jobName || pin.title).split(/\s+/)[2] || (pin.payload?.jobName || pin.title).split(/\s+/)[0] || 'Work'}`;
       const rec: RecognitionRecord = {
         id: recId,
         fromUid: actor.uid,
@@ -3698,19 +3747,30 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sentiment: 'good',
         appreciationScore: appScore,
         availabilityScore: availScore,
+        calculatedAvailabilityScore: calcScore,
+        availabilityOverrideRequested: isOverride,
+        areaLeaderApprovalUid: areaLeaderUid,
+        areaLeaderApprovalLabel: areaLeaderLabel,
         workHours: totalHours,
         karamGenerated: karamVal,
-        serviceWords: pin.payload?.serviceWords || `${pin.scope} ${pin.category.split(/\s+/)[0] || 'Service'} Work`,
+        serviceWords,
+        serviceIndustry: pin.category,
+        serviceAction: serviceWords.split(/\s+/)[2] || undefined,
         areaScope: pin.scope,
         confirmationTargetType: 'beneficiary',
-        confirmationRuleLabel: 'Active Work Completed — Tagged Beneficiaries Confirm or Deny',
-        taggedConfirmationIds: cleanBeneficiaries,
-        taggedConfirmationLabels: beneficiaryLabels,
-        notifiedUids: cleanBeneficiaries,
+        confirmationRuleLabel: isOverride
+          ? 'Active Work Completed — Tagged Beneficiaries + Area Leader Availability Override Approval'
+          : 'Active Work Completed — Tagged Beneficiaries Confirm or Deny',
+        taggedConfirmationIds: taggedIds,
+        taggedConfirmationLabels: taggedLabels,
+        notifiedUids: taggedIds,
         confirmedByUids: [],
         deniedByUids: [],
-        requiresMajority: cleanBeneficiaries.length > 1,
+        requiresMajority: taggedIds.length > 1,
         minConfirmationsRequired: minConfirm,
+        collusionFlagReason: isOverride
+          ? `Availability Override Selected (${availScore}/10 vs calculated ${calcScore}/10): Requires Area Leader approval.`
+          : undefined,
         recipientCredited: false,
         noConfirmationNeeded: false,
         confirmationStatus: 'Pending Confirmation',
@@ -3730,10 +3790,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         payload: {
           workStatus: 'Completed',
           jobName: pin.payload?.jobName || pin.title,
-          serviceWords: pin.payload?.serviceWords || rec.serviceWords,
+          serviceWords: rec.serviceWords,
           workFocus: pin.payload?.workFocus || pin.description,
           appreciationScore: appScore,
           availabilityScore: availScore,
+          calculatedAvailabilityScore: calcScore,
+          availabilityOverrideRequested: isOverride,
           dailyHourLogs: logs,
           totalLoggedHours: totalHours,
           computedKaram: karamVal,
@@ -3745,17 +3807,17 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await addOrUpdateMapPin(completedPin);
 
       notifyTaggedUsers(
-        cleanBeneficiaries,
+        taggedIds,
         `Confirm Active Work: ${completedPin.title}`,
-        `${actor.displayName} (${actor.uin}) finished ${totalHours}h (${karamVal} K). Confirm or deny if true.`
+        `${actor.displayName} (${actor.uin}) finished ${totalHours}h (${karamVal} K).${isOverride ? ' Includes Area Leader Availability Override approval.' : ''} Confirm or deny if true.`
       );
       showToast(
-        `Active work completed (${totalHours}h · ${karamVal} K) and sent to ${cleanBeneficiaries.length} tagged beneficiary(ies).`,
+        `Active work completed (${totalHours}h · ${karamVal} K) and sent to ${cleanBeneficiaries.length} beneficiary(ies)${isOverride ? ' + Area Leader for Availability Override approval' : ''}.`,
         'success'
       );
       return rec;
     },
-    [addOrUpdateMapPin, currentUser, notifyTaggedUsers, requireAuth, showToast, syncRecordToFirestore]
+    [addOrUpdateMapPin, currentUser, notifyTaggedUsers, peaceCandidates, requireAuth, showToast, syncRecordToFirestore]
   );
 
   const voteServiceRecognition = useCallback(

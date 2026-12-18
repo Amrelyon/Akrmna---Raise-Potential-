@@ -47,6 +47,7 @@ export const NetworkingView: React.FC = () => {
     doctorProfiles,
     marketplaceListings,
     mapPins,
+    rooms,
     peaceCandidates,
     peaceTasks,
     notifyTaggedUsers,
@@ -380,9 +381,12 @@ export const NetworkingView: React.FC = () => {
       associations,
       doctorProfiles,
       mapPins,
+      recognitions,
+      rooms,
     });
-    const finalAvail = availMatch.computedScore;
-    setRecAvailability(finalAvail);
+    const calculatedAvail = availMatch.computedScore;
+    const finalAvail = Math.min(10, Math.max(1, Number(recAvailability || calculatedAvail)));
+    const isAvailOverride = finalAvail !== calculatedAvail;
 
     const confirmRes = resolveAppreciationConfirmation({
       appreciationScore: recAppreciation,
@@ -396,6 +400,8 @@ export const NetworkingView: React.FC = () => {
       selectedEntityId: recEntityId,
       selectedFamilyGroup: recFamilyGroup,
       selectedDoctorUid: recDoctorUid,
+      selectedAvailability: finalAvail,
+      calculatedAvailability: calculatedAvail,
     });
 
     const clampedHours = Math.min(12, Math.max(0.5, recWorkHours));
@@ -430,6 +436,10 @@ export const NetworkingView: React.FC = () => {
       sentiment: recSentiment,
       appreciationScore: recAppreciation,
       availabilityScore: finalAvail,
+      calculatedAvailabilityScore: calculatedAvail,
+      availabilityOverrideRequested: isAvailOverride,
+      areaLeaderApprovalUid: confirmRes.areaLeaderApprovalUid,
+      areaLeaderApprovalLabel: confirmRes.areaLeaderApprovalLabel,
       workHours: clampedHours,
       karamGenerated: karamVal,
       serviceWords: parsed.normalized,
@@ -1242,6 +1252,10 @@ export const NetworkingView: React.FC = () => {
                   <strong>{r.fromName} ({r.fromUin})</strong> → <strong>{r.toName} ({r.toUin})</strong>
                   {r.serviceWords ? ` · Service: "${r.serviceWords}"` : ''}
                   {r.areaScope ? ` · Scope: ${r.areaScope} (${r.matchedProviderCount ?? 0} matched)` : ''}
+                  {` · Avail ${r.availabilityScore}/10`}
+                  {r.availabilityOverrideRequested && r.calculatedAvailabilityScore
+                    ? ` (Override vs Calc ${r.calculatedAvailabilityScore}/10 · Area Leader)`
+                    : ''}
                 </p>
                 {(r.requiresMajority || (r.minConfirmationsRequired && r.minConfirmationsRequired > 1)) && (
                   <p className="text-[11px] font-mono-num opacity-75">

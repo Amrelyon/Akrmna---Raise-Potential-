@@ -66,6 +66,8 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
     associations,
     doctorProfiles,
     mapPins,
+    recognitions,
+    rooms,
     peaceCandidates,
   } = useAkrmna();
 
@@ -85,6 +87,27 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
   const currentIndustryWord = parsedWords.industryWord || ONE_WORD_INDUSTRIES[3]; // default Health
   const currentActionWord = (parsedWords.words[2] || '').replace(/\s+/g, '');
 
+  const runComputeMatch = (rawWords: string, scopeArg: AreaScope, allServeFlag: boolean) =>
+    computeAvailabilityMatch({
+      serviceWordsRaw: rawWords,
+      areaScope: scopeArg,
+      location: {
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        house: currentUser.familyGroup,
+      },
+      allPeopleServe: allServeFlag,
+      extraSynonyms,
+      users,
+      marketplaceListings,
+      associations,
+      doctorProfiles,
+      mapPins,
+      recognitions,
+      rooms,
+    });
+
   const handleStructuredUpdate = (
     nextScope: AreaScope,
     nextIndustry: string,
@@ -97,23 +120,7 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
       : `${nextScope} ${nextIndustry}`;
     onServiceWordsChange(composed);
 
-    const nextMatch = computeAvailabilityMatch({
-      serviceWordsRaw: composed,
-      areaScope: nextScope,
-      location: {
-        country: currentUser.country,
-        city: currentUser.city,
-        district: currentUser.district,
-        house: currentUser.familyGroup,
-      },
-      allPeopleServe: noNeedInArea,
-      extraSynonyms,
-      users,
-      marketplaceListings,
-      associations,
-      doctorProfiles,
-      mapPins,
-    });
+    const nextMatch = runComputeMatch(composed, nextScope, noNeedInArea);
     onAvailabilityChange(nextMatch.computedScore);
   };
 
@@ -166,6 +173,8 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
         associations,
         doctorProfiles,
         mapPins,
+        recognitions,
+        rooms,
       }),
     [
       serviceWords,
@@ -181,8 +190,17 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
       associations,
       doctorProfiles,
       mapPins,
+      recognitions,
+      rooms,
     ]
   );
+
+  useEffect(() => {
+    onAvailabilityChange(availMatch.computedScore);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsedWords.normalized, currentScopeWord, noNeedInArea, availMatch.computedScore]);
+
+  const isAvailabilityOverridden = availability !== availMatch.computedScore;
 
   const confirmResolution = useMemo(
     () =>
@@ -198,6 +216,8 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
         selectedEntityId,
         selectedFamilyGroup,
         selectedDoctorUid,
+        selectedAvailability: availability,
+        calculatedAvailability: availMatch.computedScore,
       }),
     [
       appreciation,
@@ -211,6 +231,8 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
       selectedEntityId,
       selectedFamilyGroup,
       selectedDoctorUid,
+      availability,
+      availMatch.computedScore,
     ]
   );
 
@@ -343,16 +365,19 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
               const raw = e.target.value;
               onServiceWordsChange(raw);
               const parsed = parseThreeWords(raw);
+              const nextScope = parsed.scopeWord || currentScopeWord;
               if (parsed.scopeWord && parsed.scopeWord !== areaScope) {
                 onAreaScopeChange(parsed.scopeWord);
               }
+              const nextMatch = runComputeMatch(raw, nextScope, noNeedInArea);
+              onAvailabilityChange(nextMatch.computedScore);
             }}
             placeholder="e.g. City Health Care"
             className="w-full px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-[#1A1610] text-xs font-mono-num"
           />
           {(!parsedWords.isValid || !parsedWords.hasValidScope || !parsedWords.hasValidIndustry) && (
             <p className="text-[11px] text-red-700 mt-1">
-              Use 3 words: Area Scope (Global/Country/City/District/House) + One-Word Industry + 1 Action word.
+              Use 3 words: Area Scope (Global/Country/City/District/House) + One-Word Category + 1 Action word.
             </p>
           )}
         </div>
@@ -368,23 +393,7 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
                 if (checked) {
                   onAvailabilityChange(10);
                 } else {
-                  const nextMatch = computeAvailabilityMatch({
-                    serviceWordsRaw: serviceWords,
-                    areaScope: currentScopeWord,
-                    location: {
-                      country: currentUser.country,
-                      city: currentUser.city,
-                      district: currentUser.district,
-                      house: currentUser.familyGroup,
-                    },
-                    allPeopleServe: false,
-                    extraSynonyms,
-                    users,
-                    marketplaceListings,
-                    associations,
-                    doctorProfiles,
-                    mapPins,
-                  });
+                  const nextMatch = runComputeMatch(serviceWords, currentScopeWord, false);
                   onAvailabilityChange(nextMatch.computedScore);
                 }
               }}
@@ -396,11 +405,14 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
             onClick={() => onAvailabilityChange(availMatch.computedScore)}
             className="px-2.5 py-1 rounded ak-gold-btn text-[11px] inline-flex items-center gap-1 cursor-pointer"
           >
-            <CheckCircle2 className="w-3 h-3" /> Apply Matched Score ({availMatch.computedScore})
+            <CheckCircle2 className="w-3 h-3" /> Use Calculated Level ({availMatch.computedScore})
           </button>
         </div>
 
         <div className="p-2 rounded-lg bg-[#F8F3E6] border border-[#C5A059]/60 text-[11px] space-y-1">
+          <p className="text-[10px] font-semibold text-[#6E521C]">
+            Counted strictly by added Scope Word within Category ({currentIndustryWord}) &amp; Same-Meaning Action ({currentActionWord || 'Any'}):
+          </p>
           <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num">
             <span>
               House: <strong>{availMatch.houseCount}</strong> · District: <strong>{availMatch.districtCount}</strong> · City:{' '}
@@ -408,7 +420,7 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
               <strong>{availMatch.globalCount}</strong>
             </span>
             <span className="font-bold text-[#8A6826]">
-              Availability: {availMatch.computedScore}/10 (Active: {availability})
+              Calculated: {availMatch.computedScore}/10 · Selected: {availability}/10
             </span>
           </div>
           <p className="opacity-85">
@@ -423,13 +435,69 @@ export const ServiceLogMatcher: React.FC<ServiceLogMatcherProps> = ({
           {(availMatch.matchedMeaningTerms.length > 0 || expandingMeaning) && (
             <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10px] text-[#6E521C]">
               <Sparkles className="w-3 h-3 shrink-0" />
-              <span>Same-meaning matches{expandingMeaning ? ' (expanding...)' : ''}:</span>
+              <span>Action same-meaning matches{expandingMeaning ? ' (expanding...)' : ''}:</span>
               {availMatch.matchedMeaningTerms.map((term) => (
                 <span key={term} className="px-1.5 py-0.5 rounded bg-white/90 border border-[#C5A059]/60 font-medium">
                   {term}
                 </span>
               ))}
             </div>
+          )}
+        </div>
+
+        {/* All 10 Levels of Availability — Calculated Level Auto-Selected, Overrides Require Area Leader Approval */}
+        <div className="p-2.5 rounded-lg bg-white border border-[#C5A059]/70 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-bold text-[#8A6826]">
+              10 Levels of Availability (Calculated Level Auto-Selected)
+            </span>
+            {isAvailabilityOverridden && (
+              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-400 font-bold text-[10px]">
+                Override Selected — Needs Area Leader Approval
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-1 max-h-48 overflow-y-auto pr-0.5">
+            {availMatch.allLevels.map((lvl) => {
+              const isCalculated = lvl.value === availMatch.computedScore;
+              const isSelected = lvl.value === availability;
+              return (
+                <button
+                  key={lvl.value}
+                  type="button"
+                  onClick={() => onAvailabilityChange(lvl.value)}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center justify-between gap-2 cursor-pointer transition ${
+                    isSelected
+                      ? isCalculated
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-950 font-semibold'
+                        : 'bg-amber-50 border-amber-500 text-amber-950 font-semibold'
+                      : isCalculated
+                        ? 'bg-[#F8F3E6] border-[#C5A059] text-[#1A1610]'
+                        : 'bg-white border-neutral-200 text-[#1A1610] hover:border-[#C5A059]'
+                  }`}
+                >
+                  <span className="leading-snug">{lvl.label}</span>
+                  <span className="shrink-0 flex items-center gap-1">
+                    {isCalculated && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold">
+                        Calculated
+                      </span>
+                    )}
+                    {isSelected && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#1A1610] text-[#E6D2A2] text-[9px] font-bold">
+                        Selected
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {isAvailabilityOverridden && (
+            <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-2.5 py-1.5 font-medium">
+              Area Leader Approval Required: You selected Level {availability} instead of the calculated Level{' '}
+              {availMatch.computedScore} ({confirmResolution.areaLeaderApprovalLabel || `${currentScopeWord} Area Leader`}).
+            </p>
           )}
         </div>
       </div>

@@ -85,6 +85,7 @@ export const ProfileModal: React.FC = () => {
     associations,
     doctorProfiles,
     marketplaceListings,
+    rooms,
     educationLessons,
     peaceCandidates,
     peaceTasks,
@@ -301,9 +302,12 @@ export const ProfileModal: React.FC = () => {
       associations,
       doctorProfiles,
       mapPins,
+      recognitions,
+      rooms,
     });
-    const matchedAvail = availMatch.computedScore;
-    setAvailability(matchedAvail);
+    const calculatedAvail = availMatch.computedScore;
+    const finalAvail = Math.min(10, Math.max(1, Number(availability || calculatedAvail)));
+    const isAvailOverride = finalAvail !== calculatedAvail;
 
     const confirmRes = resolveAppreciationConfirmation({
       appreciationScore: appreciation,
@@ -317,6 +321,8 @@ export const ProfileModal: React.FC = () => {
       selectedEntityId,
       selectedFamilyGroup,
       selectedDoctorUid,
+      selectedAvailability: finalAvail,
+      calculatedAvailability: calculatedAvail,
     });
 
     const clampedHours = Math.min(12, Math.max(0.5, workHours));
@@ -325,7 +331,7 @@ export const ProfileModal: React.FC = () => {
       toUser: user,
       appreciationScore: appreciation,
       workHours: clampedHours,
-      availabilityScore: matchedAvail,
+      availabilityScore: finalAvail,
       sentiment,
       confirmationRes: confirmRes,
       recognitions,
@@ -349,7 +355,11 @@ export const ProfileModal: React.FC = () => {
       toName: user.displayName,
       sentiment,
       appreciationScore: appreciation,
-      availabilityScore: matchedAvail,
+      availabilityScore: finalAvail,
+      calculatedAvailabilityScore: calculatedAvail,
+      availabilityOverrideRequested: isAvailOverride,
+      areaLeaderApprovalUid: confirmRes.areaLeaderApprovalUid,
+      areaLeaderApprovalLabel: confirmRes.areaLeaderApprovalLabel,
       workHours: clampedHours,
       karamGenerated: karamVal,
       serviceWords: parsed.normalized,
@@ -1452,6 +1462,11 @@ export const ProfileModal: React.FC = () => {
                                 }`}
                               >
                                 {r.confirmationStatus}
+                              </span>
+                            )}
+                            {r.availabilityOverrideRequested && (
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-400 font-semibold">
+                                Avail {r.availabilityScore}/10 Override (Calc {r.calculatedAvailabilityScore}/10 · Area Leader)
                               </span>
                             )}
                           </div>

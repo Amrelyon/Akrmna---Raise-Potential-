@@ -27,7 +27,13 @@ import {
   X,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
-import { ECONOMIC_CATEGORIES_22, MAP_PIN_COLORS } from '../data/seedData';
+import { AVAILABILITY_SCALE, ECONOMIC_CATEGORIES_22, MAP_PIN_COLORS } from '../data/seedData';
+import {
+  computeAvailabilityMatch,
+  parseThreeWords,
+  resolveAreaLeaderForScope,
+  VALID_SCOPE_WORDS,
+} from '../lib/serviceMatcher';
 import type {
   AreaScope,
   Association,
@@ -432,6 +438,7 @@ export const FrontMapView: React.FC = () => {
     respondToEmergencyPin,
     getEmergencyResponderEligibility,
     recognitions,
+    peaceCandidates,
     logActiveWorkHours,
     completeActiveWorkAndTagBeneficiaries,
     voteServiceRecognition,
@@ -480,6 +487,8 @@ export const FrontMapView: React.FC = () => {
     linkUrl: '',
     // Active Online Work fields (for kind === 'service')
     pinAsActiveWork: false,
+    workAction: 'Care',
+    workAllPeopleServe: false,
     workFocus: '',
     workAppreciation: 6,
     workAvailability: 3,
@@ -499,6 +508,61 @@ export const FrontMapView: React.FC = () => {
     healthSymptoms: '',
     healthStepText: '',
   });
+
+  const activeWork3Words = useMemo(() => {
+    const cleanAction = (newPinForm.workAction || '').trim().split(/\s+/)[0] || '';
+    return cleanAction
+      ? `${newPinForm.scope} ${newPinForm.category} ${cleanAction}`
+      : `${newPinForm.scope} ${newPinForm.category}`;
+  }, [newPinForm.scope, newPinForm.category, newPinForm.workAction]);
+
+  const activeWorkAvailMatch = useMemo(
+    () =>
+      computeAvailabilityMatch({
+        serviceWordsRaw: activeWork3Words,
+        areaScope: newPinForm.scope,
+        location: {
+          country: currentUser.country,
+          city: currentUser.city,
+          district: currentUser.district,
+          house: currentUser.familyGroup,
+        },
+        allPeopleServe: newPinForm.workAllPeopleServe,
+        users,
+        marketplaceListings,
+        associations,
+        doctorProfiles,
+        mapPins,
+        recognitions,
+        rooms,
+      }),
+    [
+      activeWork3Words,
+      newPinForm.scope,
+      newPinForm.workAllPeopleServe,
+      currentUser.country,
+      currentUser.city,
+      currentUser.district,
+      currentUser.familyGroup,
+      users,
+      marketplaceListings,
+      associations,
+      doctorProfiles,
+      mapPins,
+      recognitions,
+      rooms,
+    ]
+  );
+
+  useEffect(() => {
+    if (newPinForm.kind === 'service' && newPinForm.pinAsActiveWork) {
+      setNewPinForm((f) =>
+        f.workAvailability === activeWorkAvailMatch.computedScore
+          ? f
+          : { ...f, workAvailability: activeWorkAvailMatch.computedScore }
+      );
+    }
+  }, [newPinForm.kind, newPinForm.pinAsActiveWork, activeWorkAvailMatch.computedScore]);
 
   // Auto-select newly pinned SOS marker on map without showing any global overlay card
   useEffect(() => {
@@ -852,7 +916,10 @@ export const FrontMapView: React.FC = () => {
     }
 
     // Mode 2: Create BOTH the real platform activity record AND its linked MapPin
-    const title = newPinForm.title.trim();
+    const isActiveWorkService = newPinForm.kind === 'service' && newPinForm.pinAsActiveWork;
+    const title = isActiveWorkService
+      ? newPinForm.title.trim() || activeWork3Words
+      : newPinForm.title.trim();
     const description = newPinForm.description.trim();
     if (!title || !description) {
       showToast('Enter a title and description for the activity.', 'error');
@@ -948,6 +1015,14 @@ export const FrontMapView: React.FC = () => {
       setRooms((prev) => [roomItem, ...prev]);
       void syncRecordToFirestore('group_room', roomItem.id, roomItem.title, roomItem, false, currentUser.uid);
     } else if (kind === 'service' && newPinForm.pinAsActiveWork) {
+      const parsed3 = parseThreeWords(activeWork3Words);
+      if (!parsed3.isValid || !parsed3.hasValidScope || !parsed3.hasValidIndustry) {
+        showToast(
+          'Active Online Work requires a valid 3-word Job Name: <Scope> <Category> <1-Word Action>.',
+          'error'
+        );
+        return;
+      }
       const focusText = newPinForm.workFocus.trim();
       if (!focusText) {
         showToast('Describe what you are working on specifically for your Active Online Work pin.', 'error');
@@ -955,7 +1030,8 @@ export const FrontMapView: React.FC = () => {
       }
       const initHrs = Math.min(12, Math.max(0, Number(newPinForm.initialWorkHours || 0)));
       const appScore = Math.min(10, Math.max(1, Number(newPinForm.workAppreciation || 5)));
-      const availScore = Math.min(10, Math.max(1, Number(newPinForm.workAvailability || 3)));
+      const calcAvailScore = activeWorkAvailMatch.computedScore;
+      const availScore = Math.min(10, Math.max(1, Number(newPinForm.workAvailability || calcAvailScore)));
       const initKaram = Number(((initHrs * appScore) / availScore).toFixed(2));
       const activeWorkPin: MapPin = {
         id: pinId,
@@ -965,7 +1041,7 @@ export const FrontMapView: React.FC = () => {
         ownerAvatar: currentUser.avatarUrl,
         kind: 'service',
         category: newPinForm.category,
-        title,
+        title: parsed3.normalized,
         description,
         lat: createCoords.lat,
         lng: createCoords.lng,
@@ -978,10 +1054,13 @@ export const FrontMapView: React.FC = () => {
         editLog: [],
         payload: {
           workStatus: 'ActiveOnline',
-          jobName: title,
+          jobName: parsed3.normalized,
+          serviceWords: parsed3.normalized,
           workFocus: focusText,
           appreciationScore: appScore,
           availabilityScore: availScore,
+          calculatedAvailabilityScore: calcAvailScore,
+          availabilityOverrideRequested: availScore !== calcAvailScore,
           dailyHourLogs:
             initHrs > 0
               ? [
@@ -1010,6 +1089,8 @@ export const FrontMapView: React.FC = () => {
         title: '',
         description: '',
         workFocus: '',
+        workAction: 'Care',
+        workAllPeopleServe: false,
         videoUrl: '',
         imageUrl: '',
         documentUrl: '',
@@ -1295,6 +1376,58 @@ export const FrontMapView: React.FC = () => {
     ? mapPins.find((p) => p.id === completeWorkPinId) || null
     : null;
 
+  const completeWorkAvailMatch = useMemo(() => {
+    if (!completeWorkPin) return null;
+    const raw3 =
+      completeWorkPin.payload?.serviceWords ||
+      `${completeWorkPin.scope} ${completeWorkPin.category.split(/\s+/)[0] || 'Service'} ${
+        (completeWorkPin.payload?.jobName || completeWorkPin.title).split(/\s+/)[2] ||
+        (completeWorkPin.payload?.jobName || completeWorkPin.title).split(/\s+/)[0] ||
+        'Work'
+      }`;
+    return computeAvailabilityMatch({
+      serviceWordsRaw: raw3,
+      areaScope: completeWorkPin.scope,
+      location: {
+        country: currentUser.country,
+        city: currentUser.city,
+        district: currentUser.district,
+        house: currentUser.familyGroup,
+      },
+      users,
+      marketplaceListings,
+      associations,
+      doctorProfiles,
+      mapPins,
+      recognitions,
+      rooms,
+    });
+  }, [
+    completeWorkPin,
+    currentUser.country,
+    currentUser.city,
+    currentUser.district,
+    currentUser.familyGroup,
+    users,
+    marketplaceListings,
+    associations,
+    doctorProfiles,
+    mapPins,
+    recognitions,
+    rooms,
+  ]);
+
+  const completeOverrideAreaLeader = useMemo(() => {
+    if (!completeWorkPin) return null;
+    return resolveAreaLeaderForScope({
+      areaScope: completeWorkPin.scope,
+      currentUser,
+      users,
+      peaceCandidates,
+      excludeUids: new Set([currentUser.uid]),
+    });
+  }, [completeWorkPin, currentUser, users, peaceCandidates]);
+
   return (
     <div className="relative w-full h-[calc(100dvh-11.5rem)] md:h-[calc(100dvh-8.5rem)] lg:h-[calc(100dvh-60px)] min-h-[380px] flex flex-col">
       {/* Re-pin banner */}
@@ -1487,7 +1620,35 @@ export const FrontMapView: React.FC = () => {
                   setCompleteWorkPinId(targetPin.id);
                   setSelectedBeneficiaryUids([]);
                   setCompleteAppreciation(targetPin.payload?.appreciationScore || 6);
-                  setCompleteAvailability(targetPin.payload?.availabilityScore || 3);
+                  const liveRaw =
+                    targetPin.payload?.serviceWords ||
+                    `${targetPin.scope} ${targetPin.category.split(/\s+/)[0] || 'Service'} ${
+                      (targetPin.payload?.jobName || targetPin.title).split(/\s+/)[2] ||
+                      (targetPin.payload?.jobName || targetPin.title).split(/\s+/)[0] ||
+                      'Work'
+                    }`;
+                  const liveMatch = computeAvailabilityMatch({
+                    serviceWordsRaw: liveRaw,
+                    areaScope: targetPin.scope,
+                    location: {
+                      country: currentUser.country,
+                      city: currentUser.city,
+                      district: currentUser.district,
+                      house: currentUser.familyGroup,
+                    },
+                    users,
+                    marketplaceListings,
+                    associations,
+                    doctorProfiles,
+                    mapPins,
+                    recognitions,
+                    rooms,
+                  });
+                  setCompleteAvailability(
+                    targetPin.payload?.availabilityOverrideRequested && targetPin.payload?.availabilityScore
+                      ? targetPin.payload.availabilityScore
+                      : liveMatch.computedScore
+                  );
                   setCompleteNote('');
                 }}
                 onVoteRecognition={(recId, decision) => {
@@ -1905,10 +2066,158 @@ export const FrontMapView: React.FC = () => {
                           checked={newPinForm.pinAsActiveWork}
                           onChange={(e) => setNewPinForm((f) => ({ ...f, pinAsActiveWork: e.target.checked }))}
                         />
-                        Pin as Active Online Work (Earn Karam by logging daily hours &amp; tagging beneficiaries)
+                        Pin as Active Online Work (3-Word Job Name · Earn Karam by daily hours &amp; beneficiaries)
                       </label>
                       {newPinForm.pinAsActiveWork && (
-                        <div className="space-y-2 pt-1 border-t border-[#C5A059]/40">
+                        <div className="space-y-2.5 pt-2 border-t border-[#C5A059]/40">
+                          <div className="p-2.5 rounded-lg bg-white/85 text-[#1A1610] border border-[#C5A059] space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-[#8A6826]">
+                                Full 3-Word Job Name: {activeWork3Words}
+                              </span>
+                              <span className="text-[10px] font-mono-num px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-semibold">
+                                Scope · Category · Action
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <label className="block space-y-1">
+                                <span className="font-medium">1. Scope Word</span>
+                                <select
+                                  value={newPinForm.scope}
+                                  onChange={(e) => setNewPinForm((f) => ({ ...f, scope: e.target.value as AreaScope }))}
+                                  className="w-full px-2 py-1.5 rounded-lg border border-[#C5A059] bg-white text-[#1A1610]"
+                                >
+                                  {VALID_SCOPE_WORDS.map((sc) => (
+                                    <option key={sc} value={sc}>{sc}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="block space-y-1">
+                                <span className="font-medium">2. Category Word</span>
+                                <select
+                                  value={newPinForm.category}
+                                  onChange={(e) => setNewPinForm((f) => ({ ...f, category: e.target.value }))}
+                                  className="w-full px-2 py-1.5 rounded-lg border border-[#C5A059] bg-white text-[#1A1610]"
+                                >
+                                  {(adminConfig.basketCategories?.length === 22
+                                    ? adminConfig.basketCategories
+                                    : ECONOMIC_CATEGORIES_22
+                                  ).map((c) => (
+                                    <option key={c.id} value={c.name}>{c.name}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="block space-y-1">
+                                <span className="font-medium">3. 1-Word Action *</span>
+                                <input
+                                  type="text"
+                                  required
+                                  placeholder="e.g. Solar / Care / Coding"
+                                  value={newPinForm.workAction}
+                                  onChange={(e) =>
+                                    setNewPinForm((f) => ({
+                                      ...f,
+                                      workAction: e.target.value.replace(/\s+/g, ''),
+                                    }))
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-[#C5A059] bg-white text-[#1A1610]"
+                                />
+                              </label>
+                            </div>
+                            <div className="p-2 rounded bg-[#F8F3E6] border border-[#C5A059]/60 text-[11px] space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2 font-mono-num">
+                                <span>
+                                  Added Scope Counts — House: <strong>{activeWorkAvailMatch.houseCount}</strong> · District:{' '}
+                                  <strong>{activeWorkAvailMatch.districtCount}</strong> · City:{' '}
+                                  <strong>{activeWorkAvailMatch.cityCount}</strong> · Country:{' '}
+                                  <strong>{activeWorkAvailMatch.countryCount}</strong> · Global:{' '}
+                                  <strong>{activeWorkAvailMatch.globalCount}</strong>
+                                </span>
+                                <span className="font-bold text-[#8A6826]">
+                                  Calculated: Level {activeWorkAvailMatch.computedScore}/10
+                                </span>
+                              </div>
+                              <p className="opacity-85">{activeWorkAvailMatch.coverageDetail}</p>
+                              {activeWorkAvailMatch.matchedMeaningTerms.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 text-[10px] text-[#6E521C]">
+                                  <span>Same-meaning action matches:</span>
+                                  {activeWorkAvailMatch.matchedMeaningTerms.map((term) => (
+                                    <span key={term} className="px-1.5 py-0.5 rounded bg-white border border-[#C5A059]/60">
+                                      {term}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
+                                <input
+                                  type="checkbox"
+                                  checked={newPinForm.workAllPeopleServe}
+                                  onChange={(e) =>
+                                    setNewPinForm((f) => ({ ...f, workAllPeopleServe: e.target.checked }))
+                                  }
+                                />
+                                All people serve it (Level 10)
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setNewPinForm((f) => ({
+                                    ...f,
+                                    workAvailability: activeWorkAvailMatch.computedScore,
+                                  }))
+                                }
+                                className="px-2 py-0.5 rounded ak-gold-btn text-[10px] cursor-pointer"
+                              >
+                                Select Calculated Level ({activeWorkAvailMatch.computedScore})
+                              </button>
+                            </div>
+                            <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                              {AVAILABILITY_SCALE.map((lvl) => {
+                                const isCalc = lvl.value === activeWorkAvailMatch.computedScore;
+                                const isSel = lvl.value === newPinForm.workAvailability;
+                                return (
+                                  <button
+                                    key={lvl.value}
+                                    type="button"
+                                    onClick={() =>
+                                      setNewPinForm((f) => ({ ...f, workAvailability: lvl.value }))
+                                    }
+                                    className={`w-full text-left px-2 py-1 rounded border text-[10px] flex items-center justify-between gap-1 cursor-pointer ${
+                                      isSel
+                                        ? isCalc
+                                          ? 'bg-emerald-50 border-emerald-500 font-semibold text-emerald-950'
+                                          : 'bg-amber-50 border-amber-500 font-semibold text-amber-950'
+                                        : isCalc
+                                          ? 'bg-[#F8F3E6] border-[#C5A059] text-[#1A1610]'
+                                          : 'bg-white border-neutral-200 text-[#1A1610]'
+                                    }`}
+                                  >
+                                    <span>{lvl.label}</span>
+                                    <span className="shrink-0 flex items-center gap-1">
+                                      {isCalc && (
+                                        <span className="px-1 py-0.5 rounded bg-emerald-600 text-white text-[9px]">
+                                          Calculated
+                                        </span>
+                                      )}
+                                      {isSel && (
+                                        <span className="px-1 py-0.5 rounded bg-[#1A1610] text-[#E6D2A2] text-[9px]">
+                                          Selected
+                                        </span>
+                                      )}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {newPinForm.workAvailability !== activeWorkAvailMatch.computedScore && (
+                              <p className="text-[10px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-1 font-semibold">
+                                Custom Level ({newPinForm.workAvailability} vs Calculated {activeWorkAvailMatch.computedScore}): Requires {newPinForm.scope} Area Leader approval on completion.
+                              </p>
+                            )}
+                          </div>
+
                           <label className="block space-y-1">
                             <span className="font-semibold">What are you working on specifically? *</span>
                             <input
@@ -1920,7 +2229,7 @@ export const FrontMapView: React.FC = () => {
                               className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-white text-[#1A1610]"
                             />
                           </label>
-                          <div className="grid grid-cols-3 gap-2">
+                          <div className="grid grid-cols-2 gap-2">
                             <label className="block space-y-1">
                               <span className="font-medium">Appreciation (1–10)</span>
                               <input
@@ -1929,17 +2238,6 @@ export const FrontMapView: React.FC = () => {
                                 max={10}
                                 value={newPinForm.workAppreciation}
                                 onChange={(e) => setNewPinForm((f) => ({ ...f, workAppreciation: Number(e.target.value) }))}
-                                className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-white text-[#1A1610] font-mono-num"
-                              />
-                            </label>
-                            <label className="block space-y-1">
-                              <span className="font-medium">Availability (1–10)</span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={10}
-                                value={newPinForm.workAvailability}
-                                onChange={(e) => setNewPinForm((f) => ({ ...f, workAvailability: Number(e.target.value) }))}
                                 className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-white text-[#1A1610] font-mono-num"
                               />
                             </label>
@@ -2140,23 +2438,25 @@ export const FrontMapView: React.FC = () => {
                     </>
                   )}
 
-                  <label className="block space-y-1 sm:col-span-2">
-                    <span className="font-medium">
-                      {newPinForm.kind === 'health'
-                        ? 'Condition Name (max 3 words)'
-                        : newPinForm.kind === 'interest'
-                          ? 'Looking For (Headline)'
-                          : 'Activity Title'}
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      placeholder={`Enter ${MAP_PIN_COLORS[newPinForm.kind].label} title...`}
-                      value={newPinForm.title}
-                      onChange={(e) => setNewPinForm((f) => ({ ...f, title: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
-                    />
-                  </label>
+                  {!(newPinForm.kind === 'service' && newPinForm.pinAsActiveWork) && (
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="font-medium">
+                        {newPinForm.kind === 'health'
+                          ? 'Condition Name (max 3 words)'
+                          : newPinForm.kind === 'interest'
+                            ? 'Looking For (Headline)'
+                            : 'Activity Title'}
+                      </span>
+                      <input
+                        type="text"
+                        required
+                        placeholder={`Enter ${MAP_PIN_COLORS[newPinForm.kind].label} title...`}
+                        value={newPinForm.title}
+                        onChange={(e) => setNewPinForm((f) => ({ ...f, title: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                    </label>
+                  )}
 
                   <label className="block space-y-1 sm:col-span-2">
                     <span className="font-medium">Description & Details</span>
@@ -2312,18 +2612,74 @@ export const FrontMapView: React.FC = () => {
                   className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
                 />
               </label>
-              <label className="space-y-1">
-                <span className="font-semibold">Availability (1–10)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={10}
-                  value={completeAvailability}
-                  onChange={(e) => setCompleteAvailability(Math.min(10, Math.max(1, Number(e.target.value) || 1)))}
-                  className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
-                />
-              </label>
+              <div className="space-y-1">
+                <span className="font-semibold block">Calculated Availability</span>
+                <div className="px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-emerald-500/10 font-mono-num flex items-center justify-between">
+                  <span>Level {completeWorkAvailMatch?.computedScore ?? completeAvailability}/10</span>
+                  {completeWorkAvailMatch && completeAvailability !== completeWorkAvailMatch.computedScore && (
+                    <button
+                      type="button"
+                      onClick={() => setCompleteAvailability(completeWorkAvailMatch.computedScore)}
+                      className="underline text-[10px] font-bold cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
+
+            {completeWorkAvailMatch && (
+              <div className="space-y-1.5 rounded-xl border border-[var(--ak-border)] p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    10 Levels of Availability ({completeWorkPin.payload.serviceWords || completeWorkPin.title})
+                  </span>
+                  {completeAvailability !== completeWorkAvailMatch.computedScore && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-400 text-[10px] font-bold">
+                      Override — Area Leader Tagged
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                  {AVAILABILITY_SCALE.map((lvl) => {
+                    const isCalc = lvl.value === completeWorkAvailMatch.computedScore;
+                    const isSel = lvl.value === completeAvailability;
+                    return (
+                      <button
+                        key={lvl.value}
+                        type="button"
+                        onClick={() => setCompleteAvailability(lvl.value)}
+                        className={`w-full text-left px-2 py-1 rounded border text-[10px] flex items-center justify-between gap-1 cursor-pointer ${
+                          isSel
+                            ? isCalc
+                              ? 'bg-emerald-50 border-emerald-500 font-semibold text-emerald-950'
+                              : 'bg-amber-50 border-amber-500 font-semibold text-amber-950'
+                            : isCalc
+                              ? 'bg-[#F8F3E6] border-[#C5A059] text-[#1A1610]'
+                              : 'bg-white border-neutral-200 text-[#1A1610]'
+                        }`}
+                      >
+                        <span>{lvl.label}</span>
+                        <span className="shrink-0 flex items-center gap-1">
+                          {isCalc && (
+                            <span className="px-1 py-0.5 rounded bg-emerald-600 text-white text-[9px]">Calculated</span>
+                          )}
+                          {isSel && (
+                            <span className="px-1 py-0.5 rounded bg-[#1A1610] text-[#E6D2A2] text-[9px]">Selected</span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {completeAvailability !== completeWorkAvailMatch.computedScore && (
+                  <p className="text-[10px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-1 font-medium">
+                    Area Leader Approval Required: {completeOverrideAreaLeader?.label || `${completeWorkPin.scope} Area Leader`} will also be tagged to approve Level {completeAvailability} instead of calculated Level {completeWorkAvailMatch.computedScore}.
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <span className="font-semibold block">
@@ -2392,6 +2748,7 @@ export const FrontMapView: React.FC = () => {
                     beneficiaryUids: selectedBeneficiaryUids,
                     appreciationScore: completeAppreciation,
                     availabilityScore: completeAvailability,
+                    calculatedAvailabilityScore: completeWorkAvailMatch?.computedScore,
                     completionNote: completeNote,
                   });
                   if (ok) setCompleteWorkPinId(null);

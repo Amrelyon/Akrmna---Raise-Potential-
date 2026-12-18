@@ -63,6 +63,7 @@ export const BankEconomyView: React.FC = () => {
     doctorProfiles,
     marketplaceListings,
     mapPins,
+    rooms,
     peaceCandidates,
     peaceTasks,
     notifyTaggedUsers,
@@ -270,10 +271,13 @@ export const BankEconomyView: React.FC = () => {
       associations,
       doctorProfiles,
       mapPins,
+      recognitions,
+      rooms,
     });
-    const finalAvail = availMatch.computedScore;
+    const calculatedAvail = availMatch.computedScore;
+    const finalAvail = Math.min(10, Math.max(1, Number(availability || calculatedAvail)));
+    const isAvailOverride = finalAvail !== calculatedAvail;
     const clampedHours = Math.min(12, Math.max(0.5, workHours));
-    setAvailability(finalAvail);
 
     const confirmRes = resolveAppreciationConfirmation({
       appreciationScore: appreciation,
@@ -287,6 +291,8 @@ export const BankEconomyView: React.FC = () => {
       selectedEntityId,
       selectedFamilyGroup,
       selectedDoctorUid,
+      selectedAvailability: finalAvail,
+      calculatedAvailability: calculatedAvail,
     });
 
     const antiCheat = evaluateRecognitionAntiCheat({
@@ -319,6 +325,10 @@ export const BankEconomyView: React.FC = () => {
       sentiment: 'good' as const,
       appreciationScore: appreciation,
       availabilityScore: finalAvail,
+      calculatedAvailabilityScore: calculatedAvail,
+      availabilityOverrideRequested: isAvailOverride,
+      areaLeaderApprovalUid: confirmRes.areaLeaderApprovalUid,
+      areaLeaderApprovalLabel: confirmRes.areaLeaderApprovalLabel,
       workHours: clampedHours,
       karamGenerated: finalKaram,
       serviceWords: parsed.normalized,
@@ -774,6 +784,9 @@ export const BankEconomyView: React.FC = () => {
                         <div className="flex flex-wrap items-center justify-between gap-2 opacity-75 font-mono-num">
                           <span>
                             {r.workHours}h × App {r.appreciationScore} ÷ Avail {r.availabilityScore}
+                            {r.availabilityOverrideRequested && r.calculatedAvailabilityScore
+                              ? ` (Calc ${r.calculatedAvailabilityScore} · Area Leader Approval)`
+                              : ''}
                             {r.areaScope ? ` (${r.areaScope}: ${r.matchedProviderCount ?? 0} matched)` : ''}
                           </span>
                           {((r.taggedConfirmationIds?.length || 0) > 0 && !r.noConfirmationNeeded) && (
