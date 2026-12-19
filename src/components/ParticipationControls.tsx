@@ -3,6 +3,8 @@ import { Edit3, Flag, History, Lock, Trash2 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import type { EditLogEntry, MediaAttachment } from '../types/akrmna';
 import { MediaAttachmentFields } from './MediaBlock';
+import { PostShareBookmarkActions } from './PostShareBookmarkActions';
+import type { NavSection } from '../types/akrmna';
 
 interface ParticipationControlsProps {
   isOwner: boolean;
@@ -15,6 +17,10 @@ interface ParticipationControlsProps {
   onDelete?: () => void;
   onReport?: (reason: string) => void;
   compact?: boolean;
+  shareSection?: NavSection;
+  shareItemId?: string;
+  shareTitle?: string;
+  shareSummary?: string;
 }
 
 export const ParticipationControls: React.FC<ParticipationControlsProps> = ({
@@ -28,8 +34,12 @@ export const ParticipationControls: React.FC<ParticipationControlsProps> = ({
   onDelete,
   onReport,
   compact = false,
+  shareSection,
+  shareItemId,
+  shareTitle,
+  shareSummary,
 }) => {
-  const { isSignedIn, requireAuth } = useAkrmna();
+  const { isSignedIn, requireAuth, activeSection } = useAkrmna();
   const [editing, setEditing] = useState(false);
   const [titleDraft, setTitleDraft] = useState(initialTitle || '');
   const [mediaDraft, setMediaDraft] = useState<MediaAttachment>(initialMedia || {});
@@ -73,6 +83,16 @@ export const ParticipationControls: React.FC<ParticipationControlsProps> = ({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        {shareItemId && (
+          <PostShareBookmarkActions
+            section={shareSection || activeSection}
+            itemId={shareItemId}
+            title={shareTitle || initialTitle || 'Akrmna Post'}
+            summary={shareSummary || initialMedia?.text}
+            compact={compact}
+          />
+        )}
+
         {isSignedIn && isOwner && onSaveEdit && (
           <button
             type="button"

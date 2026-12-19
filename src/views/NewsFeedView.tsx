@@ -1868,8 +1868,12 @@ export const NewsFeedView: React.FC = () => {
                     </div>
                   )}
 
-                {/* Edit / Log / Conditional Delete / Admin Delete / Report */}
+                {/* Edit / Log / Conditional Delete / Admin Delete / Report / Share & Bookmark */}
                 <ParticipationControls
+                  shareSection="news"
+                  shareItemId={post.id}
+                  shareTitle={post.title}
+                  shareSummary={post.text}
                   isOwner={isOwner}
                   isAdmin={isAdminUser}
                   hasChildParticipation={hasChild}

@@ -431,6 +431,10 @@ const PinMarkerItem: React.FC<MarkerItemProps> = ({
             <div className="pt-1 border-t border-neutral-200">
               <ParticipationControls
                 compact
+                shareSection="map"
+                shareItemId={pin.id}
+                shareTitle={pin.title}
+                shareSummary={pin.description}
                 isOwner={pin.ownerUid === currentUid}
                 isAdmin={isAdmin}
                 hasChildParticipation={hasChildParticipation}

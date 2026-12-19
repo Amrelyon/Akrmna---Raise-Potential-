@@ -330,6 +330,36 @@ service cloud.firestore {
         newP.minConfirmationsRequired <= newP.taggedConfirmationIds.size();
     }
 
+    function isAssocDecisionMaker(assocId, uid) {
+      return isValidId(assocId) &&
+        exists(/databases/$(database)/documents/platform_records/$(assocId)) &&
+        get(/databases/$(database)/documents/platform_records/$(assocId)).data.domain == 'association' &&
+        (
+          (('creatorUid' in get(/databases/$(database)/documents/platform_records/$(assocId)).data.payload) &&
+            get(/databases/$(database)/documents/platform_records/$(assocId)).data.payload.creatorUid == uid) ||
+          get(/databases/$(database)/documents/platform_records/$(assocId)).data.payload.leaderUid == uid
+        );
+    }
+
+    function isValidDecisionVoteOrOpinionUpdate(oldP, newP) {
+      return newP.scope == oldP.scope &&
+        newP.authorUid == oldP.authorUid &&
+        (!('associationId' in oldP) || newP.associationId == oldP.associationId) &&
+        newP.diff(oldP).affectedKeys().hasOnly(['opinions', 'officialDecision', 'status', 'updatedAt']) &&
+        (
+          !('officialDecision' in oldP) ||
+          !('officialDecision' in newP) ||
+          (
+            newP.officialDecision.status == oldP.officialDecision.status &&
+            newP.officialDecision.note == oldP.officialDecision.note &&
+            newP.officialDecision.decidedByUid == oldP.officialDecision.decidedByUid
+          )
+        ) &&
+        (
+          !('officialDecision' in newP) || ('officialDecision' in oldP)
+        );
+    }
+
     function isValidReport(data) {
       return data.keys().hasAll(['id', 'reporterUid', 'reporterUin', 'targetType', 'targetId', 'reason', 'status']) &&
         data.keys().hasOnly(['id', 'reporterUid', 'reporterUin', 'targetType', 'targetId', 'targetTitle', 'reason', 'status', 'createdAt']) &&
@@ -618,7 +648,15 @@ service cloud.firestore {
             (incoming().domain == 'doctor_profile' && incoming().payload.doctorUid == request.auth.uid && (!('verificationStatus' in incoming().payload) || incoming().payload.verificationStatus == 'Pending')) ||
             (incoming().domain == 'p2p_exchange' && incoming().payload.ownerUid == request.auth.uid && incoming().payload.status == 'Open') ||
             (incoming().domain == 'engineering_order' && incoming().payload.buyerUid == request.auth.uid && incoming().payload.status == 'EscrowedPendingFulfillment') ||
-            !(incoming().domain in ['recognition_record', 'peace_task', 'peace_force', 'doctor_profile', 'p2p_exchange', 'engineering_order'])
+            (incoming().domain == 'decision_entry' &&
+              incoming().payload.authorUid == request.auth.uid &&
+              incoming().payload.status == 'Open' &&
+              incoming().payload.scope in ['platform', 'association'] &&
+              !('officialDecision' in incoming().payload)) ||
+            !(incoming().domain in [
+              'recognition_record', 'peace_task', 'peace_force', 'doctor_profile',
+              'p2p_exchange', 'engineering_order', 'platform_announcement', 'decision_entry'
+            ])
           )
         )
       );
@@ -828,12 +866,37 @@ service cloud.firestore {
                   incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt'])
                 )
               )
+            ) ||
+            // Domain 8: User Bookmarks (Strictly owner-only update)
+            (
+              existing().domain == 'user_bookmarks' &&
+              existing().ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'payload', 'updatedAt'])
+            ) ||
+            // Domain 9: Decision Ledger Entries (Platform Admin or Association Creator/CEO decides; verified users contribute opinions & vote)
+            (
+              existing().domain == 'decision_entry' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
+              (
+                (
+                  existing().payload.scope == 'association' &&
+                  ('associationId' in existing().payload) &&
+                  isAssocDecisionMaker(existing().payload.associationId, request.auth.uid) &&
+                  incoming().payload.authorUid == existing().payload.authorUid &&
+                  incoming().payload.scope == existing().payload.scope &&
+                  incoming().payload.associationId == existing().payload.associationId
+                ) ||
+                isValidDecisionVoteOrOpinionUpdate(existing().payload, incoming().payload)
+              )
             )
           )
         )
       );
       allow delete: if isValidId(recordId) && isVerified() &&
-        (existing().ownerUid == request.auth.uid || isAdmin());
+        (
+          (existing().domain == 'platform_announcement' && isAdmin()) ||
+          (existing().domain != 'platform_announcement' && (existing().ownerUid == request.auth.uid || isAdmin()))
+        );
     }
 
     match /reports/{reportId} {
@@ -849,8 +912,8 @@ service cloud.firestore {
     }
 
     match /platform_config/{configId} {
-      allow get: if isValidId(configId) && (configId != 'admin_private' || isAdmin());
-      allow list: if isAdmin() || resource.data.id != 'admin_private';
+      allow get: if isValidId(configId) && (!(configId in ['admin_private', 'previous_version_backup']) || isAdmin());
+      allow list: if isAdmin() || !(resource.data.id in ['admin_private', 'previous_version_backup']);
       allow create, update: if isValidId(configId) && isAdmin() && isValidPlatformRecord(incoming());
       allow delete: if isValidId(configId) && isAdmin();
     }

@@ -1781,6 +1781,10 @@ export const TechnologyEngineeringView: React.FC = () => {
                         />
                         <ParticipationControls
                           compact
+                          shareSection="technology"
+                          shareItemId={fn.id}
+                          shareTitle={fn.title}
+                          shareSummary={fn.description}
                           isOwner={fn.developerUid === currentUser.uid}
                           isAdmin={isAdminUser}
                           hasChildParticipation={
@@ -3103,6 +3107,10 @@ export const TechnologyEngineeringView: React.FC = () => {
 
                       <ParticipationControls
                         compact
+                        shareSection="technology"
+                        shareItemId={prod.id}
+                        shareTitle={prod.title}
+                        shareSummary={prod.description}
                         isOwner={isEngineerOwner}
                         isAdmin={isAdminUser}
                         hasChildParticipation={

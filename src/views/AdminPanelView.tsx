@@ -24,6 +24,9 @@ import { PRIMARY_ADMIN_EMAIL, useAkrmna } from '../context/AkrmnaContext';
 import { DEFAULT_ADMIN_CONFIG, ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { sanitizeHttpUrl } from '../components/MediaBlock';
+import { AdminAnnouncementsPanel } from '../components/AdminAnnouncementsPanel';
+import { AdminUpdateRecoveryPanel } from '../components/AdminUpdateRecoveryPanel';
+import { DecisionLedgerPanel } from '../components/DecisionLedgerPanel';
 import type { AdminReport, EconomicCategoryDef } from '../types/akrmna';
 
 export const AdminPanelView: React.FC = () => {
@@ -1525,6 +1528,22 @@ export const AdminPanelView: React.FC = () => {
           </div>
         );
       })()}
+
+      {/* Admin Platform Announcements */}
+      <AdminAnnouncementsPanel />
+
+      {/* Admin Update Preview Sandbox & Single Previous-Version Recovery System */}
+      <AdminUpdateRecoveryPanel />
+
+      {/* Public Platform Decision Ledger (Admin view with official decision controls) */}
+      <DecisionLedgerPanel
+        scope="platform"
+        canDecide={isAdminUser}
+        canParticipate={isAdminUser || isSignedIn}
+        decisionMakerLabel="Admin"
+        participantLabel="Users"
+        title="Public Platform Decision Ledger"
+      />
 
       {/* Reports Queue */}
       <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3">

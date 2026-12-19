@@ -997,6 +997,10 @@ export const MarketplaceLogisticsView: React.FC = () => {
                     )}
                     <ParticipationControls
                       compact
+                      shareSection="marketplace"
+                      shareItemId={item.id}
+                      shareTitle={item.title}
+                      shareSummary={item.description}
                       isOwner={isOwner}
                       isAdmin={isAdminUser}
                       hasChildParticipation={item.dealsCount > 0 || Boolean(item.jobMeta?.applicants?.length)}

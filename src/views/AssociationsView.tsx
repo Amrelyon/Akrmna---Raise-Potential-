@@ -23,6 +23,8 @@ import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { PostShareBookmarkActions } from '../components/PostShareBookmarkActions';
+import { DecisionLedgerPanel } from '../components/DecisionLedgerPanel';
 import type {
   Association,
   AssociationBinPermission,
@@ -821,13 +823,21 @@ export const AssociationsView: React.FC = () => {
                     <strong>{selected.leaderName} ({selected.leaderUin})</strong> · {selected.memberUids.length} Members
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={openProfitAllocationModal}
-                  className="ak-gold-btn px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Coins className="w-4 h-4" /> Allocate &amp; Distribute Profit
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <PostShareBookmarkActions
+                    section="associations"
+                    itemId={selected.id}
+                    title={selected.name}
+                    summary={`${selected.entityCategory} Entity · ${selected.city}, ${selected.country} · ${selected.memberUids.length} members`}
+                  />
+                  <button
+                    type="button"
+                    onClick={openProfitAllocationModal}
+                    className="ak-gold-btn px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Coins className="w-4 h-4" /> Allocate &amp; Distribute Profit
+                  </button>
+                </div>
               </div>
 
               {/* 1 Changeable Leader Vote + BIN Permissions & Staff Roles (Leader 2x / Employee 1x) */}
@@ -1161,6 +1171,10 @@ export const AssociationsView: React.FC = () => {
                 <MediaBlock media={proj.media} compact />
                 <ParticipationControls
                   compact
+                  shareSection="associations"
+                  shareItemId={proj.id}
+                  shareTitle={`${selected.name} — ${proj.title}`}
+                  shareSummary={proj.description}
                   isOwner={selected.leaderUid === currentUser.uid}
                   isAdmin={isAdminUser}
                   hasChildParticipation={proj.functions.length > 0 || Boolean(proj.investmentRequest)}
@@ -2717,6 +2731,25 @@ export const AssociationsView: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* Association Decision Ledger (Creator or Elected CEO decides; members contribute & vote) */}
+          <DecisionLedgerPanel
+            scope="association"
+            associationId={selected.id}
+            associationName={selected.name}
+            canDecide={
+              currentUser.uid === selectedCreatorUid ||
+              currentUser.uid === selected.leaderUid
+            }
+            canParticipate={
+              selected.memberUids.includes(currentUser.uid) ||
+              currentUser.uid === selectedCreatorUid ||
+              currentUser.uid === selected.leaderUid
+            }
+            decisionMakerLabel="Creator / Elected CEO"
+            participantLabel="Association Members"
+            title={`${selected.name} — Decision Ledger`}
+          />
         </div>
       )}
 

@@ -22,10 +22,13 @@ import {
   Eye,
   MoreHorizontal,
   X,
+  Bookmark,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { AkrmnaLogo } from './AkrmnaLogo';
 import { LanguageSelector } from './LanguageSelector';
+import { AnnouncementBanner } from './AnnouncementBanner';
+import { BookmarksDrawer } from './BookmarksDrawer';
 import type { NavSection, PlatformTheme } from '../types/akrmna';
 
 const NAV_ITEMS: { id: NavSection; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -68,12 +71,14 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
     openProfileModal,
     triggerEmergencySos,
     unverifiedKaram,
+    bookmarks,
   } = useAkrmna();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavMoreOpen, setMobileNavMoreOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const [themeDropdownOpen, setThemeDropdownOpen] = useState(false);
+  const [bookmarksOpen, setBookmarksOpen] = useState(false);
 
   const headerRef = useRef<HTMLElement | null>(null);
   const bottomNavRef = useRef<HTMLDivElement | null>(null);
@@ -207,6 +212,19 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
             >
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               {showEmergencyText ? <span>Emergency</span> : <span className="hidden xs:inline sm:inline text-[11px]">SOS</span>}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBookmarksOpen(true)}
+              title="Saved Bookmarks"
+              aria-label="Open saved bookmarks"
+              className="ak-gold-container px-2 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0 min-h-[34px]"
+            >
+              <Bookmark className="w-3.5 h-3.5 text-[#B89246]" />
+              {bookmarks.length > 0 && (
+                <span className="font-mono-num text-[10px] font-bold">{bookmarks.length}</span>
+              )}
             </button>
 
             {showLanguageInline && <LanguageSelector />}
@@ -448,6 +466,8 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
         )}
       </header>
 
+      <AnnouncementBanner />
+
       {!isSignedIn && (
         <div className="no-print ak-gold-container-soft border-b border-[#C5A059]/40 px-3 sm:px-4 py-1.5 text-[11px] sm:text-xs flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 min-w-0">
@@ -640,6 +660,8 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
           )}
         </div>
       </nav>
+
+      <BookmarksDrawer open={bookmarksOpen} onClose={() => setBookmarksOpen(false)} />
     </div>
   );
 };

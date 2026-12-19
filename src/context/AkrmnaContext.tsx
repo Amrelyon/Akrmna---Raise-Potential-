@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType, testFirestoreConnection } from '../lib/firebase';
 import { applyConfirmationVote, resolveAreaLeaderForScope } from '../lib/serviceMatcher';
+import { computeSnapshotChecksum, getUtf8ByteLength } from '../lib/exportUtils';
 import {
   ASSETS,
   DEFAULT_ADMIN_CONFIG,
@@ -56,6 +57,7 @@ import type {
   AreaScope,
   Association,
   DaySchedule,
+  DecisionEntry,
   DeliveryOrder,
   DoctorProfile,
   EducationLesson,
@@ -80,7 +82,11 @@ import type {
   PeaceRecord,
   PeaceSectionType,
   PhysicalEngineeringProduct,
+  PlatformAnnouncement,
   PlatformTheme,
+  PlatformVersionSnapshotData,
+  PostBookmark,
+  PreviousVersionBackup,
   RecognitionRecord,
   SavedBatchPayment,
   ScheduleMeta,
@@ -303,6 +309,31 @@ interface AkrmnaContextValue {
   adminAddMockData: () => Promise<void>;
   syncRecordToFirestore: (domain: string, id: string, title: string, payload: unknown, isMock?: boolean, ownerUid?: string) => Promise<void>;
   deleteRecordFromFirestore: (collectionName: 'platform_records' | 'map_pins' | 'reports', id: string) => Promise<void>;
+
+  // Share & Bookmarks
+  bookmarks: PostBookmark[];
+  isBookmarked: (section: NavSection, itemId: string) => boolean;
+  toggleBookmark: (item: { section: NavSection; itemId: string; title: string; summary?: string }) => Promise<void>;
+  sharePost: (item: { section: NavSection; itemId: string; title: string; summary?: string }) => Promise<void>;
+  focusedShareItem: { section: NavSection; itemId: string; nonce: number } | null;
+  clearFocusedShareItem: () => void;
+
+  // Platform Announcements
+  announcements: PlatformAnnouncement[];
+  setAnnouncements: React.Dispatch<React.SetStateAction<PlatformAnnouncement[]>>;
+
+  // Decision Ledgers (Platform & Associations)
+  decisionEntries: DecisionEntry[];
+  setDecisionEntries: React.Dispatch<React.SetStateAction<DecisionEntry[]>>;
+
+  // Single Previous-Version Recovery System
+  previousVersionBackup: PreviousVersionBackup | null;
+  saveAndReplacePreviousBackup: (label?: string) => Promise<PreviousVersionBackup | null>;
+  restoreFromPreviousBackup: (options: {
+    mode: 'full' | 'selective';
+    selectiveKeys?: Record<string, string[]>;
+    overwriteNewer?: boolean;
+  }) => Promise<{ restoredCount: number; preservedNewerCount: number }>;
 }
 
 const TREASURY_FEE_TYPES = new Set<LedgerTransaction['type']>([
@@ -571,6 +602,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     isMockDataDisabledLocally() ? [] : SEED_RECOGNITIONS
   );
   const [reports, _setReports] = useState<AdminReport[]>([]);
+  const [bookmarks, _setBookmarks] = useState<PostBookmark[]>([]);
+  const [focusedShareItem, setFocusedShareItem] = useState<{ section: NavSection; itemId: string; nonce: number } | null>(null);
+  const [announcements, _setAnnouncements] = useState<PlatformAnnouncement[]>([]);
+  const [decisionEntries, _setDecisionEntries] = useState<DecisionEntry[]>([]);
+  const [previousVersionBackup, _setPreviousVersionBackup] = useState<PreviousVersionBackup | null>(null);
   const [adminConfig, _setAdminConfig] = useState<AdminConfig>(() => {
     const mockDisabled = isMockDataDisabledLocally();
     try {
@@ -783,6 +819,17 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setSavedBatches = useGuardedSetter(_setSavedBatches, 'manage batch payments');
   const setRecognitions = useGuardedSetter(_setRecognitions, 'submit or confirm service logs');
   const setP2pOrders = useGuardedSetter(_setP2pOrders, 'participate in Karam P2P exchange');
+  const setDecisionEntries = useGuardedSetter(_setDecisionEntries, 'participate in the Decision Ledger');
+  const setAnnouncements = useCallback<React.Dispatch<React.SetStateAction<PlatformAnnouncement[]>>>(
+    (value) => {
+      if (!isAdminRef.current) {
+        showToast(`Restricted: Only administrator (${PRIMARY_ADMIN_EMAIL}) can manage announcements.`, 'error');
+        return;
+      }
+      _setAnnouncements(value);
+    },
+    [showToast]
+  );
   const setReports = useCallback<React.Dispatch<React.SetStateAction<AdminReport[]>>>(
     (value) => {
       if (!isAdminRef.current) {
@@ -828,6 +875,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               basketCategories: next.basketCategories,
               adminAbsent: next.adminAbsent,
               mockDataDisabled: Boolean(next.mockDataDisabled),
+              platformVersion: next.platformVersion || '1.0.0',
               blockedAreas: next.blockedAreas || { countries: [], cities: [], families: [] },
             },
             isMock: false,
@@ -919,6 +967,36 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Test Firestore connection at boot
   useEffect(() => {
     void testFirestoreConnection();
+  }, []);
+
+  // Parse deep-link query params (?section=<sec>&item=<id>) for shared posts
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('widgetCheckout') === '1') return;
+      const sectionParam = params.get('section') as NavSection | null;
+      const itemParam = params.get('item');
+      const allowedSections: NavSection[] = [
+        'map', 'news', 'schedule', 'peace', 'networking', 'education',
+        'technology', 'health', 'associations', 'marketplace', 'bank',
+      ];
+      if (sectionParam && allowedSections.includes(sectionParam)) {
+        _setActiveSection(sectionParam);
+        if (itemParam) {
+          setFocusedShareItem({ section: sectionParam, itemId: itemParam, nonce: Date.now() });
+          if (sectionParam === 'news') setNewsFocusId(itemParam);
+          if (sectionParam === 'schedule') {
+            setScheduleSubTab('rooms');
+            setSelectedRoomId(itemParam);
+          }
+          if (sectionParam === 'peace') {
+            setPeaceFocusTarget({ recordId: itemParam, nonce: Date.now() });
+          }
+        }
+      }
+    } catch {
+      // ignore invalid URL params
+    }
   }, []);
 
   // Load public pins, public exchange/basket config, public members, and platform records on mount (available to Guests in view-only mode)
@@ -1061,6 +1139,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const delivLoaded: DeliveryOrder[] = [];
           const batchesLoaded: SavedBatchPayment[] = [];
           const peaceCandLoaded: PeaceCandidate[] = [];
+          const announcementsLoaded: PlatformAnnouncement[] = [];
+          const decisionsLoaded: DecisionEntry[] = [];
 
           recordsSnap.docs.forEach((d) => {
             const rec = d.data() as { id?: string; ownerUid?: string; domain?: string; isMock?: boolean; payload?: Record<string, unknown> };
@@ -1119,6 +1199,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             else if (rec.domain === 'logistics_provider') logProvLoaded.push(rec.payload as unknown as LogisticsProvider);
             else if (rec.domain === 'delivery_order') delivLoaded.push(rec.payload as unknown as DeliveryOrder);
             else if (rec.domain === 'saved_batch') batchesLoaded.push(rec.payload as unknown as SavedBatchPayment);
+            else if (rec.domain === 'platform_announcement') announcementsLoaded.push(rec.payload as unknown as PlatformAnnouncement);
+            else if (rec.domain === 'decision_entry') decisionsLoaded.push(rec.payload as unknown as DecisionEntry);
           });
 
           const mergeLoaded = <T extends { id: string }>(
@@ -1160,6 +1242,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           mergeLoaded(_setLogisticsProviders, logProvLoaded);
           mergeLoaded(_setDeliveryOrders, delivLoaded);
           mergeLoaded(_setSavedBatches, batchesLoaded);
+          mergeLoaded(_setAnnouncements, announcementsLoaded);
+          mergeLoaded(_setDecisionEntries, decisionsLoaded);
         }
 
         if (pinsSnap && !pinsSnap.empty) {
@@ -1488,6 +1572,14 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               return [...loadedReports, ...prev.filter((r) => !ids.has(r.id))];
             });
           }
+          // Load the single previous version backup (Admin-only)
+          const backupSnap = await getDoc(doc(db, 'platform_config', 'previous_version_backup')).catch(() => null);
+          if (backupSnap && backupSnap.exists()) {
+            const bPayload = backupSnap.data()?.payload as PreviousVersionBackup | undefined;
+            if (bPayload && bPayload.snapshot) {
+              _setPreviousVersionBackup(bPayload);
+            }
+          }
           if (ledgerSnap && !ledgerSnap.empty) {
             const loadedLedger = ledgerSnap.docs
               .map((d) => d.data() as LedgerTransaction)
@@ -1526,6 +1618,23 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               return [...unique, ...prev.filter((t) => !ids.has(t.id))];
             });
           }
+        }
+
+        // Load user's saved bookmarks
+        try {
+          const bmSnap = await getDoc(doc(db, 'platform_records', `bookmarks-${uid}`)).catch(() => null);
+          if (bmSnap && bmSnap.exists()) {
+            const items = (bmSnap.data()?.payload as { items?: PostBookmark[] } | undefined)?.items;
+            if (Array.isArray(items)) _setBookmarks(items);
+          } else {
+            const rawLocal = localStorage.getItem(`akrmna_bookmarks_${uid}`);
+            if (rawLocal) {
+              const parsed = JSON.parse(rawLocal) as PostBookmark[];
+              if (Array.isArray(parsed)) _setBookmarks(parsed);
+            }
+          }
+        } catch {
+          // ignore bookmark load errors
         }
 
         // Load P2P, Engineering, and existing karam_claims to atomically reconcile pending server-verified payouts
@@ -4871,6 +4980,341 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser.uid, isSignedIn, recognitions]
   );
 
+  const clearFocusedShareItem = useCallback(() => setFocusedShareItem(null), []);
+
+  const isBookmarked = useCallback(
+    (section: NavSection, itemId: string) =>
+      bookmarks.some((b) => b.section === section && b.itemId === itemId),
+    [bookmarks]
+  );
+
+  const toggleBookmark = useCallback(
+    async (item: { section: NavSection; itemId: string; title: string; summary?: string }) => {
+      if (!requireAuth('bookmark posts across Akrmna')) return;
+      const uid = firebaseUserRef.current?.uid;
+      if (!uid) return;
+      let nextItems: PostBookmark[] = [];
+      let added = false;
+      _setBookmarks((prev) => {
+        const exists = prev.some((b) => b.section === item.section && b.itemId === item.itemId);
+        if (exists) {
+          nextItems = prev.filter((b) => !(b.section === item.section && b.itemId === item.itemId));
+          added = false;
+        } else {
+          const entry: PostBookmark = {
+            id: `${item.section}::${item.itemId}`,
+            section: item.section,
+            itemId: item.itemId,
+            title: (item.title || 'Untitled post').slice(0, 180),
+            summary: (item.summary || '').slice(0, 280),
+            createdAt: new Date().toISOString(),
+          };
+          nextItems = [entry, ...prev].slice(0, 250);
+          added = true;
+        }
+        return nextItems;
+      });
+      try {
+        localStorage.setItem(`akrmna_bookmarks_${uid}`, JSON.stringify(nextItems));
+      } catch {
+        // ignore storage errors
+      }
+      await syncRecordToFirestore(
+        'user_bookmarks',
+        `bookmarks-${uid}`,
+        'User Bookmarks',
+        { items: nextItems },
+        false,
+        uid
+      );
+      showToast(added ? 'Saved to your bookmarks.' : 'Removed from bookmarks.', added ? 'success' : 'info');
+    },
+    [requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const sharePost = useCallback(
+    async (item: { section: NavSection; itemId: string; title: string; summary?: string }) => {
+      const shareUrl = `${window.location.origin}/?section=${encodeURIComponent(item.section)}&item=${encodeURIComponent(item.itemId)}`;
+      const shareData = {
+        title: item.title || 'Akrmna Post',
+        text: item.summary ? `${item.title} — ${item.summary.slice(0, 140)}` : item.title || 'Check out this post on Akrmna',
+        url: shareUrl,
+      };
+      try {
+        if (typeof navigator.share === 'function') {
+          await navigator.share(shareData);
+          showToast('Post shared.', 'success');
+          return;
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+      }
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareUrl);
+          showToast('Share link copied to clipboard.', 'success');
+          return;
+        }
+      } catch {
+        // fall through to fallback copy
+      }
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = shareUrl;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Share link copied to clipboard.', 'success');
+      } catch {
+        showToast(`Share URL: ${shareUrl}`, 'info');
+      }
+    },
+    [showToast]
+  );
+
+  const buildLiveSnapshot = useCallback((): PlatformVersionSnapshotData => {
+    const clean = <T extends { isMock?: boolean }>(arr: T[]) => arr.filter((x) => !x.isMock);
+    return {
+      adminConfig: adminConfigRef.current,
+      newsPosts: clean(newsPosts),
+      mapPins: clean(mapPins),
+      rooms: clean(rooms),
+      peaceRecords: clean(peaceRecords),
+      interestPosts: clean(interestPosts),
+      interestResponses: clean(interestResponses),
+      educationLessons: clean(educationLessons),
+      aiFunctions: clean(aiFunctions),
+      physicalProducts: clean(physicalProducts),
+      healthGuides: clean(healthGuides),
+      doctorProfiles: clean(doctorProfiles),
+      associations: clean(associations),
+      marketplaceListings: clean(marketplaceListings),
+      logisticsProviders: clean(logisticsProviders),
+      recognitions: clean(recognitions),
+      announcements,
+      decisionEntries,
+    };
+  }, [
+    newsPosts, mapPins, rooms, peaceRecords, interestPosts, interestResponses,
+    educationLessons, aiFunctions, physicalProducts, healthGuides, doctorProfiles,
+    associations, marketplaceListings, logisticsProviders, recognitions, announcements, decisionEntries,
+  ]);
+
+  const saveAndReplacePreviousBackup = useCallback(
+    async (label = 'Pre-update verified snapshot'): Promise<PreviousVersionBackup | null> => {
+      if (!isAdminRef.current || !firebaseUserRef.current) {
+        showToast('Only the primary administrator can create or replace the backup.', 'error');
+        return null;
+      }
+      const snapshot = buildLiveSnapshot();
+      const serialized = JSON.stringify(snapshot);
+      const byteSize = getUtf8ByteLength(serialized);
+      const checksum = computeSnapshotChecksum(serialized);
+      const counts: Record<string, number> = {
+        newsPosts: snapshot.newsPosts.length,
+        mapPins: snapshot.mapPins.length,
+        rooms: snapshot.rooms.length,
+        peaceRecords: snapshot.peaceRecords.length,
+        interestPosts: snapshot.interestPosts.length,
+        interestResponses: snapshot.interestResponses.length,
+        educationLessons: snapshot.educationLessons.length,
+        aiFunctions: snapshot.aiFunctions.length,
+        physicalProducts: snapshot.physicalProducts.length,
+        healthGuides: snapshot.healthGuides.length,
+        doctorProfiles: snapshot.doctorProfiles.length,
+        associations: snapshot.associations.length,
+        marketplaceListings: snapshot.marketplaceListings.length,
+        logisticsProviders: snapshot.logisticsProviders.length,
+        recognitions: snapshot.recognitions.length,
+        announcements: snapshot.announcements.length,
+        decisionEntries: snapshot.decisionEntries.length,
+      };
+      const backup: PreviousVersionBackup = {
+        version: adminConfigRef.current.platformVersion || '1.0.0',
+        label: label.slice(0, 140),
+        savedAt: new Date().toISOString(),
+        savedByEmail: firebaseUserRef.current.email || PRIMARY_ADMIN_EMAIL,
+        checksum,
+        byteSize,
+        counts,
+        snapshot,
+      };
+      // Verify integrity before replacing the single previous backup doc
+      const verifySerialized = JSON.stringify(backup.snapshot);
+      if (computeSnapshotChecksum(verifySerialized) !== checksum) {
+        showToast('Backup verification failed (checksum mismatch). Existing backup preserved.', 'error');
+        return null;
+      }
+      if (byteSize > 950_000) {
+        showToast(
+          `Snapshot is ${(byteSize / 1024).toFixed(0)} KB (near 1 MB cloud doc limit). Download JSON backup before updating.`,
+          'error'
+        );
+        return null;
+      }
+      try {
+        // Strictly overwrite the SINGLE document so storage never multiplies
+        await setDoc(doc(db, 'platform_config', 'previous_version_backup'), {
+          id: 'previous_version_backup',
+          domain: 'admin_backup',
+          ownerUid: firebaseUserRef.current.uid,
+          title: `Previous Working Version Backup (${backup.version})`,
+          payload: backup,
+          isMock: false,
+          updatedAt: backup.savedAt,
+        });
+        _setPreviousVersionBackup(backup);
+        showToast(`Verified & replaced single previous backup (v${backup.version}).`, 'success');
+        return backup;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'platform_config/previous_version_backup');
+        return null;
+      }
+    },
+    [buildLiveSnapshot, showToast]
+  );
+
+  const restoreFromPreviousBackup = useCallback(
+    async (options: {
+      mode: 'full' | 'selective';
+      selectiveKeys?: Record<string, string[]>;
+      overwriteNewer?: boolean;
+    }): Promise<{ restoredCount: number; preservedNewerCount: number }> => {
+      if (!isAdminRef.current || !firebaseUserRef.current) {
+        showToast('Only the primary administrator can restore from backup.', 'error');
+        return { restoredCount: 0, preservedNewerCount: 0 };
+      }
+      const backup = previousVersionBackup;
+      if (!backup?.snapshot) {
+        showToast('No previous version backup available.', 'error');
+        return { restoredCount: 0, preservedNewerCount: 0 };
+      }
+      const verifyChecksum = computeSnapshotChecksum(JSON.stringify(backup.snapshot));
+      if (verifyChecksum !== backup.checksum) {
+        showToast('Backup integrity check failed. Restore aborted.', 'error');
+        return { restoredCount: 0, preservedNewerCount: 0 };
+      }
+
+      const snap = backup.snapshot;
+      let restoredCount = 0;
+      let preservedNewerCount = 0;
+      const backupTimeMs = Date.parse(backup.savedAt) || 0;
+
+      const mergeDomain = <T extends { id: string; createdAt?: string; updatedAt?: string }>(
+        domainKey: keyof PlatformVersionSnapshotData,
+        liveArr: T[],
+        backupArr: T[],
+        setter: React.Dispatch<React.SetStateAction<T[]>>,
+        firestoreDomain: string
+      ) => {
+        const selectedIds = options.selectiveKeys?.[domainKey]
+          ? new Set(options.selectiveKeys[domainKey])
+          : null;
+        const liveById = new Map(liveArr.map((x) => [x.id, x]));
+        const toRestore: T[] = [];
+
+        if (options.mode === 'selective') {
+          for (const item of backupArr) {
+            if (selectedIds && !selectedIds.has(item.id)) continue;
+            if (!liveById.has(item.id)) {
+              toRestore.push(item);
+              restoredCount += 1;
+            }
+          }
+          if (toRestore.length === 0) return;
+          setter((prev) => {
+            const ids = new Set(prev.map((p) => p.id));
+            return [...toRestore.filter((r) => !ids.has(r.id)), ...prev];
+          });
+        } else {
+          // Full restore: by default preserve newer records created after backupTimeMs
+          const backupIds = new Set(backupArr.map((x) => x.id));
+          const preservedNewer: T[] = [];
+          if (!options.overwriteNewer) {
+            for (const liveItem of liveArr) {
+              const itemTs = Date.parse(liveItem.updatedAt || liveItem.createdAt || '') || 0;
+              if (!backupIds.has(liveItem.id) || itemTs > backupTimeMs) {
+                preservedNewer.push(liveItem);
+                preservedNewerCount += 1;
+              }
+            }
+          }
+          const preservedIds = new Set(preservedNewer.map((p) => p.id));
+          const finalBackupItems = backupArr.filter((b) => !preservedIds.has(b.id));
+          toRestore.push(...finalBackupItems);
+          restoredCount += finalBackupItems.length;
+          setter([...preservedNewer, ...finalBackupItems]);
+        }
+
+        toRestore.forEach((item) => {
+          const itemTitle = String(
+            (item as { title?: string; name?: string; serviceWords?: string }).title ||
+              (item as { name?: string }).name ||
+              (item as { serviceWords?: string }).serviceWords ||
+              firestoreDomain
+          );
+          if (firestoreDomain === 'map_pins') {
+            void addOrUpdateMapPin(item as unknown as MapPin);
+          } else {
+            void syncRecordToFirestore(
+              firestoreDomain,
+              item.id,
+              itemTitle,
+              item,
+              false,
+              (item as { ownerUid?: string; authorUid?: string; creatorUid?: string }).ownerUid ||
+                (item as { authorUid?: string }).authorUid ||
+                (item as { creatorUid?: string }).creatorUid ||
+                firebaseUserRef.current?.uid
+            );
+          }
+        });
+      };
+
+      if (options.mode === 'full' && snap.adminConfig) {
+        setAdminConfig({
+          ...snap.adminConfig,
+          platformVersion: backup.version,
+        });
+      }
+
+      mergeDomain('newsPosts', newsPosts, snap.newsPosts || [], _setNewsPosts, 'news_post');
+      mergeDomain('mapPins', mapPins, snap.mapPins || [], _setMapPins, 'map_pins');
+      mergeDomain('rooms', rooms, snap.rooms || [], _setRooms, 'group_room');
+      mergeDomain('peaceRecords', peaceRecords, snap.peaceRecords || [], _setPeaceRecords, 'peace_record');
+      mergeDomain('interestPosts', interestPosts, snap.interestPosts || [], _setInterestPosts, 'interest_post');
+      mergeDomain('interestResponses', interestResponses, snap.interestResponses || [], _setInterestResponses, 'interest_response');
+      mergeDomain('educationLessons', educationLessons, snap.educationLessons || [], _setEducationLessons, 'education_lesson');
+      mergeDomain('aiFunctions', aiFunctions, snap.aiFunctions || [], _setAiFunctions, 'ai_function');
+      mergeDomain('physicalProducts', physicalProducts, snap.physicalProducts || [], _setPhysicalProducts, 'physical_product');
+      mergeDomain('healthGuides', healthGuides, snap.healthGuides || [], _setHealthGuides, 'health_guide');
+      mergeDomain('doctorProfiles', doctorProfiles, snap.doctorProfiles || [], _setDoctorProfiles, 'doctor_profile');
+      mergeDomain('associations', associations, snap.associations || [], _setAssociations, 'association');
+      mergeDomain('marketplaceListings', marketplaceListings, snap.marketplaceListings || [], _setMarketplaceListings, 'marketplace_listing');
+      mergeDomain('logisticsProviders', logisticsProviders, snap.logisticsProviders || [], _setLogisticsProviders, 'logistics_provider');
+      mergeDomain('recognitions', recognitions, snap.recognitions || [], _setRecognitions, 'recognition_record');
+      mergeDomain('announcements', announcements, snap.announcements || [], _setAnnouncements, 'platform_announcement');
+      mergeDomain('decisionEntries', decisionEntries, snap.decisionEntries || [], _setDecisionEntries, 'decision_entry');
+
+      showToast(
+        options.mode === 'selective'
+          ? `Recovered ${restoredCount} missing record(s) without overwriting newer data.`
+          : `Restored v${backup.version}: ${restoredCount} item(s) restored, ${preservedNewerCount} newer item(s) preserved.`,
+        'success'
+      );
+      return { restoredCount, preservedNewerCount };
+    },
+    [
+      previousVersionBackup, newsPosts, mapPins, rooms, peaceRecords, interestPosts, interestResponses,
+      educationLessons, aiFunctions, physicalProducts, healthGuides, doctorProfiles,
+      associations, marketplaceListings, logisticsProviders, recognitions, announcements, decisionEntries,
+      addOrUpdateMapPin, setAdminConfig, showToast, syncRecordToFirestore,
+    ]
+  );
+
   return (
     <AkrmnaContext.Provider
       value={{
@@ -5008,6 +5452,19 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         adminAddMockData,
         syncRecordToFirestore,
         deleteRecordFromFirestore,
+        bookmarks,
+        isBookmarked,
+        toggleBookmark,
+        sharePost,
+        focusedShareItem,
+        clearFocusedShareItem,
+        announcements,
+        setAnnouncements,
+        decisionEntries,
+        setDecisionEntries,
+        previousVersionBackup,
+        saveAndReplacePreviousBackup,
+        restoreFromPreviousBackup,
       }}
     >
       {children}

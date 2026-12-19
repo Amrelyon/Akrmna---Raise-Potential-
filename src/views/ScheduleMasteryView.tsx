@@ -47,6 +47,7 @@ import type { AreaScope, CertificateRecord, DaySchedule, GroupRoom, MediaAttachm
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { PostShareBookmarkActions } from '../components/PostShareBookmarkActions';
 import { CertificatePreviewModal } from '../components/CertificatePreviewModal';
 
 export const ScheduleMasteryView: React.FC = () => {
@@ -2345,6 +2346,13 @@ export const ScheduleMasteryView: React.FC = () => {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <PostShareBookmarkActions
+                      section="schedule"
+                      itemId={activeRoom.id}
+                      title={activeRoom.title}
+                      summary={`${activeRoom.mode} Room · ${activeRoom.category}`}
+                      compact
+                    />
                     {activeJoinedRoomId === activeRoom.id ? (
                       <>
                         <span className="px-3 py-1.5 rounded-lg ak-gold-container font-mono-num text-xs font-bold inline-flex items-center gap-1.5">

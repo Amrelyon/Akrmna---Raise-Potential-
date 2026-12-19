@@ -554,6 +554,10 @@ export const EducationView: React.FC = () => {
                 <MediaBlock media={activeLesson.media} />
 
                 <ParticipationControls
+                  shareSection="education"
+                  shareItemId={activeLesson.id}
+                  shareTitle={activeLesson.title}
+                  shareSummary={activeLesson.steps[0]?.text || activeLesson.media?.text}
                   isOwner={activeLesson.ownerUid === currentUser.uid}
                   isAdmin={isAdminUser}
                   hasChildParticipation={activeLesson.debates.length > 0}

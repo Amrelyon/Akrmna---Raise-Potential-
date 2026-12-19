@@ -1244,6 +1244,7 @@ export interface AdminConfig {
   blockedAreas?: { countries: string[]; cities: string[]; families: string[] };
   mutedUins?: string[];
   adminInbox?: { id: string; fromUin: string; fromName: string; message: string; createdAt: string }[];
+  platformVersion?: string;
 }
 
 export interface NewsReply {
@@ -1383,3 +1384,147 @@ export interface NewsPost {
   createdAt: string;
   isMock?: boolean;
 }
+
+export interface PostBookmark {
+  id: string;
+  section: NavSection;
+  itemId: string;
+  title: string;
+  summary?: string;
+  createdAt: string;
+}
+
+export interface PlatformAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  buttonLabel?: string;
+  buttonUrl?: string;
+  isActive: boolean;
+  createdByUid: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DecisionEntryType = 'Question' | 'Problem' | 'Solution' | 'Suggestion';
+
+export interface DecisionOpinion {
+  id: string;
+  authorUid: string;
+  authorUin: string;
+  authorName: string;
+  text: string;
+  agreeUids: string[];
+  disagreeUids: string[];
+  createdAt: string;
+}
+
+export type DecisionVerdictStatus = 'Approved / Implement' | 'Rejected' | 'Needs Revision';
+
+export interface DecisionOfficialRecord {
+  status: DecisionVerdictStatus;
+  note: string;
+  decidedByUid: string;
+  decidedByUin: string;
+  decidedByName: string;
+  decidedAt: string;
+  agreeUids: string[];
+  disagreeUids: string[];
+}
+
+export interface DecisionHistoryEntry {
+  status: DecisionVerdictStatus;
+  note: string;
+  decidedByName: string;
+  decidedAt: string;
+  agreeCount: number;
+  disagreeCount: number;
+}
+
+export interface DecisionEntry {
+  id: string;
+  scope: 'platform' | 'association';
+  associationId?: string;
+  associationName?: string;
+  type: DecisionEntryType;
+  title: string;
+  description: string;
+  authorUid: string;
+  authorUin: string;
+  authorName: string;
+  opinions: DecisionOpinion[];
+  officialDecision?: DecisionOfficialRecord;
+  decisionHistory?: DecisionHistoryEntry[];
+  status: 'Open' | 'Decided' | 'Remake Required';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlatformVersionSnapshotData {
+  adminConfig: AdminConfig;
+  newsPosts: NewsPost[];
+  mapPins: MapPin[];
+  rooms: GroupRoom[];
+  peaceRecords: PeaceRecord[];
+  interestPosts: InterestPost[];
+  interestResponses: InterestResponse[];
+  educationLessons: EducationLesson[];
+  aiFunctions: AIFunctionItem[];
+  physicalProducts: PhysicalEngineeringProduct[];
+  healthGuides: HealthGuide[];
+  doctorProfiles: DoctorProfile[];
+  associations: Association[];
+  marketplaceListings: MarketplaceListing[];
+  logisticsProviders: LogisticsProvider[];
+  recognitions: RecognitionRecord[];
+  announcements: PlatformAnnouncement[];
+  decisionEntries: DecisionEntry[];
+}
+
+export interface PreviousVersionBackup {
+  version: string;
+  label: string;
+  savedAt: string;
+  savedByEmail: string;
+  checksum: string;
+  byteSize: number;
+  counts: Record<string, number>;
+  snapshot: PlatformVersionSnapshotData;
+}
+
+export interface PlatformPreviewCheckResult {
+  name: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface PlatformPreviewDraft {
+  version: string;
+  releaseNotes: string;
+  configPatch: Partial<
+    Pick<
+      AdminConfig,
+      | 'karamToUsd'
+      | 'usdToSar'
+      | 'monthlyServiceFeePct'
+      | 'techFeePct'
+      | 'monthlyBasketWorkdays'
+      | 'monthlyBasketDailyHours'
+      | 'monthlyBasketAppreciation'
+      | 'monthlyBasketAvailability'
+      | 'adminAbsent'
+    >
+  >;
+  announcementDraft?: {
+    title: string;
+    message: string;
+    buttonLabel?: string;
+    buttonUrl?: string;
+  };
+  createdAt: string;
+  checksPassed?: boolean;
+  checkResults?: PlatformPreviewCheckResult[];
+  approvedByAdmin?: boolean;
+}
+

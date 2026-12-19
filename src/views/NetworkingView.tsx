@@ -1048,6 +1048,10 @@ export const NetworkingView: React.FC = () => {
                 <MediaBlock media={p.media} />
                 <ParticipationControls
                   compact
+                  shareSection="networking"
+                  shareItemId={p.id}
+                  shareTitle={p.lookingFor}
+                  shareSummary={p.iAm}
                   isOwner={p.ownerUid === currentUser.uid}
                   isAdmin={isAdminUser}
                   hasChildParticipation={hasResponses}

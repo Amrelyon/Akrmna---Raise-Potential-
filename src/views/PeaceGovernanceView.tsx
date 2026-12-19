@@ -28,6 +28,7 @@ import { useAkrmna } from '../context/AkrmnaContext';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { DecisionLedgerPanel } from '../components/DecisionLedgerPanel';
 import type {
   AreaScope,
   MediaAttachment,
@@ -1785,6 +1786,10 @@ export const PeaceGovernanceView: React.FC = () => {
                 </div>
 
                 <ParticipationControls
+                  shareSection="peace"
+                  shareItemId={rec.id}
+                  shareTitle={rec.title}
+                  shareSummary={rec.media?.text || `${rec.level} · ${rec.sectionType}`}
                   isOwner={isOwner}
                   isAdmin={isAdminUser}
                   hasChildParticipation={rec.comments.length > 0 || rec.votesFor.length > 1 || rec.votesAgainst.length > 0 || (rec.forcesFundKaram || 0) > 0}
@@ -2164,6 +2169,18 @@ export const PeaceGovernanceView: React.FC = () => {
       )}
       </>
       )}
+
+      {/* Public Platform Decision Ledger (visible to everyone, downloadable as Google Sheet CSV) */}
+      <div className="pt-4">
+        <DecisionLedgerPanel
+          scope="platform"
+          canDecide={isAdminUser}
+          canParticipate={true}
+          decisionMakerLabel="Admin"
+          participantLabel="Users"
+          title="Public Platform Decision Ledger (Google Sheet)"
+        />
+      </div>
 
       {/* Peace Guide Modal */}
       {showGuideModal && (

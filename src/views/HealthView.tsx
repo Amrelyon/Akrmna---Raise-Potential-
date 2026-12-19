@@ -434,6 +434,10 @@ export const HealthView: React.FC = () => {
                   <MediaBlock media={g.media} compact />
                   <ParticipationControls
                     compact
+                    shareSection="health"
+                    shareItemId={g.id}
+                    shareTitle={g.conditionName}
+                    shareSummary={g.steps[0]?.text || g.media?.text}
                     isOwner={g.doctorUid === currentUser.uid}
                     isAdmin={isAdminUser}
                     hasChildParticipation={g.agreeVotes.length > 1 || g.disagreeVotes.length > 0}
