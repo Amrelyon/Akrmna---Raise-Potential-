@@ -43,6 +43,7 @@ export const NetworkingView: React.FC = () => {
     recognitions,
     setRecognitions,
     users,
+    openProfileModal,
     associations,
     doctorProfiles,
     marketplaceListings,
@@ -534,9 +535,13 @@ export const NetworkingView: React.FC = () => {
           </div>
         </div>
 
-        <p className="text-xs opacity-75">
-          From <strong>{r.senderName} ({r.senderUin})</strong> → To <strong>{r.receiverName} ({r.receiverUin})</strong>
-        </p>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="opacity-70">From</span>
+          <UserBadge uid={r.senderUid} name={r.senderName} uin={r.senderUin} compact />
+          <span className="opacity-50">→</span>
+          <span className="opacity-70">To</span>
+          <UserBadge uid={r.receiverUid} name={r.receiverName} uin={r.receiverUin} compact />
+        </div>
 
         {isEditingThis ? (
           <div className="ak-gold-container-soft rounded-xl p-3 space-y-2 text-xs">
@@ -691,9 +696,10 @@ export const NetworkingView: React.FC = () => {
             </button>
           </div>
           {r.negotiationMessages.map((m, idx) => (
-            <div key={m.id || idx} className="bg-white/80 p-2 rounded-lg space-y-1">
-              <div>
-                <strong>{m.senderName}:</strong> {m.text}
+            <div key={m.id || idx} className="bg-white/80 text-[#1A1610] p-2 rounded-lg space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <UserBadge uid={m.senderUid} name={m.senderName} compact />
+                <span className="text-xs">{m.text}</span>
               </div>
               <MediaBlock media={m.media} compact />
               <ParticipationControls
@@ -1260,15 +1266,19 @@ export const NetworkingView: React.FC = () => {
                     <span className="font-mono-num opacity-70">{r.karamGenerated} K Impact</span>
                   </div>
                 </div>
-                <p className="text-xs opacity-75">
-                  <strong>{r.fromName} ({r.fromUin})</strong> → <strong>{r.toName} ({r.toUin})</strong>
-                  {r.serviceWords ? ` · Service: "${r.serviceWords}"` : ''}
-                  {r.areaScope ? ` · Scope: ${r.areaScope} (${r.matchedProviderCount ?? 0} matched)` : ''}
-                  {` · Avail ${r.availabilityScore}/10`}
-                  {r.availabilityOverrideRequested && r.calculatedAvailabilityScore
-                    ? ` (Override vs Calc ${r.calculatedAvailabilityScore}/10 · Area Leader)`
-                    : ''}
-                </p>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <UserBadge uid={r.fromUid} name={r.fromName} uin={r.fromUin} compact />
+                  <span className="opacity-50">→</span>
+                  <UserBadge uid={r.toUid} name={r.toName} uin={r.toUin} compact />
+                  <span className="opacity-75">
+                    {r.serviceWords ? ` · Service: "${r.serviceWords}"` : ''}
+                    {r.areaScope ? ` · Scope: ${r.areaScope} (${r.matchedProviderCount ?? 0} matched)` : ''}
+                    {` · Avail ${r.availabilityScore}/10`}
+                    {r.availabilityOverrideRequested && r.calculatedAvailabilityScore
+                      ? ` (Override vs Calc ${r.calculatedAvailabilityScore}/10 · Area Leader)`
+                      : ''}
+                  </span>
+                </div>
                 {(r.requiresMajority || (r.minConfirmationsRequired && r.minConfirmationsRequired > 1)) && (
                   <p className="text-[11px] font-mono-num opacity-75">
                     Quorum Vote: {r.confirmedByUids?.length || 0} Confirm / {r.deniedByUids?.length || 0} Deny (Need {majorityNeeded}/{totalVoters})
@@ -1293,11 +1303,25 @@ export const NetworkingView: React.FC = () => {
                 {r.confirmationRuleLabel && (
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span className="opacity-70">{r.confirmationRuleLabel}:</span>
-                    {r.taggedConfirmationLabels?.map((lbl, idx) => (
-                      <span key={`${lbl}-${idx}`} className="px-1.5 py-0.5 rounded border border-[var(--ak-border)]">
-                        {lbl}
-                      </span>
-                    ))}
+                    {r.taggedConfirmationLabels?.map((lbl, idx) => {
+                      const taggedId = r.taggedConfirmationIds?.[idx];
+                      const matchedUser = taggedId ? users.find((u) => u.uid === taggedId) : undefined;
+                      return matchedUser ? (
+                        <button
+                          key={`${lbl}-${idx}`}
+                          type="button"
+                          onClick={() => openProfileModal(matchedUser.uid)}
+                          className="px-1.5 py-0.5 rounded border border-[var(--ak-border)] hover:border-[#C5A059] hover:underline cursor-pointer"
+                          title={`View ${matchedUser.displayName}'s profile`}
+                        >
+                          {lbl}
+                        </button>
+                      ) : (
+                        <span key={`${lbl}-${idx}`} className="px-1.5 py-0.5 rounded border border-[var(--ak-border)]">
+                          {lbl}
+                        </span>
+                      );
+                    })}
                     {canVoteNow && (
                       <div className="ml-auto flex items-center gap-1">
                         <button
@@ -1551,7 +1575,16 @@ export const NetworkingView: React.FC = () => {
       {respondingPost && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain" onClick={() => setRespondingPost(null)}>
           <div className="ak-gold-container rounded-2xl w-full max-w-md p-4 sm:p-5 space-y-3 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-bold text-lg">Respond to {respondingPost.ownerName}</h3>
+            <h3 className="font-bold text-lg">Respond to Interest</h3>
+            <div className="pb-1">
+              <UserBadge
+                uid={respondingPost.ownerUid}
+                name={respondingPost.ownerName}
+                uin={respondingPost.ownerUin}
+                avatarUrl={respondingPost.ownerAvatar}
+                compact
+              />
+            </div>
             <p className="text-xs opacity-80">{respondingPost.lookingFor}</p>
             {respondingPost.quizQuestions?.map((q, idx) => (
               <div key={idx} className="bg-white/80 p-3 rounded-lg border border-[#C5A059] text-xs space-y-1">

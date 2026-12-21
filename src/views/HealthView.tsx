@@ -57,6 +57,7 @@ export const HealthView: React.FC = () => {
     deleteRecordFromFirestore,
     submitReport,
     showToast,
+    globalSearch,
   } = useAkrmna();
 
   const [tab, setTab] = useState<HealthTab>('guides');
@@ -123,16 +124,29 @@ export const HealthView: React.FC = () => {
   };
 
   const visibleGuides = useMemo(() => {
+    const gq = globalSearch.trim().toLowerCase();
     return healthGuides.filter((g) => {
       if (!g.isApproved && !isDoctor) return false;
       if (symptomQuery.trim()) {
         const q = symptomQuery.toLowerCase();
-        const hay = `${g.conditionName} ${g.symptomTags.join(' ')} ${g.steps.map((s) => `${s.title} ${s.text}`).join(' ')}`.toLowerCase();
+        const hay = `${g.conditionName} ${g.symptomTags.join(' ')} ${g.doctorName} ${g.doctorUin} ${g.steps.map((s) => `${s.title} ${s.text}`).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
+      }
+      if (gq) {
+        const hay = `${g.conditionName} ${g.symptomTags.join(' ')} ${g.doctorName} ${g.doctorUin} ${g.steps.map((s) => `${s.title} ${s.text}`).join(' ')}`.toLowerCase();
+        if (!hay.includes(gq)) return false;
       }
       return true;
     });
-  }, [healthGuides, isDoctor, symptomQuery]);
+  }, [healthGuides, isDoctor, symptomQuery, globalSearch]);
+
+  const visibleDoctors = useMemo(() => {
+    const gq = globalSearch.trim().toLowerCase();
+    if (!gq) return doctorProfiles;
+    return doctorProfiles.filter((d) =>
+      `${d.doctorName} ${d.doctorUin} ${d.specialty} ${d.city} ${d.country}`.toLowerCase().includes(gq)
+    );
+  }, [doctorProfiles, globalSearch]);
 
   const savedGuides = useMemo(
     () => healthGuides.filter((g) => currentUser.savedHealthGuideIds.includes(g.id)),
@@ -770,7 +784,7 @@ export const HealthView: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {doctorProfiles.map((doc) => {
+            {visibleDoctors.map((doc) => {
               const docUser = users.find((u) => u.uid === doc.doctorUid);
               const isApprovedDoc =
                 doc.verificationStatus === 'Approved' ||

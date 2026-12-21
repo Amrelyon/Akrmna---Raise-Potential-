@@ -702,6 +702,7 @@ export const FrontMapView: React.FC = () => {
       if (pin.kind === 'emergency' && pin.emergencyStatus === 'responded') return false;
       if (kindFilter === 'news_emergency_rooms') {
         if (
+          !globalSearch.trim() &&
           pin.kind !== 'news' &&
           pin.kind !== 'emergency' &&
           pin.kind !== 'physical_room' &&

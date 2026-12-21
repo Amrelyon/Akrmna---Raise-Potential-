@@ -23,6 +23,8 @@ import {
   Printer,
   Save,
 } from 'lucide-react';
+import { doc, getDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { ASSETS } from '../data/seedData';
 import { ServiceLogMatcher } from './ServiceLogMatcher';
@@ -34,7 +36,7 @@ import {
   parseThreeWords,
   resolveAppreciationConfirmation,
 } from '../lib/serviceMatcher';
-import type { AreaScope, CertificateRecord, UserResumeData } from '../types/akrmna';
+import type { AkrmnaUser, AreaScope, CertificateRecord, UserResumeData } from '../types/akrmna';
 
 function buildInitialResume(user?: {
   resume?: UserResumeData;
@@ -128,8 +130,20 @@ export const ProfileModal: React.FC = () => {
   const [recComment, setRecComment] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
-  // Edit profile state
-  const user = users.find((u) => u.uid === profileModalUid);
+  const [fetchedUser, setFetchedUser] = useState<AkrmnaUser | null>(null);
+
+  // Edit profile state — match by UID or UIN, falling back to on-demand public profile fetch
+  const localMatchedUser = profileModalUid
+    ? users.find(
+        (u) =>
+          u.uid === profileModalUid ||
+          u.uin.toUpperCase() === profileModalUid.toUpperCase()
+      )
+    : undefined;
+  const user =
+    localMatchedUser ||
+    (fetchedUser && fetchedUser.uid === profileModalUid ? fetchedUser : undefined);
+
   const [editDraft, setEditDraft] = useState({
     displayName: '',
     country: '',
@@ -157,6 +171,71 @@ export const ProfileModal: React.FC = () => {
     setResumeDraft(buildInitialResume(user));
     setEditing(false);
   }, [profileModalUid, user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!profileModalUid || localMatchedUser || profileModalUid === 'guest') {
+      setFetchedUser(null);
+      return;
+    }
+    (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'users_public', profileModalUid));
+        if (cancelled) return;
+        if (snap.exists()) {
+          const pub = snap.data() as Partial<AkrmnaUser>;
+          setFetchedUser({
+            uid: pub.uid || snap.id,
+            uin: pub.uin || 'UIN-2',
+            email: '',
+            displayName: pub.displayName || 'Akrmna Member',
+            avatarUrl: pub.avatarUrl || ASSETS.certificateSeal,
+            country: pub.country || 'Global',
+            city: pub.city || '',
+            district: pub.district || '',
+            nationality: pub.nationality || '',
+            familyGroup: pub.familyGroup || 'Community Member',
+            bio: pub.bio || '',
+            serviceProfile: pub.serviceProfile || '',
+            resumeSummary: pub.resumeSummary || '',
+            resume: pub.resume,
+            publicContact: pub.publicContact || '',
+            socialLinks: Array.isArray(pub.socialLinks) ? pub.socialLinks : [],
+            introVideoUrl: pub.introVideoUrl,
+            roles: Array.isArray(pub.roles) ? pub.roles : ['member'],
+            isEmergencyRespondent: Boolean(pub.isEmergencyRespondent),
+            isVerified: Boolean(pub.isVerified),
+            isBlocked: Boolean(pub.isBlocked),
+            isMock: Boolean(pub.isMock),
+            balanceKaram: 0,
+            monthlyIncomeKaram: 0,
+            monthlyObligationsKaram: 0,
+            inactivityDaysThreshold: 365,
+            wealthSuccessors: [],
+            pictureHistory: [],
+            savedHealthGuideIds: [],
+            enrolledCourseIds: [],
+            earnedCertificates: [],
+            notifications: [],
+            masteryHours: { faith: 0, technology: 0, service: 0, health: 0, family: 0, community: 0, creativity: 0, home: 0 },
+            leadershipHours: { faith: 0, technology: 0, service: 0, health: 0, family: 0, community: 0, creativity: 0, home: 0 },
+            createdAt: typeof pub.createdAt === 'string' ? pub.createdAt : new Date().toISOString(),
+          });
+        } else {
+          showToast('Member profile is unavailable.', 'info');
+          openProfileModal(null);
+        }
+      } catch {
+        if (!cancelled) {
+          showToast('Could not load member profile right now.', 'info');
+          openProfileModal(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [profileModalUid, localMatchedUser]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!profileModalUid || !user) return null;
   const isSelf = isSignedIn && user.uid === currentUser.uid;

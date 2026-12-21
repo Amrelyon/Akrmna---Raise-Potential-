@@ -93,6 +93,7 @@ export const AssociationsView: React.FC = () => {
     submitReport,
     showToast,
     syncRecordToFirestore,
+    globalSearch,
   } = useAkrmna();
 
   const [selectedId, setSelectedId] = useState<string>(associations[0]?.id || '');
@@ -138,9 +139,23 @@ export const AssociationsView: React.FC = () => {
   const [invPrivateChatMedia, setInvPrivateChatMedia] = useState<Record<string, MediaAttachment>>({});
   const [showInvPrivateMedia, setShowInvPrivateMedia] = useState<Record<string, boolean>>({});
 
+  const filteredAssociations = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return associations;
+    return associations.filter((a) =>
+      `${a.name} ${a.entityCategory} ${a.leaderName} ${a.leaderUin} ${a.city} ${a.country} ${a.projects.map((p) => `${p.title} ${p.description}`).join(' ')}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [associations, globalSearch]);
+
   const selected = useMemo(
-    () => associations.find((a) => a.id === selectedId) || associations[0],
-    [associations, selectedId]
+    () =>
+      filteredAssociations.find((a) => a.id === selectedId) ||
+      filteredAssociations[0] ||
+      associations.find((a) => a.id === selectedId) ||
+      associations[0],
+    [filteredAssociations, associations, selectedId]
   );
 
   const updateSelectedAssoc = (updater: (assoc: Association) => Association) => {
@@ -656,15 +671,20 @@ export const AssociationsView: React.FC = () => {
     showToast('Execution log updated.', 'success');
   };
 
-  const allInvestments = useMemo(
-    () =>
-      associations.flatMap((a) =>
-        a.projects
-          .filter((p) => Boolean(p.investmentRequest))
-          .map((p) => ({ assoc: a, proj: p, inv: p.investmentRequest! }))
-      ),
-    [associations]
-  );
+  const allInvestments = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    return associations.flatMap((a) =>
+      a.projects
+        .filter((p) => Boolean(p.investmentRequest))
+        .filter((p) => {
+          if (!q) return true;
+          return `${a.name} ${a.entityCategory} ${a.leaderName} ${a.city} ${p.title} ${p.description}`
+            .toLowerCase()
+            .includes(q);
+        })
+        .map((p) => ({ assoc: a, proj: p, inv: p.investmentRequest! }))
+    );
+  }, [associations, globalSearch]);
 
   return (
     <div className="max-w-7xl mx-auto p-4 sm:p-6 space-y-6">
@@ -699,7 +719,7 @@ export const AssociationsView: React.FC = () => {
                 onChange={(e) => setSelectedId(e.target.value)}
                 className="px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)] text-sm font-medium"
               >
-                {associations.map((a) => (
+                {(filteredAssociations.length > 0 ? filteredAssociations : associations).map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name} ({a.entityCategory})
                   </option>

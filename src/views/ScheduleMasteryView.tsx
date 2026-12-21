@@ -82,6 +82,7 @@ export const ScheduleMasteryView: React.FC = () => {
     deleteRecordFromFirestore,
     submitReport,
     showToast,
+    globalSearch,
   } = useAkrmna();
 
   const [expandAllDays, setExpandAllDays] = useState(false);
@@ -1022,7 +1023,15 @@ export const ScheduleMasteryView: React.FC = () => {
   }, [deleteRecordFromFirestore, firebaseUser, isAdminUser, roomRecordings, rooms, setRooms]);
 
   const visibleRooms = rooms.filter((r) => !isRoomRetentionExpired(r));
-  const areaMatchedRooms = visibleRooms.filter((r) => roomAreaFilter === 'All' || r.areaScope === roomAreaFilter);
+  const searchTrim = globalSearch.trim().toLowerCase();
+  const areaMatchedRooms = visibleRooms.filter((r) => {
+    if (roomAreaFilter !== 'All' && r.areaScope !== roomAreaFilter) return false;
+    if (searchTrim) {
+      const hay = `${r.title} ${r.category} ${r.mode} ${r.leaderName} ${r.leaderUin} ${r.city} ${r.areaScope}`.toLowerCase();
+      if (!hay.includes(searchTrim)) return false;
+    }
+    return true;
+  });
   const activeRoomsCount = areaMatchedRooms.filter((r) => !isRoomClosed(r)).length;
   const closedRoomsCount = areaMatchedRooms.filter((r) => isRoomClosed(r)).length;
   const filteredRooms = areaMatchedRooms.filter((r) =>

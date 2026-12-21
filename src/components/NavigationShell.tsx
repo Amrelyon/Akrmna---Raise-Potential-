@@ -29,6 +29,7 @@ import { AkrmnaLogo } from './AkrmnaLogo';
 import { LanguageSelector } from './LanguageSelector';
 import { AnnouncementBanner } from './AnnouncementBanner';
 import { BookmarksDrawer } from './BookmarksDrawer';
+import { GlobalSearchPanel } from './GlobalSearchPanel';
 import { resolveDisplayImageUrl } from './MediaBlock';
 import { ASSETS } from '../data/seedData';
 import type { NavSection, PlatformTheme } from '../types/akrmna';
@@ -81,6 +82,16 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const [themeDropdownOpen, setThemeDropdownOpen] = useState(false);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSearchOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [searchOpen]);
 
   const headerRef = useRef<HTMLElement | null>(null);
   const bottomNavRef = useRef<HTMLDivElement | null>(null);
@@ -197,10 +208,36 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
               <input
                 type="search"
                 value={globalSearch}
-                onChange={(e) => setGlobalSearch(e.target.value)}
+                onFocus={() => {
+                  if (globalSearch.trim()) setSearchOpen(true);
+                }}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setGlobalSearch(v);
+                  setSearchOpen(Boolean(v.trim()));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && globalSearch.trim()) {
+                    e.preventDefault();
+                    setSearchOpen(true);
+                  }
+                }}
                 placeholder="Search map, reality tree, people, services, UIN..."
-                className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs focus:outline-none focus:border-[#C5A059]"
+                className="w-full pl-9 pr-8 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs focus:outline-none focus:border-[#C5A059]"
               />
+              {globalSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGlobalSearch('');
+                    setSearchOpen(false);
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-2 p-0.5 rounded hover:bg-[#C5A059]/20 opacity-75 hover:opacity-100 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           )}
 
@@ -391,10 +428,37 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
                     <input
                       type="search"
                       value={globalSearch}
-                      onChange={(e) => setGlobalSearch(e.target.value)}
+                      onFocus={() => {
+                        if (globalSearch.trim()) setSearchOpen(true);
+                      }}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setGlobalSearch(v);
+                        setSearchOpen(Boolean(v.trim()));
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && globalSearch.trim()) {
+                          e.preventDefault();
+                          setHeaderMoreOpen(false);
+                          setSearchOpen(true);
+                        }
+                      }}
                       placeholder="Search people, map, UIN, guides..."
-                      className="w-full pl-8 pr-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs focus:outline-none focus:border-[#C5A059]"
+                      className="w-full pl-8 pr-8 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs focus:outline-none focus:border-[#C5A059]"
                     />
+                    {globalSearch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGlobalSearch('');
+                          setSearchOpen(false);
+                        }}
+                        aria-label="Clear search"
+                        className="absolute right-2 p-0.5 rounded hover:bg-[#C5A059]/20 opacity-75 hover:opacity-100 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -557,10 +621,36 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
                 <input
                   type="search"
                   value={globalSearch}
-                  onChange={(e) => setGlobalSearch(e.target.value)}
+                  onFocus={() => {
+                    if (globalSearch.trim()) setSearchOpen(true);
+                  }}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setGlobalSearch(v);
+                    setSearchOpen(Boolean(v.trim()));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && globalSearch.trim()) {
+                      e.preventDefault();
+                      setSearchOpen(true);
+                    }
+                  }}
                   placeholder="Search Akrmna globally..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs focus:outline-none focus:border-[#C5A059]"
+                  className="w-full pl-8 pr-8 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs focus:outline-none focus:border-[#C5A059]"
                 />
+                {globalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGlobalSearch('');
+                      setSearchOpen(false);
+                    }}
+                    aria-label="Clear search"
+                    className="absolute right-2 p-0.5 rounded hover:bg-[#C5A059]/20 opacity-75 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -669,6 +759,7 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
         </div>
       </nav>
 
+      <GlobalSearchPanel open={searchOpen} onClose={() => setSearchOpen(false)} />
       <BookmarksDrawer open={bookmarksOpen} onClose={() => setBookmarksOpen(false)} />
     </div>
   );
