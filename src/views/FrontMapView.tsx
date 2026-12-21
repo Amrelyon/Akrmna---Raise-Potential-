@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
-import { AVAILABILITY_SCALE, ECONOMIC_CATEGORIES_22, MAP_PIN_COLORS } from '../data/seedData';
+import { AVAILABILITY_SCALE, ECONOMIC_CATEGORIES_22, MAP_PIN_COLORS, MASTERY_CATEGORIES_8 } from '../data/seedData';
 import {
   computeAvailabilityMatch,
   parseThreeWords,
@@ -37,6 +37,7 @@ import {
 import type {
   AreaScope,
   Association,
+  GroupRoom,
   HealthGuide,
   InterestPost,
   LogisticsProvider,
@@ -527,6 +528,10 @@ export const FrontMapView: React.FC = () => {
   const [completeAvailability, setCompleteAvailability] = useState(3);
   const [completeNote, setCompleteNote] = useState('');
 
+  const todayDateInput = new Date().toISOString().slice(0, 10);
+  const defaultRoomEndDateInput = new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10);
+  const toEndOfDayIso = (dateStr: string) => new Date(`${dateStr}T23:59:59.999Z`).toISOString();
+
   // Unified Platform Activity Map Dialog state
   const [createCoords, setCreateCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [pinDialogMode, setPinDialogMode] = useState<'create' | 'existing'>('create');
@@ -534,6 +539,7 @@ export const FrontMapView: React.FC = () => {
   const [newPinForm, setNewPinForm] = useState({
     kind: 'news' as MapPinKind,
     category: ECONOMIC_CATEGORIES_22[0].name,
+    roomCategory: MASTERY_CATEGORIES_8[0].name,
     title: '',
     description: '',
     scope: 'City' as AreaScope,
@@ -551,6 +557,13 @@ export const FrontMapView: React.FC = () => {
     workAppreciation: 6,
     workAvailability: 3,
     initialWorkHours: 1,
+    // Room fields aligned with ScheduleMasteryView
+    roomScopeType: 'Public' as GroupRoom['roomScopeType'],
+    roomAssociationId: '',
+    roomEndDate: defaultRoomEndDateInput,
+    roomVisibility: 'public' as 'public' | 'private',
+    roomModeratedSpeakers: true,
+    roomAllowRecording: false,
     // Section-specific wired activity fields
     emergencyTarget: 'self' as 'self' | 'other',
     marketSide: 'Supply' as 'Supply' | 'Demand',
@@ -559,13 +572,59 @@ export const FrontMapView: React.FC = () => {
     assocCategory: 'Work' as Association['entityCategory'],
     peaceLevel: 'City' as PeaceLevel,
     peaceSection: 'Court' as PeaceSectionType,
+    peaceDepartment: 'Govern' as 'Govern' | 'Educate' | 'Work' | 'Social',
     interestCategory: 'Business' as InterestPost['interestCategory'],
+    interestScope: 'City' as InterestPost['scope'],
     interestIAm: '',
+    interestObligation: '',
     interestPaymentType: 'Free' as InterestPost['paymentType'],
     logisticsItems: 'Parcels, Food, Electronics',
     healthSymptoms: '',
     healthStepText: '',
   });
+
+  const SECTION_DIALOG_META: Record<MapPinKind, { sectionName: string; hint: string }> = {
+    news: { sectionName: 'News Feed', hint: 'Matches the Publish News dialog — posts directly to the ranked News Feed and map.' },
+    emergency: { sectionName: 'News Feed · Emergency Alert', hint: 'Matches the Emergency Report dialog — triggers an active SOS pin and ranked alert.' },
+    physical_room: { sectionName: 'Rooms & Mastery', hint: 'Matches the Create Group Room dialog — includes end date, privacy, recording, and speaker moderation.' },
+    online_room: { sectionName: 'Rooms & Mastery', hint: 'Matches the Create Group Room dialog — includes end date, privacy, recording, and speaker moderation.' },
+    service: { sectionName: 'Marketplace / Active Work', hint: 'Matches Marketplace Supply/Demand or pins an Active Online Work session linked to Akrmna Bank.' },
+    product: { sectionName: 'Marketplace', hint: 'Matches the Create Listing dialog (Product Supply / Demand).' },
+    job: { sectionName: 'Marketplace · Jobs', hint: 'Matches the Create Listing dialog (Job Offer / Demand).' },
+    entity: { sectionName: 'Associations', hint: 'Matches the Launch & Pin Entity dialog — creates a governed Association Entity.' },
+    court: { sectionName: 'The Peace', hint: 'Matches the Create Proposal in The Peace dialog — uses official Peace sections and jurisdictions.' },
+    interest: { sectionName: 'Networking', hint: 'Matches the Create Interest Post dialog (I am / Looking For / Terms).' },
+    logistics: { sectionName: 'Marketplace · Logistics', hint: 'Matches the Register Logistics Provider dialog (Courier Fee & Item Types).' },
+    health: { sectionName: 'Healthcare', hint: 'Matches the Certified Doctor Treatment Guide dialog (doctors only for new guides).' },
+  };
+
+  const usesEconomicCategory = (kind: MapPinKind) =>
+    kind === 'news' ||
+    kind === 'emergency' ||
+    (kind === 'service' && !newPinForm.pinAsActiveWork) ||
+    kind === 'product' ||
+    kind === 'job' ||
+    kind === 'logistics';
+
+  const usesKaramPrice = (kind: MapPinKind) =>
+    (kind === 'service' && !newPinForm.pinAsActiveWork) ||
+    kind === 'product' ||
+    kind === 'job' ||
+    kind === 'logistics' ||
+    (kind === 'interest' && newPinForm.interestPaymentType !== 'Free');
+
+  const usesGenericAreaScope = (kind: MapPinKind) =>
+    kind === 'news' ||
+    kind === 'emergency' ||
+    kind === 'physical_room' ||
+    kind === 'online_room' ||
+    (kind === 'service' && !newPinForm.pinAsActiveWork) ||
+    kind === 'product' ||
+    kind === 'job' ||
+    kind === 'logistics';
+
+  const usesCustomDuration = (kind: MapPinKind) =>
+    kind !== 'physical_room' && kind !== 'online_room';
 
   const activeWork3Words = useMemo(() => {
     const cleanAction = (newPinForm.workAction || '').trim().split(/\s+/)[0] || '';
@@ -1004,6 +1063,10 @@ export const FrontMapView: React.FC = () => {
       : undefined;
 
     let linkedEntityId = '';
+    let effectiveExpiresAt = expiresAt;
+    let effectiveCategory = newPinForm.category;
+    let effectiveScope: AreaScope = newPinForm.scope;
+    const effectivePriceKaram = usesKaramPrice(kind) ? Number(newPinForm.priceKaram) || 0 : 0;
 
     if (kind === 'news' || kind === 'emergency') {
       linkedEntityId = `news-${ts}`;
@@ -1037,12 +1100,33 @@ export const FrontMapView: React.FC = () => {
       setNewsPosts((prev) => [newsItem, ...prev]);
       void syncRecordToFirestore('news_post', newsItem.id, newsItem.title, newsItem, false, currentUser.uid);
     } else if (kind === 'physical_room' || kind === 'online_room') {
+      if (!newPinForm.roomEndDate) {
+        showToast('Please choose a room end date so the room does not stay open forever.', 'error');
+        return;
+      }
+      if (newPinForm.roomEndDate < todayDateInput) {
+        showToast('Room end date must be today or a future date.', 'error');
+        return;
+      }
+      if (newPinForm.roomScopeType === 'Entity') {
+        const leadsAssociation = associations.some((a) => a.leaderUid === currentUser.uid);
+        if (!leadsAssociation) {
+          showToast('Only an elected Association Leader can create an Entity Room.', 'error');
+          return;
+        }
+      }
+      const endDateIso = toEndOfDayIso(newPinForm.roomEndDate);
+      const endDateMs = new Date(endDateIso).getTime();
+      const retentionMs = newPinForm.roomAllowRecording ? endDateMs + 7 * 86400_000 : endDateMs;
+      effectiveExpiresAt = endDateIso;
+      effectiveCategory = newPinForm.roomCategory;
+
       linkedEntityId = `room-${ts}`;
-      const roomItem = {
+      const roomItem: GroupRoom = {
         id: linkedEntityId,
         title,
-        category: newPinForm.category,
-        roomScopeType: 'Public' as const,
+        category: newPinForm.roomCategory,
+        roomScopeType: newPinForm.roomScopeType,
         mode: (kind === 'physical_room' ? 'Physical' : 'Online') as 'Physical' | 'Online',
         areaScope: newPinForm.scope,
         country: currentUser.country,
@@ -1053,6 +1137,25 @@ export const FrontMapView: React.FC = () => {
         leaderUid: currentUser.uid,
         leaderUin: currentUser.uin,
         leaderName: currentUser.displayName,
+        creatorUid: currentUser.uid,
+        creatorName: currentUser.displayName,
+        visibility: newPinForm.roomVisibility,
+        invitedUids: [],
+        invitedUsers: [],
+        joinRequests: [],
+        approvedMemberUids: [],
+        moderatedSpeakers: newPinForm.roomModeratedSpeakers,
+        allowedSpeakerUids: [],
+        raisedHandUsers: [],
+        endDate: endDateIso,
+        isClosed: false,
+        allowRecording: newPinForm.roomAllowRecording,
+        retentionExpiresAt: new Date(retentionMs).toISOString(),
+        retentionExpiresAtMs: retentionMs,
+        associationId:
+          newPinForm.roomScopeType === 'Entity'
+            ? newPinForm.roomAssociationId || associations.find((a) => a.leaderUid === currentUser.uid)?.id
+            : undefined,
         sessionActive: true,
         rewards: [],
         linkedListings: [],
@@ -1242,11 +1345,14 @@ export const FrontMapView: React.FC = () => {
       setAssociations((prev) => [assoc, ...prev]);
       void syncRecordToFirestore('association', assoc.id, assoc.name, assoc, false, currentUser.uid);
     } else if (kind === 'court') {
+      effectiveCategory = 'Government';
+      effectiveScope = (newPinForm.peaceLevel === 'Family' ? 'House' : newPinForm.peaceLevel) as AreaScope;
       linkedEntityId = `peace-${ts}`;
       const rec: PeaceRecord = {
         id: linkedEntityId,
         level: newPinForm.peaceLevel,
         sectionType: newPinForm.peaceSection,
+        departmentCategory: newPinForm.peaceSection === 'Department' ? newPinForm.peaceDepartment : undefined,
         country: currentUser.country,
         city: currentUser.city,
         district: currentUser.district,
@@ -1277,6 +1383,8 @@ export const FrontMapView: React.FC = () => {
       setPeaceRecords((prev) => [rec, ...prev]);
       void syncRecordToFirestore('peace_record', rec.id, rec.title, rec, false, currentUser.uid);
     } else if (kind === 'interest') {
+      effectiveCategory = 'Social';
+      effectiveScope = (newPinForm.interestScope === 'Individual' ? 'District' : newPinForm.interestScope) as AreaScope;
       linkedEntityId = `int-${ts}`;
       const post: InterestPost = {
         id: linkedEntityId,
@@ -1287,16 +1395,13 @@ export const FrontMapView: React.FC = () => {
         interestCategory: newPinForm.interestCategory,
         iAm: newPinForm.interestIAm.trim() || `${currentUser.displayName} (${currentUser.city})`,
         lookingFor: title,
-        scope:
-          newPinForm.scope === 'House' || newPinForm.scope === 'District'
-            ? 'City'
-            : newPinForm.scope,
+        scope: newPinForm.interestScope,
         country: currentUser.country,
         city: currentUser.city,
         district: currentUser.district,
         paymentType: newPinForm.interestPaymentType,
         optionalPrice: newPinForm.interestPaymentType === 'Free' ? 0 : Number(newPinForm.priceKaram) || 0,
-        obligation: description,
+        obligation: newPinForm.interestObligation.trim() || description,
         media: mediaAttachment,
         editLog: [],
         createdAt: nowIso,
@@ -1365,16 +1470,21 @@ export const FrontMapView: React.FC = () => {
       ownerName: currentUser.displayName,
       ownerAvatar: currentUser.avatarUrl,
       kind,
-      category: newPinForm.category,
+      category:
+        kind === 'entity'
+          ? 'Business'
+          : kind === 'health'
+            ? 'Health'
+            : effectiveCategory,
       title,
       description,
       lat: createCoords.lat,
       lng: createCoords.lng,
-      scope: newPinForm.scope,
+      scope: kind === 'health' ? 'Global' : kind === 'entity' ? 'City' : effectiveScope,
       country: currentUser.country,
       city: currentUser.city,
       district: currentUser.district,
-      priceKaram: Number(newPinForm.priceKaram) || 0,
+      priceKaram: effectivePriceKaram,
       media: {
         text: description,
         videoUrl: newPinForm.videoUrl || undefined,
@@ -1386,7 +1496,7 @@ export const FrontMapView: React.FC = () => {
       linkedEntityId: linkedEntityId || undefined,
       emergencyStatus: kind === 'emergency' ? 'active' : undefined,
       emergencyTarget: kind === 'emergency' ? newPinForm.emergencyTarget : undefined,
-      expiresAt,
+      expiresAt: effectiveExpiresAt,
       createdAt: nowIso,
       isMock: false,
     };
@@ -1403,12 +1513,17 @@ export const FrontMapView: React.FC = () => {
       imageUrl: '',
       documentUrl: '',
       linkUrl: '',
+      roomEndDate: defaultRoomEndDateInput,
+      roomVisibility: 'public',
+      roomModeratedSpeakers: true,
+      roomAllowRecording: false,
       jobQualification: '',
       interestIAm: '',
+      interestObligation: '',
       healthSymptoms: '',
       healthStepText: '',
     }));
-    showToast(`Published "${created.title}" to ${MAP_PIN_COLORS[kind].label} & wired onto the Akrmna Map.`, 'success');
+    showToast(`Published "${created.title}" to ${SECTION_DIALOG_META[kind].sectionName} & pinned to the Akrmna Map.`, 'success');
   };
 
   const locateAndPin = (activeWorkPreset = false) => {
@@ -2001,16 +2116,24 @@ export const FrontMapView: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-xl ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-4 sm:p-5 space-y-3 text-sm my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0"
           >
-            <div className="flex items-center justify-between border-b border-[var(--ak-border)] pb-2.5">
+            <div className="flex items-center justify-between border-b border-[var(--ak-border)] pb-2.5 gap-2">
               <div className="min-w-0">
-                <h3 className="font-cinzel font-bold text-base truncate">Platform Activity Map Dialog</h3>
+                <h3 className="font-cinzel font-bold text-base truncate">
+                  {pinDialogMode === 'existing'
+                    ? 'Link Existing Activity to Map'
+                    : `Pin & Publish — ${SECTION_DIALOG_META[newPinForm.kind].sectionName}`}
+                </h3>
                 <p className="text-[11px] font-mono-num ak-text-muted">
-                  Wires directly to platform sections · {createCoords.lat.toFixed(5)}, {createCoords.lng.toFixed(5)}
+                  Aligned with section dialog · {createCoords.lat.toFixed(5)}, {createCoords.lng.toFixed(5)}
                 </p>
               </div>
               <button type="button" onClick={() => setCreateCoords(null)} className="p-1.5 rounded-lg hover:bg-[#C5A059]/15 cursor-pointer shrink-0">
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            <div className="rounded-xl border border-[#C5A059]/40 bg-[#C5A059]/10 px-3 py-2 text-[11px]">
+              <strong>{SECTION_DIALOG_META[newPinForm.kind].sectionName}:</strong> {SECTION_DIALOG_META[newPinForm.kind].hint}
             </div>
 
             {/* Mode Switcher: Create New Connected Activity vs Pin Existing Platform Activity */}
@@ -2039,8 +2162,8 @@ export const FrontMapView: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <label className="block space-y-1">
-                <span className="font-medium">Platform Domain / Activity Type</span>
+              <label className={`block space-y-1 ${pinDialogMode === 'create' && (usesEconomicCategory(newPinForm.kind) || newPinForm.kind === 'physical_room' || newPinForm.kind === 'online_room') ? '' : 'sm:col-span-2'}`}>
+                <span className="font-medium">Platform Section / Activity Type</span>
                 <select
                   value={newPinForm.kind}
                   onChange={(e) => {
@@ -2056,21 +2179,38 @@ export const FrontMapView: React.FC = () => {
                 </select>
               </label>
 
-              <label className="block space-y-1">
-                <span className="font-medium">Economic Category (22 Categories)</span>
-                <select
-                  value={newPinForm.category}
-                  onChange={(e) => setNewPinForm((f) => ({ ...f, category: e.target.value }))}
-                  className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
-                >
-                  {(adminConfig.basketCategories?.length === 22
-                    ? adminConfig.basketCategories
-                    : ECONOMIC_CATEGORIES_22
-                  ).map((c) => (
-                    <option key={c.id} value={c.name}>{c.name}</option>
-                  ))}
-                </select>
-              </label>
+              {pinDialogMode === 'create' && usesEconomicCategory(newPinForm.kind) && (
+                <label className="block space-y-1">
+                  <span className="font-medium">Economic Category (22)</span>
+                  <select
+                    value={newPinForm.category}
+                    onChange={(e) => setNewPinForm((f) => ({ ...f, category: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                  >
+                    {(adminConfig.basketCategories?.length === 22
+                      ? adminConfig.basketCategories
+                      : ECONOMIC_CATEGORIES_22
+                    ).map((c) => (
+                      <option key={c.id} value={c.name}>{c.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {pinDialogMode === 'create' && (newPinForm.kind === 'physical_room' || newPinForm.kind === 'online_room') && (
+                <label className="block space-y-1">
+                  <span className="font-medium">Room Category (8 Mastery Categories)</span>
+                  <select
+                    value={newPinForm.roomCategory}
+                    onChange={(e) => setNewPinForm((f) => ({ ...f, roomCategory: e.target.value }))}
+                    className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                  >
+                    {MASTERY_CATEGORIES_8.map((c) => (
+                      <option key={c.id} value={c.name}>{c.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
 
               {pinDialogMode === 'existing' ? (
                 <div className="sm:col-span-2 space-y-2 ak-gold-container-soft rounded-xl p-3">
@@ -2372,17 +2512,98 @@ export const FrontMapView: React.FC = () => {
                     </>
                   )}
 
+                  {(newPinForm.kind === 'physical_room' || newPinForm.kind === 'online_room') && (
+                    <div className="sm:col-span-2 ak-gold-container-soft rounded-xl p-3 space-y-2.5 border border-[#C5A059]/60">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <label className="block space-y-1">
+                          <span className="font-medium">Room Scope Type</span>
+                          <select
+                            value={newPinForm.roomScopeType}
+                            onChange={(e) => setNewPinForm((f) => ({ ...f, roomScopeType: e.target.value as GroupRoom['roomScopeType'] }))}
+                            className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                          >
+                            <option value="Public">Public Room</option>
+                            <option value="Friends">Friends Room</option>
+                            <option value="Family">Family Room</option>
+                            <option value="Entity">Entity Room (Assoc. Leader Only)</option>
+                          </select>
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-medium">Room Privacy</span>
+                          <select
+                            value={newPinForm.roomVisibility}
+                            onChange={(e) => setNewPinForm((f) => ({ ...f, roomVisibility: e.target.value as 'public' | 'private' }))}
+                            className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900 font-semibold"
+                          >
+                            <option value="public">Public (Anyone can join)</option>
+                            <option value="private">Private (Invite or request to join)</option>
+                          </select>
+                        </label>
+                      </div>
+                      {newPinForm.roomScopeType === 'Entity' && (
+                        <label className="block space-y-1">
+                          <span className="font-medium">Select Association Entity (Leader Only)</span>
+                          <select
+                            value={newPinForm.roomAssociationId}
+                            onChange={(e) => setNewPinForm((f) => ({ ...f, roomAssociationId: e.target.value }))}
+                            className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                          >
+                            <option value="">Select Association Entity...</option>
+                            {associations
+                              .filter((a) => a.leaderUid === currentUser.uid)
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>{a.name}</option>
+                              ))}
+                          </select>
+                        </label>
+                      )}
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-[#6E5320]">Room End Date (Required — also sets map pin expiry)</span>
+                        <input
+                          type="date"
+                          required
+                          min={todayDateInput}
+                          value={newPinForm.roomEndDate}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, roomEndDate: e.target.value }))}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                        />
+                      </label>
+                      <label className="inline-flex items-start gap-2 cursor-pointer text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={newPinForm.roomModeratedSpeakers}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, roomModeratedSpeakers: e.target.checked }))}
+                          className="mt-0.5 accent-[#B89246]"
+                        />
+                        <span>
+                          <strong>Moderated speaker stage (recommended).</strong> Participants raise their hand to request the mic, the host or leader can approve one or multiple speakers at once, and non-speakers&apos; video stays hidden until they speak.
+                        </span>
+                      </label>
+                      <label className="inline-flex items-start gap-2 cursor-pointer text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={newPinForm.roomAllowRecording}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, roomAllowRecording: e.target.checked }))}
+                          className="mt-0.5 accent-[#B89246]"
+                        />
+                        <span>
+                          <strong>Optional: Allow Session Recording.</strong> Recordings stay downloadable for <strong>1 week after the room ends</strong>, then are automatically deleted from the server and database. Leave unchecked for zero server storage.
+                        </span>
+                      </label>
+                    </div>
+                  )}
+
                   {newPinForm.kind === 'entity' && (
                     <label className="block space-y-1 sm:col-span-2">
-                      <span className="font-medium">Association Department</span>
+                      <span className="font-medium">Department Category</span>
                       <select
                         value={newPinForm.assocCategory}
                         onChange={(e) => setNewPinForm((f) => ({ ...f, assocCategory: e.target.value as Association['entityCategory'] }))}
                         className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
                       >
                         <option value="Work">Work</option>
-                        <option value="Educate">Educate</option>
                         <option value="Govern">Govern</option>
+                        <option value="Educate">Educate</option>
                         <option value="Social">Social</option>
                       </select>
                     </label>
@@ -2411,12 +2632,36 @@ export const FrontMapView: React.FC = () => {
                           onChange={(e) => setNewPinForm((f) => ({ ...f, peaceSection: e.target.value as PeaceSectionType }))}
                           className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
                         >
-                          <option value="Court">Court</option>
-                          <option value="Rule">Rule</option>
-                          <option value="Plan">Plan</option>
-                          <option value="Advice">Good Advice</option>
+                          <option value="MajorityLaw">Majority Law</option>
+                          <option value="SovereignLaw">Sovereign Law</option>
+                          <option value="Court">Peace Court Case</option>
+                          <option value="Command">Command</option>
+                          <option value="ForcesFund">Forces Fund</option>
+                          <option value="Department">Department Policy</option>
+                          <option value="Entity">Entity Registration</option>
+                          <option value="Advice">Advice Book (Global)</option>
                         </select>
                       </label>
+                      {newPinForm.peaceSection === 'Department' && (
+                        <label className="block space-y-1 sm:col-span-2">
+                          <span className="font-medium">Department</span>
+                          <select
+                            value={newPinForm.peaceDepartment}
+                            onChange={(e) =>
+                              setNewPinForm((f) => ({
+                                ...f,
+                                peaceDepartment: e.target.value as 'Govern' | 'Educate' | 'Work' | 'Social',
+                              }))
+                            }
+                            className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                          >
+                            <option value="Govern">Govern</option>
+                            <option value="Educate">Educate</option>
+                            <option value="Work">Work</option>
+                            <option value="Social">Social</option>
+                          </select>
+                        </label>
+                      )}
                     </>
                   )}
 
@@ -2436,6 +2681,19 @@ export const FrontMapView: React.FC = () => {
                         </select>
                       </label>
                       <label className="block space-y-1">
+                        <span className="font-medium">Interest Scope</span>
+                        <select
+                          value={newPinForm.interestScope}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, interestScope: e.target.value as InterestPost['scope'] }))}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                        >
+                          <option value="Individual">Individual</option>
+                          <option value="City">City</option>
+                          <option value="Country">Country</option>
+                          <option value="Global">Global</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1 sm:col-span-2">
                         <span className="font-medium">Terms / Payment</span>
                         <select
                           value={newPinForm.interestPaymentType}
@@ -2449,7 +2707,7 @@ export const FrontMapView: React.FC = () => {
                         </select>
                       </label>
                       <label className="block space-y-1 sm:col-span-2">
-                        <span className="font-medium">I Am (Role / Background)</span>
+                        <span className="font-medium">I&apos;m (Role / Background)</span>
                         <input
                           type="text"
                           placeholder="e.g., Certified solar engineer based in Jeddah"
@@ -2458,12 +2716,22 @@ export const FrontMapView: React.FC = () => {
                           className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
                         />
                       </label>
+                      <label className="block space-y-1 sm:col-span-2">
+                        <span className="font-medium">Optional Obligation</span>
+                        <input
+                          type="text"
+                          placeholder="e.g., Weekly 4h sync"
+                          value={newPinForm.interestObligation}
+                          onChange={(e) => setNewPinForm((f) => ({ ...f, interestObligation: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                        />
+                      </label>
                     </>
                   )}
 
                   {newPinForm.kind === 'logistics' && (
                     <label className="block space-y-1 sm:col-span-2">
-                      <span className="font-medium">Deliverable Item Types (comma-separated)</span>
+                      <span className="font-medium">Supported Item Types (comma-separated)</span>
                       <input
                         type="text"
                         placeholder="e.g., Parcels, Medical Supplies, Groceries"
@@ -2483,7 +2751,7 @@ export const FrontMapView: React.FC = () => {
                   {newPinForm.kind === 'health' && isVerifiedDoctor && (
                     <>
                       <label className="block space-y-1 sm:col-span-2">
-                        <span className="font-medium">Symptoms (comma-separated)</span>
+                        <span className="font-medium">Symptom Tags (comma-separated)</span>
                         <input
                           type="text"
                           placeholder="e.g., fever, dehydration, dizziness"
@@ -2508,16 +2776,26 @@ export const FrontMapView: React.FC = () => {
                   {!(newPinForm.kind === 'service' && newPinForm.pinAsActiveWork) && (
                     <label className="block space-y-1 sm:col-span-2">
                       <span className="font-medium">
-                        {newPinForm.kind === 'health'
-                          ? 'Condition Name (max 3 words)'
-                          : newPinForm.kind === 'interest'
-                            ? 'Looking For (Headline)'
-                            : 'Activity Title'}
+                        {newPinForm.kind === 'news' || newPinForm.kind === 'emergency'
+                          ? 'Headline / News Title'
+                          : newPinForm.kind === 'physical_room' || newPinForm.kind === 'online_room'
+                            ? 'Room Title'
+                            : newPinForm.kind === 'entity'
+                              ? 'Association Name (Pinned as Peace Entity)'
+                              : newPinForm.kind === 'court'
+                                ? 'Proposal / Command / Advice Title'
+                                : newPinForm.kind === 'logistics'
+                                  ? 'Carrier / Courier Name'
+                                  : newPinForm.kind === 'health'
+                                    ? 'Condition Tag (1 to 3 words maximum)'
+                                    : newPinForm.kind === 'interest'
+                                      ? 'Looking For (Headline)'
+                                      : 'Listing Title'}
                       </span>
                       <input
                         type="text"
                         required
-                        placeholder={`Enter ${MAP_PIN_COLORS[newPinForm.kind].label} title...`}
+                        placeholder={`Enter ${SECTION_DIALOG_META[newPinForm.kind].sectionName} title...`}
                         value={newPinForm.title}
                         onChange={(e) => setNewPinForm((f) => ({ ...f, title: e.target.value }))}
                         className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
@@ -2526,55 +2804,74 @@ export const FrontMapView: React.FC = () => {
                   )}
 
                   <label className="block space-y-1 sm:col-span-2">
-                    <span className="font-medium">Description & Details</span>
+                    <span className="font-medium">
+                      {newPinForm.kind === 'news' || newPinForm.kind === 'emergency'
+                        ? 'Full News Report / Details'
+                        : newPinForm.kind === 'court'
+                          ? 'Step 1 Summary & Resolution Explanation'
+                          : 'Description & Details'}
+                    </span>
                     <textarea
                       rows={2}
                       required
-                      placeholder="Details synced directly to the selected platform section..."
+                      placeholder={`Synced directly to ${SECTION_DIALOG_META[newPinForm.kind].sectionName}...`}
                       value={newPinForm.description}
                       onChange={(e) => setNewPinForm((f) => ({ ...f, description: e.target.value }))}
                       className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
                     />
                   </label>
 
-                  <label className="block space-y-1">
-                    <span className="font-medium">Area Scope</span>
-                    <select
-                      value={newPinForm.scope}
-                      onChange={(e) => setNewPinForm((f) => ({ ...f, scope: e.target.value as AreaScope }))}
-                      className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
-                    >
-                      <option value="House">House</option>
-                      <option value="District">District</option>
-                      <option value="City">City</option>
-                      <option value="Country">Country</option>
-                      <option value="Global">Global</option>
-                    </select>
-                  </label>
+                  {usesGenericAreaScope(newPinForm.kind) && (
+                    <label className={`block space-y-1 ${usesKaramPrice(newPinForm.kind) ? '' : 'sm:col-span-2'}`}>
+                      <span className="font-medium">
+                        {newPinForm.kind === 'logistics' ? 'Coverage Scope' : 'Area Scope'}
+                      </span>
+                      <select
+                        value={newPinForm.scope}
+                        onChange={(e) => setNewPinForm((f) => ({ ...f, scope: e.target.value as AreaScope }))}
+                        className="w-full px-2.5 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                      >
+                        <option value="District">District ({currentUser.district})</option>
+                        <option value="City">City ({currentUser.city})</option>
+                        <option value="Country">Country ({currentUser.country})</option>
+                        <option value="Global">Global</option>
+                      </select>
+                    </label>
+                  )}
 
-                  <label className="block space-y-1">
-                    <span className="font-medium">Price / Value (Karam)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={0.5}
-                      value={newPinForm.priceKaram}
-                      onChange={(e) => setNewPinForm((f) => ({ ...f, priceKaram: Number(e.target.value) }))}
-                      className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
-                    />
-                  </label>
+                  {usesKaramPrice(newPinForm.kind) && (
+                    <label className={`block space-y-1 ${usesGenericAreaScope(newPinForm.kind) ? '' : 'sm:col-span-2'}`}>
+                      <span className="font-medium">
+                        {newPinForm.kind === 'logistics'
+                          ? 'Fee (Karam)'
+                          : newPinForm.kind === 'interest'
+                            ? 'Optional Karam'
+                            : 'Price / Compensation (Karam)'}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={newPinForm.priceKaram}
+                        onChange={(e) => setNewPinForm((f) => ({ ...f, priceKaram: Number(e.target.value) }))}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                      />
+                    </label>
+                  )}
 
-                  <label className="block space-y-1 sm:col-span-2">
-                    <span className="font-medium">Pin Active Duration (Max 365 Days / 1 Year)</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={newPinForm.durationDays}
-                      onChange={(e) => setNewPinForm((f) => ({ ...f, durationDays: Math.min(365, Number(e.target.value)) }))}
-                      className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
-                    />
-                  </label>
+                  {usesCustomDuration(newPinForm.kind) && (
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="font-medium">Pin Active Duration (Max 365 Days / 1 Year)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={newPinForm.durationDays}
+                        onChange={(e) => setNewPinForm((f) => ({ ...f, durationDays: Math.min(365, Number(e.target.value)) }))}
+                        className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                      />
+                    </label>
+                  )}
 
                   <div className="sm:col-span-2 space-y-1">
                     <span className="font-medium block">Video Frame, Image, Document & Web Links</span>
@@ -2613,7 +2910,10 @@ export const FrontMapView: React.FC = () => {
                 type="submit"
                 disabled={
                   (pinDialogMode === 'existing' && existingActivitiesForKind.length === 0) ||
-                  (pinDialogMode === 'create' && newPinForm.kind === 'health' && !isVerifiedDoctor)
+                  (pinDialogMode === 'create' && newPinForm.kind === 'health' && !isVerifiedDoctor) ||
+                  (pinDialogMode === 'create' &&
+                    (newPinForm.kind === 'physical_room' || newPinForm.kind === 'online_room') &&
+                    (!newPinForm.roomEndDate || newPinForm.roomEndDate < todayDateInput))
                 }
                 className="px-4 py-2 rounded-lg ak-gold-btn text-xs cursor-pointer disabled:opacity-50"
               >
@@ -2621,7 +2921,7 @@ export const FrontMapView: React.FC = () => {
                   ? 'Pin Selected Activity to Map'
                   : newPinForm.kind === 'service' && newPinForm.pinAsActiveWork
                     ? 'Start Active Online Work Pin'
-                    : 'Publish Activity & Pin to Map'}
+                    : `Publish to ${SECTION_DIALOG_META[newPinForm.kind].sectionName} & Pin`}
               </button>
             </div>
           </form>
