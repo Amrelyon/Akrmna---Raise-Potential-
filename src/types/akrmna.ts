@@ -377,6 +377,13 @@ export interface RoomJoinRequest {
   requestedAt: string;
 }
 
+export interface RoomRaisedHand {
+  uid: string;
+  uin: string;
+  name: string;
+  raisedAt: string;
+}
+
 export interface GroupRoom {
   id: string;
   title: string;
@@ -399,6 +406,9 @@ export interface GroupRoom {
   invitedUsers?: RoomInvitedUser[];
   joinRequests?: RoomJoinRequest[];
   approvedMemberUids?: string[];
+  moderatedSpeakers?: boolean;
+  allowedSpeakerUids?: string[];
+  raisedHandUsers?: RoomRaisedHand[];
   endDate?: string;
   isClosed?: boolean;
   closedAt?: string;

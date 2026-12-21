@@ -9,17 +9,20 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { Mic, MicOff, PhoneOff, Video, VideoOff, Wifi, WifiOff, AlertTriangle, RefreshCw, Users, Circle, Square, Download } from 'lucide-react';
+import { Mic, MicOff, PhoneOff, Video, VideoOff, Wifi, WifiOff, AlertTriangle, RefreshCw, Users, Circle, Square, Download, Hand, Volume2, ShieldCheck } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { useAkrmna } from '../context/AkrmnaContext';
-import type { RoomRecording } from '../types/akrmna';
+import type { RoomRaisedHand, RoomRecording } from '../types/akrmna';
 
 interface RemotePeer {
   peerId: string;
+  userUid?: string;
   displayName: string;
   uin?: string;
   audioEnabled: boolean;
   videoEnabled: boolean;
+  isSpeaking?: boolean;
+  handRaised?: boolean;
   stream: MediaStream | null;
   connectionState?: RTCPeerConnectionState;
 }
@@ -27,10 +30,13 @@ interface RemotePeer {
 interface RoomPeerPayload {
   roomId: string;
   peerId: string;
+  userUid?: string;
   displayName: string;
   uin: string;
   audioEnabled: boolean;
   videoEnabled: boolean;
+  isSpeaking?: boolean;
+  handRaised?: boolean;
   joinedAt: number;
   lastSeen: number;
 }
@@ -60,6 +66,16 @@ interface LiveVideoRoomProps {
   allowRecording?: boolean;
   roomEndDate?: string;
   onRecordingSaved?: (recording: RoomRecording) => void;
+  moderatedSpeakers?: boolean;
+  isModerator?: boolean;
+  allowedSpeakerUids?: string[];
+  raisedHandUsers?: RoomRaisedHand[];
+  onToggleHand?: (raised: boolean) => void;
+  onGrantMic?: (targetUid: string, targetName: string) => void;
+  onMuteSpeaker?: (targetUid: string, targetName: string) => void;
+  onGrantMultipleSpeakers?: (targetUids: string[]) => void;
+  onMuteAllSpeakers?: () => void;
+  onToggleModeratedMode?: () => void;
 }
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -79,7 +95,22 @@ function safeToken(raw: string, maxLen: number): string {
   return cleaned || 'x';
 }
 
-const RemoteVideoTile: React.FC<{ peer: RemotePeer }> = ({ peer }) => {
+const RemoteAudioKeepAlive: React.FC<{ stream: MediaStream | null }> = ({ stream }) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (stream && stream.getAudioTracks().length > 0) {
+      el.srcObject = stream;
+      void el.play().catch(() => {});
+    } else {
+      el.srcObject = null;
+    }
+  }, [stream]);
+  return <audio ref={audioRef} autoPlay playsInline className="hidden" />;
+};
+
+const RemoteVideoTile: React.FC<{ peer: RemotePeer; isSpeaking: boolean }> = ({ peer, isSpeaking }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [hasVideoTrack, setHasVideoTrack] = useState(false);
 
@@ -100,27 +131,39 @@ const RemoteVideoTile: React.FC<{ peer: RemotePeer }> = ({ peer }) => {
   const showVideo = Boolean(peer.stream && hasVideoTrack && peer.videoEnabled);
 
   return (
-    <div className="relative rounded-lg overflow-hidden bg-neutral-950 border border-[#C5A059]/30 aspect-video flex items-center justify-center">
+    <div
+      className={`relative rounded-lg overflow-hidden bg-neutral-950 border aspect-video flex items-center justify-center transition-all ${
+        isSpeaking
+          ? 'border-emerald-400 ring-2 ring-emerald-400/60 shadow-lg shadow-emerald-500/20'
+          : 'border-[#C5A059]/30'
+      }`}
+    >
       <video
         ref={videoRef}
         autoPlay
+        muted
         playsInline
         className={`w-full h-full object-cover ${showVideo ? 'block' : 'hidden'}`}
       />
       {!showVideo && (
         <div className="flex flex-col items-center justify-center gap-1 text-white/80 p-2 text-center">
-          <div className="w-10 h-10 rounded-full bg-[#C5A059]/25 border border-[#C5A059]/60 flex items-center justify-center text-sm font-bold text-[#E6C77A]">
+          <div className={`w-10 h-10 rounded-full bg-[#C5A059]/25 border flex items-center justify-center text-sm font-bold text-[#E6C77A] ${isSpeaking ? 'border-emerald-400 animate-pulse' : 'border-[#C5A059]/60'}`}>
             {peer.displayName.slice(0, 2).toUpperCase()}
           </div>
           <span className="text-[11px] truncate max-w-[140px]">{peer.displayName}</span>
           <span className="text-[10px] opacity-65">
             {peer.connectionState === 'connected'
               ? peer.videoEnabled
-                ? 'Audio connected'
+                ? 'Speaking (audio only)'
                 : 'Camera off'
               : 'Connecting video…'}
           </span>
         </div>
+      )}
+      {isSpeaking && (
+        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-emerald-600/90 text-white text-[10px] font-bold inline-flex items-center gap-1">
+          <Volume2 className="w-2.5 h-2.5" /> Speaking
+        </span>
       )}
       <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 text-[10px] text-white">
         <span className="px-1.5 py-0.5 rounded bg-black/70 truncate max-w-[140px]">
@@ -149,6 +192,16 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
   allowRecording = false,
   roomEndDate,
   onRecordingSaved,
+  moderatedSpeakers = true,
+  isModerator = false,
+  allowedSpeakerUids = [],
+  raisedHandUsers = [],
+  onToggleHand,
+  onGrantMic,
+  onMuteSpeaker,
+  onGrantMultipleSpeakers,
+  onMuteAllSpeakers,
+  onToggleModeratedMode,
 }) => {
   const { requireAuth, firebaseUser } = useAkrmna();
 
@@ -163,6 +216,9 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recordingNotice, setRecordingNotice] = useState('');
   const [lastLocalRecordingUrl, setLastLocalRecordingUrl] = useState<string | null>(null);
+  const [localSpeaking, setLocalSpeaking] = useState(false);
+  const [remoteSpeakingIds, setRemoteSpeakingIds] = useState<Record<string, boolean>>({});
+  const [selectedSpeakerUids, setSelectedSpeakerUids] = useState<string[]>([]);
   const [lastLocalRecordingName, setLastLocalRecordingName] = useState('session-recording.webm');
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -191,8 +247,15 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
   const recordingStartedAtRef = useRef<number>(0);
   const recordingCleanupRef = useRef<(() => void) | null>(null);
 
+  const localSpeakingRef = useRef(false);
+  const lastSpeakingSyncRef = useRef(0);
+  const prevCanSpeakRef = useRef<boolean>(!moderatedSpeakers || isModerator || allowedSpeakerUids.includes(userUid));
+  const myHandRaised = raisedHandUsers.some((h) => h.uid === (firebaseUser?.uid || userUid));
+  const myUidResolved = firebaseUser?.uid || userUid;
+  const canSpeak = !moderatedSpeakers || isModerator || allowedSpeakerUids.includes(myUidResolved);
+
   const writePeerPresence = useCallback(
-    async (overrides?: Partial<Pick<RoomPeerPayload, 'audioEnabled' | 'videoEnabled'>>) => {
+    async (overrides?: Partial<Pick<RoomPeerPayload, 'audioEnabled' | 'videoEnabled' | 'isSpeaking' | 'handRaised'>>) => {
       const uid = activeUidRef.current;
       const docId = peerDocIdRef.current;
       const peerId = peerIdRef.current;
@@ -200,10 +263,13 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
       const payload: RoomPeerPayload = {
         roomId,
         peerId,
+        userUid: uid,
         displayName: (displayName || 'Member').slice(0, 60),
         uin: (uin || '').slice(0, 32),
         audioEnabled: overrides?.audioEnabled ?? audioEnabledRef.current,
         videoEnabled: overrides?.videoEnabled ?? videoEnabledRef.current,
+        isSpeaking: overrides?.isSpeaking ?? localSpeakingRef.current,
+        handRaised: overrides?.handRaised ?? myHandRaised,
         joinedAt: joinedAtRef.current || Date.now(),
         lastSeen: Date.now(),
       };
@@ -223,7 +289,7 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
         console.warn('RTC presence write failed:', err);
       }
     },
-    [displayName, roomId, uin]
+    [displayName, myHandRaised, roomId, uin]
   );
 
   const flushOutgoingMailbox = useCallback(
@@ -670,10 +736,13 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
             const existing = prevMap.get(p.peerId);
             return {
               peerId: p.peerId,
+              userUid: p.userUid,
               displayName: p.displayName || 'Participant',
               uin: p.uin,
               audioEnabled: Boolean(p.audioEnabled),
               videoEnabled: Boolean(p.videoEnabled),
+              isSpeaking: Boolean(p.isSpeaking),
+              handRaised: Boolean(p.handRaised),
               stream: existing?.stream || remoteStreamsRef.current.get(p.peerId) || null,
               connectionState: existing?.connectionState || pcsRef.current.get(p.peerId)?.connectionState,
             };
@@ -682,16 +751,22 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
 
         activePeers.forEach((p) => {
           getOrCreatePeerConnection(p.peerId, {
+            userUid: p.userUid,
             displayName: p.displayName,
             uin: p.uin,
             audioEnabled: p.audioEnabled,
             videoEnabled: p.videoEnabled,
+            isSpeaking: p.isSpeaking,
+            handRaised: p.handRaised,
           });
           void maybeInitiateOffer(p.peerId, {
+            userUid: p.userUid,
             displayName: p.displayName,
             uin: p.uin,
             audioEnabled: p.audioEnabled,
             videoEnabled: p.videoEnabled,
+            isSpeaking: p.isSpeaking,
+            handRaised: p.handRaised,
           });
         });
       },
@@ -790,21 +865,183 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
     writePeerPresence,
   ]);
 
+  // Enforce moderator mic/camera lock live whenever allowedSpeakerUids or moderatedSpeakers changes
+  useEffect(() => {
+    const stream = localStreamRef.current;
+    const wasAllowed = prevCanSpeakRef.current;
+    prevCanSpeakRef.current = canSpeak;
+    if (!stream || (status !== 'live' && status !== 'connecting')) return;
+
+    if (!canSpeak) {
+      let changed = false;
+      if (audioEnabledRef.current) {
+        stream.getAudioTracks().forEach((t) => { t.enabled = false; });
+        audioEnabledRef.current = false;
+        setAudioEnabled(false);
+        changed = true;
+      }
+      if (videoEnabledRef.current) {
+        stream.getVideoTracks().forEach((t) => { t.enabled = false; });
+        videoEnabledRef.current = false;
+        setVideoEnabled(false);
+        changed = true;
+      }
+      if (localSpeakingRef.current) {
+        localSpeakingRef.current = false;
+        setLocalSpeaking(false);
+      }
+      if (changed) {
+        void writePeerPresence({ audioEnabled: false, videoEnabled: false, isSpeaking: false });
+      }
+    } else if (!wasAllowed && canSpeak) {
+      // Automatically grant mic & camera back when host/leader gives the floor
+      stream.getAudioTracks().forEach((t) => { t.enabled = true; });
+      const hasVideo = stream.getVideoTracks().length > 0;
+      stream.getVideoTracks().forEach((t) => { t.enabled = true; });
+      audioEnabledRef.current = true;
+      setAudioEnabled(true);
+      if (hasVideo) {
+        videoEnabledRef.current = true;
+        setVideoEnabled(true);
+      }
+      void writePeerPresence({ audioEnabled: true, videoEnabled: hasVideo });
+    }
+  }, [canSpeak, status, writePeerPresence]);
+
+  // Real-time local microphone voice activity detection (VAD) with smooth hold tail
+  useEffect(() => {
+    if (status !== 'live' || !localStreamRef.current) {
+      setLocalSpeaking(false);
+      localSpeakingRef.current = false;
+      return;
+    }
+    const stream = localStreamRef.current;
+    if (stream.getAudioTracks().length === 0) return;
+
+    let audioCtx: AudioContext | null = null;
+    let timer: number | null = null;
+    let lastLoudAt = 0;
+
+    try {
+      audioCtx = new AudioContext();
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      const src = audioCtx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      timer = window.setInterval(() => {
+        if (!mountedRef.current) return;
+        if (!audioEnabledRef.current || !canSpeak) {
+          if (localSpeakingRef.current) {
+            localSpeakingRef.current = false;
+            setLocalSpeaking(false);
+            if (Date.now() - lastSpeakingSyncRef.current >= 900) {
+              lastSpeakingSyncRef.current = Date.now();
+              void writePeerPresence({ isSpeaking: false });
+            }
+          }
+          return;
+        }
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 1) sum += data[i];
+        const avg = sum / data.length;
+        const now = Date.now();
+        if (avg > 14) lastLoudAt = now;
+        const speakingNow = now - lastLoudAt < 1400;
+        if (speakingNow !== localSpeakingRef.current) {
+          localSpeakingRef.current = speakingNow;
+          setLocalSpeaking(speakingNow);
+          if (now - lastSpeakingSyncRef.current >= 900) {
+            lastSpeakingSyncRef.current = now;
+            void writePeerPresence({ isSpeaking: speakingNow });
+          }
+        }
+      }, 220);
+    } catch {
+      // browser blocked AudioContext before gesture
+    }
+
+    return () => {
+      if (timer) window.clearInterval(timer);
+      if (audioCtx) void audioCtx.close().catch(() => {});
+    };
+  }, [canSpeak, status, writePeerPresence]);
+
+  // Real-time remote peer audio activity detection so active speaker video pops up immediately
+  useEffect(() => {
+    if (status !== 'live' || remotePeers.length === 0) {
+      setRemoteSpeakingIds({});
+      return;
+    }
+    const cleanups: Array<() => void> = [];
+    const lastLoudMap = new Map<string, number>();
+
+    remotePeers.forEach((peer) => {
+      if (!peer.stream || peer.stream.getAudioTracks().length === 0) return;
+      let ctx: AudioContext | null = null;
+      let timer: number | null = null;
+      try {
+        ctx = new AudioContext();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        const src = ctx.createMediaStreamSource(new MediaStream(peer.stream.getAudioTracks()));
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        timer = window.setInterval(() => {
+          if (!mountedRef.current) return;
+          if (!peer.audioEnabled) {
+            setRemoteSpeakingIds((prev) => (prev[peer.peerId] ? { ...prev, [peer.peerId]: false } : prev));
+            return;
+          }
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 1) sum += data[i];
+          const avg = sum / data.length;
+          const now = Date.now();
+          if (avg > 14) lastLoudMap.set(peer.peerId, now);
+          const isLoud = now - (lastLoudMap.get(peer.peerId) || 0) < 1500;
+          setRemoteSpeakingIds((prev) => {
+            if (Boolean(prev[peer.peerId]) === isLoud) return prev;
+            return { ...prev, [peer.peerId]: isLoud };
+          });
+        }, 250);
+      } catch {
+        // ignore audio context error
+      }
+      cleanups.push(() => {
+        if (timer) window.clearInterval(timer);
+        if (ctx) void ctx.close().catch(() => {});
+      });
+    });
+
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, [remotePeers, status]);
+
   const toggleMic = () => {
     const stream = localStreamRef.current;
     if (!stream) return;
+    if (!canSpeak) return;
     const next = !audioEnabledRef.current;
     stream.getAudioTracks().forEach((t) => {
       t.enabled = next;
     });
     audioEnabledRef.current = next;
     setAudioEnabled(next);
-    void writePeerPresence({ audioEnabled: next });
+    if (!next && localSpeakingRef.current) {
+      localSpeakingRef.current = false;
+      setLocalSpeaking(false);
+    }
+    void writePeerPresence({ audioEnabled: next, isSpeaking: next ? localSpeakingRef.current : false });
   };
 
   const toggleCamera = () => {
     const stream = localStreamRef.current;
     if (!stream || stream.getVideoTracks().length === 0) return;
+    if (!canSpeak) return;
     const next = !videoEnabledRef.current;
     stream.getVideoTracks().forEach((t) => {
       t.enabled = next;
@@ -1108,28 +1345,59 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
             <>
               <button
                 type="button"
+                disabled={!canSpeak}
                 onClick={toggleMic}
-                title={audioEnabled ? 'Mute microphone' : 'Unmute microphone'}
-                className={`p-1.5 rounded-lg border cursor-pointer ${
-                  audioEnabled
-                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                    : 'border-rose-500/50 bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                title={
+                  !canSpeak
+                    ? 'Mic locked by host — raise your hand to request to speak'
+                    : audioEnabled
+                      ? 'Mute microphone'
+                      : 'Unmute microphone'
+                }
+                className={`p-1.5 rounded-lg border cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                  !canSpeak
+                    ? 'border-neutral-500/40 bg-neutral-500/10 text-neutral-500'
+                    : audioEnabled
+                      ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      : 'border-rose-500/50 bg-rose-500/15 text-rose-600 dark:text-rose-400'
                 }`}
               >
-                {audioEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                {audioEnabled && canSpeak ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
               </button>
               {!audioOnly && (
                 <button
                   type="button"
+                  disabled={!canSpeak}
                   onClick={toggleCamera}
-                  title={videoEnabled ? 'Turn camera off' : 'Turn camera on'}
-                  className={`p-1.5 rounded-lg border cursor-pointer ${
-                    videoEnabled
-                      ? 'border-[#C5A059]/60 bg-[#C5A059]/10 text-[#B89246]'
-                      : 'border-rose-500/50 bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                  title={!canSpeak ? 'Video hidden until you are speaking' : videoEnabled ? 'Turn camera off' : 'Turn camera on'}
+                  className={`p-1.5 rounded-lg border cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                    !canSpeak
+                      ? 'border-neutral-500/40 bg-neutral-500/10 text-neutral-500'
+                      : videoEnabled
+                        ? 'border-[#C5A059]/60 bg-[#C5A059]/10 text-[#B89246]'
+                        : 'border-rose-500/50 bg-rose-500/15 text-rose-600 dark:text-rose-400'
                   }`}
                 >
-                  {videoEnabled ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
+                  {videoEnabled && canSpeak ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
+                </button>
+              )}
+              {onToggleHand && !isModerator && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextRaised = !myHandRaised;
+                    onToggleHand(nextRaised);
+                    void writePeerPresence({ handRaised: nextRaised });
+                  }}
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                    myHandRaised
+                      ? 'border-amber-500 bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                      : 'border-[var(--ak-border)] hover:border-amber-500'
+                  }`}
+                  title={myHandRaised ? 'Lower your hand' : 'Raise your hand to request the mic'}
+                >
+                  <Hand className="w-3 h-3" />
+                  {myHandRaised ? 'Hand Raised' : 'Raise Hand'}
                 </button>
               )}
               {allowRecording && status === 'live' && (
@@ -1201,54 +1469,321 @@ export const LiveVideoRoom: React.FC<LiveVideoRoomProps> = ({
         </div>
       )}
 
-      {isActive ? (
-        <div className="space-y-2">
-          <div className={`grid gap-2 ${remotePeers.length > 0 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
-            {/* Local user tile */}
-            <div className="relative rounded-lg overflow-hidden bg-neutral-950 border border-[#C5A059]/50 aspect-video flex items-center justify-center">
-              <video
-                ref={localVideoRef}
-                muted
-                autoPlay
-                playsInline
-                className={`w-full h-full object-cover scale-x-[-1] ${!audioOnly && videoEnabled ? 'block' : 'hidden'}`}
-              />
-              {(audioOnly || !videoEnabled) && (
-                <div className="flex flex-col items-center justify-center gap-1 text-white/85 p-2 text-center">
-                  <div className="w-10 h-10 rounded-full bg-[#C5A059]/25 border border-[#C5A059]/70 flex items-center justify-center text-sm font-bold text-[#E6C77A]">
-                    {displayName.slice(0, 2).toUpperCase()}
-                  </div>
-                  <span className="text-[11px]">You {audioOnly ? '(Audio only)' : '(Camera off)'}</span>
-                </div>
+      {/* Moderator Bar (visible to Host / Creator / Leader / Admin even before starting video) */}
+      {isModerator && (onToggleModeratedMode || onGrantMic || onMuteSpeaker) && (
+        <div className="rounded-lg border border-[#C5A059]/40 bg-[#C5A059]/5 p-2.5 space-y-2 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold flex items-center gap-1 text-[#B89246]">
+              <ShieldCheck className="w-3.5 h-3.5" /> Speaker Moderation
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onToggleModeratedMode && (
+                <button
+                  type="button"
+                  onClick={onToggleModeratedMode}
+                  className={`px-2 py-0.5 rounded border font-semibold cursor-pointer ${
+                    moderatedSpeakers
+                      ? 'border-[#C5A059] bg-[#C5A059]/20 text-[#B89246]'
+                      : 'border-[var(--ak-border)] opacity-75'
+                  }`}
+                >
+                  {moderatedSpeakers ? 'Moderated: ON' : 'Open Mic: ON'}
+                </button>
               )}
-              <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 text-[10px] text-white">
-                <span className="px-1.5 py-0.5 rounded bg-black/70 truncate max-w-[140px]">
-                  You · {displayName}
-                </span>
-                <span className="p-1 rounded bg-black/70 shrink-0">
-                  {audioEnabled ? (
-                    <Mic className="w-3 h-3 text-emerald-400" />
-                  ) : (
-                    <MicOff className="w-3 h-3 text-rose-400" />
-                  )}
-                </span>
+              {onMuteAllSpeakers && allowedSpeakerUids.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onMuteAllSpeakers}
+                  className="px-2 py-0.5 rounded border border-rose-500/50 text-rose-600 dark:text-rose-400 font-semibold cursor-pointer"
+                >
+                  Mute All ({allowedSpeakerUids.length})
+                </button>
+              )}
+            </div>
+          </div>
+
+          {raisedHandUsers.length > 0 && (
+            <div className="space-y-1">
+              <div className="font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                <Hand className="w-3 h-3" /> Raised Hands ({raisedHandUsers.length})
+              </div>
+              <div className="space-y-1">
+                {raisedHandUsers.map((h) => {
+                  const hasMic = allowedSpeakerUids.includes(h.uid);
+                  const checked = selectedSpeakerUids.includes(h.uid);
+                  return (
+                    <div
+                      key={h.uid}
+                      className="flex flex-wrap items-center justify-between gap-1.5 p-1.5 rounded bg-[var(--ak-surface)] border border-[var(--ak-border)]"
+                    >
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedSpeakerUids((prev) =>
+                              prev.includes(h.uid) ? prev.filter((id) => id !== h.uid) : [...prev, h.uid]
+                            )
+                          }
+                          className="accent-[#B89246]"
+                        />
+                        <span className="font-medium truncate">{h.name} ({h.uin})</span>
+                      </label>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {hasMic ? (
+                          <button
+                            type="button"
+                            onClick={() => onMuteSpeaker?.(h.uid, h.name)}
+                            className="px-2 py-0.5 rounded bg-rose-600 text-white font-semibold cursor-pointer"
+                          >
+                            Mute
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onGrantMic?.(h.uid, h.name)}
+                            className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold cursor-pointer"
+                          >
+                            Give Mic
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
+          )}
 
-            {/* Remote participant tiles */}
-            {remotePeers.map((peer) => (
-              <RemoteVideoTile key={peer.peerId} peer={peer} />
-            ))}
-          </div>
+          {/* Live Participants Multi-Speaker Picker */}
+          {remotePeers.some((p) => p.userUid) && (
+            <div className="space-y-1">
+              <div className="font-semibold opacity-75">Live Participants (Select Multiple Speakers)</div>
+              <div className="flex flex-wrap gap-1.5">
+                {remotePeers
+                  .filter((p) => Boolean(p.userUid))
+                  .map((p) => {
+                    const pUid = p.userUid!;
+                    const hasMic = allowedSpeakerUids.includes(pUid);
+                    const checked = selectedSpeakerUids.includes(pUid);
+                    return (
+                      <div
+                        key={p.peerId}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-[var(--ak-border)] bg-[var(--ak-surface)]"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedSpeakerUids((prev) =>
+                              prev.includes(pUid) ? prev.filter((id) => id !== pUid) : [...prev, pUid]
+                            )
+                          }
+                          className="accent-[#B89246]"
+                        />
+                        <span className="truncate max-w-[100px]">{p.displayName}</span>
+                        {hasMic ? (
+                          <button
+                            type="button"
+                            onClick={() => onMuteSpeaker?.(pUid, p.displayName)}
+                            className="text-rose-600 font-bold cursor-pointer"
+                            title="Mute speaker"
+                          >
+                            Mute
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onGrantMic?.(pUid, p.displayName)}
+                            className="text-emerald-600 font-bold cursor-pointer"
+                            title="Give mic"
+                          >
+                            Mic
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
-          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] opacity-75">
-            <span className="inline-flex items-center gap-1">
-              <Users className="w-3 h-3" /> {1 + remotePeers.length} live in {roomTitle}
-            </span>
-            <span>{remotePeers.length === 0 ? 'Waiting for others to join call…' : 'Peer-to-peer WebRTC active'}</span>
-          </div>
+          {onGrantMultipleSpeakers && selectedSpeakerUids.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onGrantMultipleSpeakers(selectedSpeakerUids);
+                setSelectedSpeakerUids([]);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg ak-gold-btn font-semibold cursor-pointer"
+            >
+              Give Mic to Selected Speakers ({selectedSpeakerUids.length})
+            </button>
+          )}
         </div>
-      ) : (
+      )}
+
+      {isActive ? (() => {
+        const localIsSpeakingNow = Boolean(canSpeak && audioEnabled && localSpeaking);
+        const speakingRemotePeers = remotePeers.filter(
+          (p) =>
+            p.audioEnabled &&
+            (Boolean(remoteSpeakingIds[p.peerId]) || Boolean(p.isSpeaking)) &&
+            (!moderatedSpeakers || !p.userUid || allowedSpeakerUids.includes(p.userUid) || isModerator)
+        );
+        const activeSpeakersCount = (localIsSpeakingNow ? 1 : 0) + speakingRemotePeers.length;
+        const activeSpeakerNames = [
+          ...(localIsSpeakingNow ? ['You'] : []),
+          ...speakingRemotePeers.map((p) => p.displayName),
+        ];
+
+        const nonSpeakingRemotePeers = remotePeers.filter(
+          (p) => !speakingRemotePeers.some((sp) => sp.peerId === p.peerId)
+        );
+        const hideOwnVideo = moderatedSpeakers && !localIsSpeakingNow;
+
+        return (
+          <div className="space-y-2.5">
+            {/* Keep audio alive for ALL remote peers even when their video is hidden */}
+            {remotePeers.map((peer) => (
+              <RemoteAudioKeepAlive key={`audio-${peer.peerId}`} stream={peer.stream} />
+            ))}
+
+            {/* Speaking Now Live Banner */}
+            <div className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-black/5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-semibold min-w-0 truncate">
+                <Volume2 className={`w-3.5 h-3.5 shrink-0 ${activeSpeakersCount > 0 ? 'text-emerald-500 animate-pulse' : 'opacity-40'}`} />
+                {activeSpeakersCount > 0
+                  ? `Speaking now: ${activeSpeakerNames.join(', ')}`
+                  : moderatedSpeakers
+                    ? 'Nobody speaking right now — video stays hidden until someone speaks'
+                    : 'No one is speaking right now'}
+              </span>
+              {!canSpeak && moderatedSpeakers && (
+                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                  {myHandRaised ? 'Hand raised — waiting for host' : 'Muted · Raise hand to talk'}
+                </span>
+              )}
+            </div>
+
+            {/* Active Speaker Video Stage (Non-speakers have video hidden until they speak!) */}
+            <div className={`grid gap-2 ${activeSpeakersCount > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+              {/* Local video element kept mounted cleanly; hidden when not speaking in moderated mode */}
+              <div
+                className={`${
+                  hideOwnVideo ? 'hidden' : 'relative'
+                } rounded-lg overflow-hidden bg-neutral-950 border aspect-video flex items-center justify-center ${
+                  localIsSpeakingNow
+                    ? 'border-emerald-400 ring-2 ring-emerald-400/60 shadow-lg shadow-emerald-500/20'
+                    : 'border-[#C5A059]/50'
+                }`}
+              >
+                <video
+                  ref={localVideoRef}
+                  muted
+                  autoPlay
+                  playsInline
+                  className={`w-full h-full object-cover scale-x-[-1] ${!audioOnly && videoEnabled ? 'block' : 'hidden'}`}
+                />
+                {(audioOnly || !videoEnabled) && (
+                  <div className="flex flex-col items-center justify-center gap-1 text-white/85 p-2 text-center">
+                    <div className={`w-10 h-10 rounded-full bg-[#C5A059]/25 border flex items-center justify-center text-sm font-bold text-[#E6C77A] ${localIsSpeakingNow ? 'border-emerald-400 animate-pulse' : 'border-[#C5A059]/70'}`}>
+                      {displayName.slice(0, 2).toUpperCase()}
+                    </div>
+                    <span className="text-[11px]">You {audioOnly ? '(Audio only)' : '(Camera off)'}</span>
+                  </div>
+                )}
+                {localIsSpeakingNow && (
+                  <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-emerald-600/90 text-white text-[10px] font-bold inline-flex items-center gap-1">
+                    <Volume2 className="w-2.5 h-2.5" /> Speaking
+                  </span>
+                )}
+                <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 text-[10px] text-white">
+                  <span className="px-1.5 py-0.5 rounded bg-black/70 truncate max-w-[140px]">
+                    You · {displayName}
+                  </span>
+                  <span className="p-1 rounded bg-black/70 shrink-0">
+                    {audioEnabled && canSpeak ? (
+                      <Mic className="w-3 h-3 text-emerald-400" />
+                    ) : (
+                      <MicOff className="w-3 h-3 text-rose-400" />
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {/* Remote active speakers — OR all remote peers when moderatedSpeakers is OFF */}
+              {(moderatedSpeakers ? speakingRemotePeers : remotePeers).map((peer) => (
+                <RemoteVideoTile
+                  key={peer.peerId}
+                  peer={peer}
+                  isSpeaking={Boolean(remoteSpeakingIds[peer.peerId] || peer.isSpeaking)}
+                />
+              ))}
+
+              {/* Placeholder card when nobody is speaking in moderated mode */}
+              {moderatedSpeakers && activeSpeakersCount === 0 && (
+                <div className="h-32 rounded-lg bg-neutral-900 text-white flex flex-col items-center justify-center text-xs gap-1.5 px-4 text-center">
+                  <Mic className="w-5 h-5 text-[#C5A059] opacity-80" />
+                  <span className="opacity-85">
+                    {canSpeak
+                      ? 'You have the mic — start speaking to show your video'
+                      : 'Video is hidden for non-speakers until the host gives them the mic and they speak'}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Compact Listeners / Non-Speakers Bar (video hidden) */}
+            {(hideOwnVideo || (moderatedSpeakers && nonSpeakingRemotePeers.length > 0)) && (
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {hideOwnVideo && (
+                  <div className={`px-2 py-1 rounded-lg border inline-flex items-center gap-1.5 ${
+                    canSpeak ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-[var(--ak-border)] bg-black/5'
+                  }`}>
+                    <span className="font-semibold">You</span>
+                    {canSpeak ? (
+                      <Mic className="w-3 h-3 text-emerald-500" />
+                    ) : (
+                      <MicOff className="w-3 h-3 opacity-60" />
+                    )}
+                    {myHandRaised && <Hand className="w-3 h-3 text-amber-500" />}
+                    <span className="opacity-65 text-[10px]">{canSpeak ? 'Ready' : 'Video hidden'}</span>
+                  </div>
+                )}
+                {moderatedSpeakers &&
+                  nonSpeakingRemotePeers.map((peer) => {
+                    const hasMic = Boolean(peer.userUid && allowedSpeakerUids.includes(peer.userUid));
+                    const raised = Boolean(peer.handRaised || (peer.userUid && raisedHandUsers.some((h) => h.uid === peer.userUid)));
+                    return (
+                      <div
+                        key={`chip-${peer.peerId}`}
+                        className={`px-2 py-1 rounded-lg border inline-flex items-center gap-1.5 ${
+                          raised
+                            ? 'border-amber-500/60 bg-amber-500/10'
+                            : hasMic
+                              ? 'border-emerald-500/40 bg-emerald-500/10'
+                              : 'border-[var(--ak-border)] bg-black/5'
+                        }`}
+                      >
+                        <span className="font-medium truncate max-w-[110px]">{peer.displayName}</span>
+                        {hasMic ? <Mic className="w-3 h-3 text-emerald-500" /> : <MicOff className="w-3 h-3 opacity-60" />}
+                        {raised && <Hand className="w-3 h-3 text-amber-500" />}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] opacity-75">
+              <span className="inline-flex items-center gap-1">
+                <Users className="w-3 h-3" /> {1 + remotePeers.length} live in {roomTitle}
+              </span>
+              <span>{remotePeers.length === 0 ? 'Waiting for others to join call…' : 'Peer-to-peer WebRTC active'}</span>
+            </div>
+          </div>
+        );
+      })() : (
         <div className="h-36 rounded-lg bg-neutral-900 text-white flex flex-col items-center justify-center text-xs gap-1.5 px-4 text-center">
           <Video className="w-5 h-5 text-[#C5A059] opacity-80" />
           <span className="opacity-80">Click &ldquo;Start Video / Audio&rdquo; to turn on your camera &amp; mic</span>

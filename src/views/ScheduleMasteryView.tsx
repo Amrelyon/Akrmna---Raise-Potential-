@@ -226,6 +226,7 @@ export const ScheduleMasteryView: React.FC = () => {
     endDate: defaultEndDateInput,
     allowRecording: false,
     visibility: 'public' as 'public' | 'private',
+    moderatedSpeakers: true,
   });
 
   // Candidate & Reward & Listing forms
@@ -828,6 +829,120 @@ export const ScheduleMasteryView: React.FC = () => {
     showToast('Removed member access from this room.', 'info');
   };
 
+  const isRoomModerator = (room: GroupRoom): boolean =>
+    Boolean(isRoomCreator(room) || room.leaderUid === currentUser.uid);
+
+  const handleToggleHand = (room: GroupRoom, raised: boolean) => {
+    if (!firebaseUser) {
+      showToast('Sign in with your verified Google account to raise your hand.', 'error');
+      return;
+    }
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const others = (r.raisedHandUsers || []).filter((x) => x.uid !== currentUser.uid);
+        const nextRaised = raised
+          ? [
+              ...others,
+              {
+                uid: currentUser.uid,
+                uin: currentUser.uin,
+                name: currentUser.displayName,
+                raisedAt: new Date().toISOString(),
+              },
+            ]
+          : others;
+        const updated: GroupRoom = { ...r, raisedHandUsers: nextRaised };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast(raised ? 'Hand raised — waiting for host or leader to give you the mic.' : 'Hand lowered.', 'info');
+  };
+
+  const handleGrantMic = (room: GroupRoom, targetUid: string, targetName: string) => {
+    if (!isRoomModerator(room)) return;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          allowedSpeakerUids: Array.from(new Set([...(r.allowedSpeakerUids || []), targetUid])),
+          raisedHandUsers: (r.raisedHandUsers || []).filter((x) => x.uid !== targetUid),
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast(`Gave mic to ${targetName}.`, 'success');
+  };
+
+  const handleMuteSpeaker = (room: GroupRoom, targetUid: string, targetName: string) => {
+    if (!isRoomModerator(room)) return;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          allowedSpeakerUids: (r.allowedSpeakerUids || []).filter((id) => id !== targetUid),
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast(`Muted ${targetName}.`, 'info');
+  };
+
+  const handleGrantMultipleSpeakers = (room: GroupRoom, targetUids: string[]) => {
+    if (!isRoomModerator(room) || targetUids.length === 0) return;
+    const targetSet = new Set(targetUids);
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          allowedSpeakerUids: Array.from(new Set([...(r.allowedSpeakerUids || []), ...targetUids])),
+          raisedHandUsers: (r.raisedHandUsers || []).filter((x) => !targetSet.has(x.uid)),
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast(`Gave mic to ${targetUids.length} speaker${targetUids.length === 1 ? '' : 's'}.`, 'success');
+  };
+
+  const handleMuteAllSpeakers = (room: GroupRoom) => {
+    if (!isRoomModerator(room)) return;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = { ...r, allowedSpeakerUids: [] };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast('Muted all approved speakers.', 'info');
+  };
+
+  const handleToggleModeratedMode = (room: GroupRoom) => {
+    if (!isRoomModerator(room)) return;
+    const nextModerated = !(room.moderatedSpeakers !== false);
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = { ...r, moderatedSpeakers: nextModerated };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast(
+      nextModerated
+        ? 'Moderated speaker stage enabled (raise hand for mic; non-speakers video hidden).'
+        : 'Open mic mode enabled (everyone can speak).',
+      'success'
+    );
+  };
+
   // Live subscription to temporary room_recording metadata in Firestore
   useEffect(() => {
     if (subTab !== 'rooms') return;
@@ -1313,6 +1428,9 @@ export const ScheduleMasteryView: React.FC = () => {
       endDate: endDateIso,
       isClosed: false,
       allowRecording: newRoom.allowRecording,
+      moderatedSpeakers: newRoom.moderatedSpeakers,
+      allowedSpeakerUids: [],
+      raisedHandUsers: [],
       retentionExpiresAt: new Date(retentionMs).toISOString(),
       retentionExpiresAtMs: retentionMs,
       associationId: newRoom.roomScopeType === 'Entity' ? newRoom.associationId || associations.find((a) => a.leaderUid === currentUser.uid)?.id : undefined,
@@ -1327,7 +1445,14 @@ export const ScheduleMasteryView: React.FC = () => {
     setRooms((prev) => [created, ...prev]);
     setRoomStatusFilter('active');
     setSelectedRoomId(created.id);
-    setNewRoom((prev) => ({ ...prev, title: '', endDate: defaultEndDateInput, allowRecording: false, visibility: 'public' }));
+    setNewRoom((prev) => ({
+      ...prev,
+      title: '',
+      endDate: defaultEndDateInput,
+      allowRecording: false,
+      visibility: 'public',
+      moderatedSpeakers: true,
+    }));
     setShowNewRoom(false);
     void syncRecordToFirestore('group_room', created.id, created.title, created, false, currentUser.uid);
     if (created.mode === 'Physical') {
@@ -2994,6 +3119,17 @@ export const ScheduleMasteryView: React.FC = () => {
                 <label className="inline-flex items-start gap-2 cursor-pointer text-[11px] text-[#6E5320]">
                   <input
                     type="checkbox"
+                    checked={newRoom.moderatedSpeakers}
+                    onChange={(e) => setNewRoom((r) => ({ ...r, moderatedSpeakers: e.target.checked }))}
+                    className="mt-0.5 accent-[#B89246]"
+                  />
+                  <span>
+                    <strong>Moderated speaker stage (recommended).</strong> Participants raise their hand to request the mic, the host or leader can approve one or multiple speakers at once, and non-speakers&apos; video stays hidden until they speak.
+                  </span>
+                </label>
+                <label className="inline-flex items-start gap-2 cursor-pointer text-[11px] text-[#6E5320]">
+                  <input
+                    type="checkbox"
                     checked={newRoom.allowRecording}
                     onChange={(e) => setNewRoom((r) => ({ ...r, allowRecording: e.target.checked }))}
                     className="mt-0.5 accent-[#B89246]"
@@ -3493,6 +3629,16 @@ export const ScheduleMasteryView: React.FC = () => {
                         onRecordingSaved={(rec) => {
                           setRoomRecordings((prev) => [rec, ...prev.filter((x) => x.id !== rec.id)]);
                         }}
+                        moderatedSpeakers={activeRoom.moderatedSpeakers !== false}
+                        isModerator={isRoomModerator(activeRoom)}
+                        allowedSpeakerUids={activeRoom.allowedSpeakerUids || []}
+                        raisedHandUsers={activeRoom.raisedHandUsers || []}
+                        onToggleHand={(raised) => handleToggleHand(activeRoom, raised)}
+                        onGrantMic={(uid, name) => handleGrantMic(activeRoom, uid, name)}
+                        onMuteSpeaker={(uid, name) => handleMuteSpeaker(activeRoom, uid, name)}
+                        onGrantMultipleSpeakers={(uids) => handleGrantMultipleSpeakers(activeRoom, uids)}
+                        onMuteAllSpeakers={() => handleMuteAllSpeakers(activeRoom)}
+                        onToggleModeratedMode={() => handleToggleModeratedMode(activeRoom)}
                       />
                     )}
 

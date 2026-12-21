@@ -863,6 +863,13 @@ service cloud.firestore {
                   incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
                   (
                     (
+                      ('leaderUid' in existing().payload && existing().payload.leaderUid == request.auth.uid) &&
+                      incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
+                        'moderatedSpeakers', 'allowedSpeakerUids', 'raisedHandUsers',
+                        'activeAttendees', 'chatMessages', 'candidates', 'rewards', 'linkedListings'
+                      ])
+                    ) ||
+                    (
                       ('visibility' in existing().payload && existing().payload.visibility == 'private') &&
                       !(('invitedUids' in existing().payload) && existing().payload.invitedUids is list && request.auth.uid in existing().payload.invitedUids) &&
                       !(('approvedMemberUids' in existing().payload) && existing().payload.approvedMemberUids is list && request.auth.uid in existing().payload.approvedMemberUids) &&
@@ -877,7 +884,7 @@ service cloud.firestore {
                       ) &&
                       incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
                         'activeAttendees', 'chatMessages', 'candidates', 'leaderUid', 'leaderUin', 'leaderName',
-                        'rewards', 'linkedListings', 'joinRequests'
+                        'rewards', 'linkedListings', 'joinRequests', 'raisedHandUsers'
                       ])
                     )
                   )
