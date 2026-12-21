@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import {
   ArrowDown,
   ArrowLeftRight,
@@ -8,6 +10,8 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Globe,
+  Lock,
   MapPin,
   Pencil,
   Plus,
@@ -16,6 +20,7 @@ import {
   Send,
   Shield,
   Trash2,
+  UserPlus,
   Users,
   Video,
   Vote,
@@ -43,7 +48,7 @@ import {
   TIMELINE_HOUR_OPTIONS,
   type WeekPlanKey,
 } from '../lib/scheduleUtils';
-import type { AreaScope, CertificateRecord, DaySchedule, GroupRoom, MediaAttachment, ScheduleBlock } from '../types/akrmna';
+import type { AreaScope, CertificateRecord, DaySchedule, GroupRoom, MediaAttachment, RoomRecording, ScheduleBlock } from '../types/akrmna';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -64,6 +69,8 @@ export const ScheduleMasteryView: React.FC = () => {
     selectedRoomId,
     setSelectedRoomId,
     currentUser,
+    users,
+    firebaseUser,
     isAdminUser,
     updateCurrentUser,
     rooms,
@@ -72,6 +79,7 @@ export const ScheduleMasteryView: React.FC = () => {
     payKaram,
     addOrUpdateMapPin,
     syncRecordToFirestore,
+    deleteRecordFromFirestore,
     submitReport,
     showToast,
   } = useAkrmna();
@@ -186,7 +194,28 @@ export const ScheduleMasteryView: React.FC = () => {
   const [showListingMedia, setShowListingMedia] = useState(false);
 
   // Create room modal/form
+  const todayDateInput = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, []);
+  const defaultEndDateInput = useMemo(() => {
+    const d = new Date(Date.now() + 7 * 86400_000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, []);
+
   const [showNewRoom, setShowNewRoom] = useState(false);
+  const [roomStatusFilter, setRoomStatusFilter] = useState<'active' | 'closed'>('active');
+  const [editingEndDateRoomId, setEditingEndDateRoomId] = useState<string | null>(null);
+  const [endDateDraft, setEndDateDraft] = useState('');
+  const [confirmCloseRoomId, setConfirmCloseRoomId] = useState<string | null>(null);
+  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
+  const [roomRecordings, setRoomRecordings] = useState<RoomRecording[]>([]);
+  const [downloadingRecId, setDownloadingRecId] = useState<string | null>(null);
+  const purgedRoomIdsRef = useRef<Set<string>>(new Set());
+  const purgedRecIdsRef = useRef<Set<string>>(new Set());
+
+  const [inviteQuery, setInviteQuery] = useState('');
+  const [joinRequestNote, setJoinRequestNote] = useState('');
   const [newRoom, setNewRoom] = useState({
     title: '',
     category: 'Faith',
@@ -194,6 +223,9 @@ export const ScheduleMasteryView: React.FC = () => {
     mode: 'Online' as 'Online' | 'Physical',
     areaScope: 'City' as AreaScope,
     associationId: '',
+    endDate: defaultEndDateInput,
+    allowRecording: false,
+    visibility: 'public' as 'public' | 'private',
   });
 
   // Candidate & Reward & Listing forms
@@ -558,11 +590,355 @@ export const ScheduleMasteryView: React.FC = () => {
     }
   }, [selectedRoomId, rooms, roomAreaFilter]);
 
-  // Room helpers
-  const filteredRooms = rooms.filter((r) => roomAreaFilter === 'All' || r.areaScope === roomAreaFilter);
-  const activeRoom = rooms.find((r) => r.id === selectedRoomId) || filteredRooms[0] || rooms[0];
+  // Room lifecycle helpers
+  const toEndOfDayIso = (dateStr: string): string => {
+    const trimmed = dateStr.trim();
+    if (!trimmed) return new Date(Date.now() + 7 * 86400_000).toISOString();
+    return new Date(`${trimmed}T23:59:59.999Z`).toISOString();
+  };
+  const toDateInputVal = (iso?: string): string => {
+    if (!iso) return defaultEndDateInput;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return defaultEndDateInput;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const formatRoomEndDate = (iso?: string): string => {
+    if (!iso) return 'No end date set';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'No end date set';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+  const isRoomExpired = (room: GroupRoom): boolean => {
+    if (!room.endDate) return false;
+    const ts = new Date(room.endDate).getTime();
+    return Number.isFinite(ts) && ts <= Date.now();
+  };
+  const isRoomRetentionExpired = (room: GroupRoom): boolean => {
+    const now = Date.now();
+    if (typeof room.retentionExpiresAtMs === 'number' && Number.isFinite(room.retentionExpiresAtMs)) {
+      return room.retentionExpiresAtMs <= now;
+    }
+    if (room.retentionExpiresAt) {
+      const ts = new Date(room.retentionExpiresAt).getTime();
+      return Number.isFinite(ts) && ts <= now;
+    }
+    if (isRoomExpired(room)) {
+      if (!room.allowRecording) return true;
+      const endTs = room.endDate ? new Date(room.endDate).getTime() : now;
+      return endTs + 7 * 86400_000 <= now;
+    }
+    return false;
+  };
+  const getRoomRetentionExpiryMs = (room: GroupRoom): number => {
+    if (typeof room.retentionExpiresAtMs === 'number' && Number.isFinite(room.retentionExpiresAtMs)) {
+      return room.retentionExpiresAtMs;
+    }
+    if (room.retentionExpiresAt) {
+      const ts = new Date(room.retentionExpiresAt).getTime();
+      if (Number.isFinite(ts)) return ts;
+    }
+    const baseMs = room.endedAt
+      ? new Date(room.endedAt).getTime()
+      : room.closedAt
+        ? new Date(room.closedAt).getTime()
+        : room.endDate
+          ? new Date(room.endDate).getTime()
+          : Date.now();
+    return baseMs + 7 * 86400_000;
+  };
+  const formatTimeRemaining = (expiresAtMs: number): string => {
+    const diff = Math.max(0, expiresAtMs - Date.now());
+    if (diff === 0) return 'Expired — deleting soon';
+    const days = Math.floor(diff / 86400_000);
+    const hours = Math.floor((diff % 86400_000) / 3600_000);
+    const mins = Math.floor((diff % 3600_000) / 60_000);
+    if (days > 0) return `Deletes in ${days}d ${hours}h`;
+    if (hours > 0) return `Deletes in ${hours}h ${mins}m`;
+    return `Deletes in ${Math.max(1, mins)}m`;
+  };
+  const formatBytes = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+  const isRoomClosed = (room: GroupRoom): boolean => Boolean(room.isClosed || isRoomExpired(room));
+  const isRoomCreator = (room: GroupRoom): boolean =>
+    Boolean((room.creatorUid || room.leaderUid) === currentUser.uid || isAdminUser);
+  const isRoomPrivate = (room: GroupRoom): boolean => room.visibility === 'private';
+  const hasRoomAccess = (room: GroupRoom): boolean => {
+    if (!isRoomPrivate(room)) return true;
+    if (isRoomCreator(room)) return true;
+    if ((room.invitedUids || []).includes(currentUser.uid)) return true;
+    if ((room.approvedMemberUids || []).includes(currentUser.uid)) return true;
+    return false;
+  };
+  const hasPendingJoinRequest = (room: GroupRoom): boolean =>
+    Boolean((room.joinRequests || []).some((req) => req.uid === currentUser.uid));
+
+  const handleToggleRoomVisibility = (room: GroupRoom) => {
+    if (!isRoomCreator(room)) {
+      showToast('Only the host can change room privacy.', 'error');
+      return;
+    }
+    const nextVis: 'public' | 'private' = isRoomPrivate(room) ? 'public' : 'private';
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = { ...r, visibility: nextVis };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast(
+      nextVis === 'private'
+        ? `Room "${room.title}" is now Private (invite or host approval required).`
+        : `Room "${room.title}" is now Public.`,
+      'success'
+    );
+  };
+
+  const handleRequestJoinRoom = (room: GroupRoom) => {
+    if (!firebaseUser) {
+      showToast('Sign in with your verified Google account to request access.', 'error');
+      return;
+    }
+    if (hasPendingJoinRequest(room)) return;
+    const reqEntry = {
+      uid: currentUser.uid,
+      uin: currentUser.uin,
+      name: currentUser.displayName,
+      message: joinRequestNote.trim().slice(0, 200) || undefined,
+      requestedAt: new Date().toISOString(),
+    };
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          joinRequests: [...(r.joinRequests || []).filter((x) => x.uid !== currentUser.uid), reqEntry],
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    setJoinRequestNote('');
+    showToast('Join request sent to the room host.', 'success');
+  };
+
+  const handleCancelJoinRequest = (room: GroupRoom) => {
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          joinRequests: (r.joinRequests || []).filter((x) => x.uid !== currentUser.uid),
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast('Join request cancelled.', 'info');
+  };
+
+  const handleApproveJoinRequest = (room: GroupRoom, requesterUid: string) => {
+    if (!isRoomCreator(room)) return;
+    const targetReq = (room.joinRequests || []).find((x) => x.uid === requesterUid);
+    if (!targetReq) return;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const nextApproved = Array.from(new Set([...(r.approvedMemberUids || []), requesterUid]));
+        const nextInvitedUids = Array.from(new Set([...(r.invitedUids || []), requesterUid]));
+        const nextInvitedUsers = [
+          ...(r.invitedUsers || []).filter((u) => u.uid !== requesterUid),
+          { uid: targetReq.uid, uin: targetReq.uin, name: targetReq.name, invitedAt: new Date().toISOString() },
+        ];
+        const updated: GroupRoom = {
+          ...r,
+          joinRequests: (r.joinRequests || []).filter((x) => x.uid !== requesterUid),
+          approvedMemberUids: nextApproved,
+          invitedUids: nextInvitedUids,
+          invitedUsers: nextInvitedUsers,
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast(`Approved ${targetReq.name} to join the room.`, 'success');
+  };
+
+  const handleDeclineJoinRequest = (room: GroupRoom, requesterUid: string) => {
+    if (!isRoomCreator(room)) return;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          joinRequests: (r.joinRequests || []).filter((x) => x.uid !== requesterUid),
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast('Join request declined.', 'info');
+  };
+
+  const handleInviteMemberToRoom = (room: GroupRoom, target: { uid: string; uin: string; displayName: string }) => {
+    if (!isRoomCreator(room)) return;
+    if ((room.invitedUids || []).includes(target.uid)) {
+      showToast(`${target.displayName} is already invited.`, 'info');
+      return;
+    }
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          invitedUids: Array.from(new Set([...(r.invitedUids || []), target.uid])),
+          invitedUsers: [
+            ...(r.invitedUsers || []).filter((u) => u.uid !== target.uid),
+            { uid: target.uid, uin: target.uin, name: target.displayName, invitedAt: new Date().toISOString() },
+          ],
+          approvedMemberUids: Array.from(new Set([...(r.approvedMemberUids || []), target.uid])),
+          joinRequests: (r.joinRequests || []).filter((x) => x.uid !== target.uid),
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    setInviteQuery('');
+    showToast(`Invited ${target.displayName} (${target.uin}) to the room.`, 'success');
+  };
+
+  const handleRemoveInvitedMember = (room: GroupRoom, targetUid: string) => {
+    if (!isRoomCreator(room)) return;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          invitedUids: (r.invitedUids || []).filter((id) => id !== targetUid),
+          invitedUsers: (r.invitedUsers || []).filter((u) => u.uid !== targetUid),
+          approvedMemberUids: (r.approvedMemberUids || []).filter((id) => id !== targetUid),
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast('Removed member access from this room.', 'info');
+  };
+
+  // Live subscription to temporary room_recording metadata in Firestore
+  useEffect(() => {
+    if (subTab !== 'rooms') return;
+    const unsub = onSnapshot(
+      query(collection(db, 'platform_records'), where('domain', '==', 'room_recording'), limit(100)),
+      (snap) => {
+        const list: RoomRecording[] = [];
+        snap.docs.forEach((d) => {
+          const payload = d.data()?.payload as RoomRecording | undefined;
+          if (payload && payload.id && payload.roomId) {
+            list.push(payload);
+          }
+        });
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setRoomRecordings(list);
+      },
+      (err) => {
+        console.warn('room_recording snapshot warning:', err);
+      }
+    );
+    return () => unsub();
+  }, [subTab]);
+
+  // Automatic client-side cleanup sweep: permanently delete expired rooms & recordings from server & database
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const now = Date.now();
+
+    const expiredRecordings = roomRecordings.filter(
+      (rec) => rec.expiresAtMs <= now && !purgedRecIdsRef.current.has(rec.id)
+    );
+    if (expiredRecordings.length > 0) {
+      void (async () => {
+        const token = await firebaseUser.getIdToken().catch(() => null);
+        for (const rec of expiredRecordings) {
+          purgedRecIdsRef.current.add(rec.id);
+          if (token) {
+            await fetch(`/api/rooms/${encodeURIComponent(rec.roomId)}/recordings/${encodeURIComponent(rec.serverRecordingId)}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => {});
+          }
+          await deleteRecordFromFirestore('platform_records', rec.id).catch(() => {});
+        }
+        setRoomRecordings((prev) => prev.filter((rec) => rec.expiresAtMs > now));
+      })();
+    }
+
+    const expiredRooms = rooms.filter(
+      (r) => !r.isMock && isRoomRetentionExpired(r) && !purgedRoomIdsRef.current.has(r.id)
+    );
+    if (expiredRooms.length > 0) {
+      void (async () => {
+        const token = await firebaseUser.getIdToken().catch(() => null);
+        const removedIds = new Set<string>();
+        for (const room of expiredRooms) {
+          purgedRoomIdsRef.current.add(room.id);
+          const canDeleteDirectly =
+            isAdminUser ||
+            (room.creatorUid || room.leaderUid) === firebaseUser.uid ||
+            (typeof room.retentionExpiresAtMs === 'number' && room.retentionExpiresAtMs <= now);
+          if (!canDeleteDirectly) continue;
+          if (token) {
+            await fetch(`/api/rooms/${encodeURIComponent(room.id)}/recordings`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => {});
+          }
+          await deleteRecordFromFirestore('platform_records', room.id).catch(() => {});
+          removedIds.add(room.id);
+        }
+        if (removedIds.size > 0) {
+          setRooms((prev) => prev.filter((r) => !removedIds.has(r.id)));
+        }
+      })();
+    }
+  }, [deleteRecordFromFirestore, firebaseUser, isAdminUser, roomRecordings, rooms, setRooms]);
+
+  const visibleRooms = rooms.filter((r) => !isRoomRetentionExpired(r));
+  const areaMatchedRooms = visibleRooms.filter((r) => roomAreaFilter === 'All' || r.areaScope === roomAreaFilter);
+  const activeRoomsCount = areaMatchedRooms.filter((r) => !isRoomClosed(r)).length;
+  const closedRoomsCount = areaMatchedRooms.filter((r) => isRoomClosed(r)).length;
+  const filteredRooms = areaMatchedRooms.filter((r) =>
+    roomStatusFilter === 'active' ? !isRoomClosed(r) : isRoomClosed(r)
+  );
+  const activeRoom =
+    filteredRooms.find((r) => r.id === selectedRoomId) ||
+    visibleRooms.find((r) => r.id === selectedRoomId && roomStatusFilter === 'closed' && isRoomClosed(r)) ||
+    filteredRooms[0] ||
+    null;
+
+  useEffect(() => {
+    if (!activeJoinedRoomId) return;
+    const joined = rooms.find((r) => r.id === activeJoinedRoomId);
+    if (joined && isRoomClosed(joined)) {
+      setActiveJoinedRoomId(null);
+    }
+  }, [activeJoinedRoomId, rooms]);
 
   const handleJoinRoom = (room: GroupRoom) => {
+    if (!hasRoomAccess(room)) {
+      showToast('This room is private. Request access or wait for an invite from the host.', 'error');
+      return;
+    }
+    if (isRoomClosed(room)) {
+      showToast(
+        room.isClosed ? 'This room has been closed by its creator.' : 'This room has passed its end date.',
+        'error'
+      );
+      return;
+    }
     const finalizeJoin = (verifiedLoc: boolean) => {
       setActiveJoinedRoomId(room.id);
       setSelectedRoomId(room.id);
@@ -576,7 +952,7 @@ export const ScheduleMasteryView: React.FC = () => {
               { uid: currentUser.uid, uin: currentUser.uin, name: currentUser.displayName, joinedAt: new Date().toISOString(), verifiedLocation: verifiedLoc },
             ],
           };
-          void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+          void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
           return updated;
         })
       );
@@ -621,7 +997,7 @@ export const ScheduleMasteryView: React.FC = () => {
       prev.map((r) => {
         if (r.id !== room.id) return r;
         const updated: GroupRoom = { ...r, sessionActive: false };
-        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
         return updated;
       })
     );
@@ -631,9 +1007,277 @@ export const ScheduleMasteryView: React.FC = () => {
     );
   };
 
+  const handleCloseRoom = async (room: GroupRoom) => {
+    if (!isRoomCreator(room)) {
+      showToast('Only the creator of the room can close it.', 'error');
+      return;
+    }
+    setConfirmCloseRoomId(null);
+    if (activeJoinedRoomId === room.id) {
+      setActiveJoinedRoomId(null);
+    }
+
+    const token = await firebaseUser?.getIdToken().catch(() => null);
+    const hasRecordings = roomRecordings.some((rec) => rec.roomId === room.id && rec.expiresAtMs > Date.now());
+
+    // If recording is disabled and no recordings exist, immediately delete from server & database so it doesn't bloat storage
+    if (!room.allowRecording && !hasRecordings) {
+      setRooms((prev) => prev.filter((r) => r.id !== room.id));
+      if (selectedRoomId === room.id) setSelectedRoomId('');
+      if (token) {
+        await fetch(`/api/rooms/${encodeURIComponent(room.id)}/recordings`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => {});
+      }
+      await deleteRecordFromFirestore('platform_records', room.id).catch(() => {});
+      showToast(`Room "${room.title}" closed and permanently deleted (recording was off).`, 'info');
+      return;
+    }
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const retentionMs = nowMs + 7 * 86400_000;
+    const retentionIso = new Date(retentionMs).toISOString();
+
+    if (token) {
+      await fetch(`/api/rooms/${encodeURIComponent(room.id)}/recordings/sync-expiry`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ expiresAtMs: retentionMs }),
+      }).catch(() => {});
+    }
+
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          isClosed: true,
+          closedAt: nowIso,
+          endedAt: nowIso,
+          closedByUid: currentUser.uid,
+          retentionExpiresAt: retentionIso,
+          retentionExpiresAtMs: retentionMs,
+          sessionActive: false,
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    setRoomStatusFilter('closed');
+    setSelectedRoomId(room.id);
+    showToast(`Room closed. Recordings remain downloadable for 7 days, then auto-delete from server & database.`, 'info');
+  };
+
+  const handleToggleAllowRecording = (room: GroupRoom) => {
+    if (!isRoomCreator(room)) {
+      showToast('Only the room creator can change recording settings.', 'error');
+      return;
+    }
+    const nextAllow = !room.allowRecording;
+    const endMs = room.endDate ? new Date(room.endDate).getTime() : Date.now() + 7 * 86400_000;
+    const nextRetentionMs = nextAllow ? endMs + 7 * 86400_000 : endMs;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          allowRecording: nextAllow,
+          retentionExpiresAt: new Date(nextRetentionMs).toISOString(),
+          retentionExpiresAtMs: nextRetentionMs,
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    showToast(
+      nextAllow
+        ? 'Session recording enabled. Recordings auto-delete 7 days after room ends.'
+        : 'Session recording disabled. Room will auto-delete immediately when ended.',
+      'success'
+    );
+  };
+
+  const handleReopenRoom = (room: GroupRoom) => {
+    if (!isRoomCreator(room)) {
+      showToast('Only the creator of the room can reopen it.', 'error');
+      return;
+    }
+    const nextEndDate = isRoomExpired(room) ? toEndOfDayIso(defaultEndDateInput) : room.endDate;
+    const nextEndMs = nextEndDate ? new Date(nextEndDate).getTime() : Date.now() + 7 * 86400_000;
+    const nextRetentionMs = room.allowRecording ? nextEndMs + 7 * 86400_000 : nextEndMs;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          isClosed: false,
+          endDate: nextEndDate,
+          retentionExpiresAt: new Date(nextRetentionMs).toISOString(),
+          retentionExpiresAtMs: nextRetentionMs,
+          sessionActive: true,
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    setRoomStatusFilter('active');
+    setSelectedRoomId(room.id);
+    showToast(`Room "${room.title}" reopened.`, 'success');
+  };
+
+  const handleUpdateRoomEndDate = (room: GroupRoom) => {
+    if (!isRoomCreator(room)) {
+      showToast('Only the creator of the room can update the end date.', 'error');
+      return;
+    }
+    if (!endDateDraft) {
+      showToast('Please select a valid end date.', 'error');
+      return;
+    }
+    const nextEndIso = toEndOfDayIso(endDateDraft);
+    const nextEndMs = new Date(nextEndIso).getTime();
+    const nextRetentionMs = room.allowRecording ? nextEndMs + 7 * 86400_000 : nextEndMs;
+    setRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== room.id) return r;
+        const updated: GroupRoom = {
+          ...r,
+          endDate: nextEndIso,
+          retentionExpiresAt: new Date(nextRetentionMs).toISOString(),
+          retentionExpiresAtMs: nextRetentionMs,
+        };
+        void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+        return updated;
+      })
+    );
+    setEditingEndDateRoomId(null);
+    showToast(`Room end date updated to ${formatRoomEndDate(nextEndIso)}.`, 'success');
+  };
+
+  const handleDeleteRoom = async (room: GroupRoom) => {
+    if (!isRoomCreator(room)) {
+      showToast('Only the creator of the room can delete it.', 'error');
+      return;
+    }
+    setConfirmDeleteRoomId(null);
+    if (activeJoinedRoomId === room.id) {
+      setActiveJoinedRoomId(null);
+    }
+    setRooms((prev) => prev.filter((r) => r.id !== room.id));
+    setRoomRecordings((prev) => prev.filter((rec) => rec.roomId !== room.id));
+    if (selectedRoomId === room.id) {
+      setSelectedRoomId('');
+    }
+    const token = await firebaseUser?.getIdToken().catch(() => null);
+    if (token) {
+      await fetch(`/api/rooms/${encodeURIComponent(room.id)}/recordings`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    const matchingRecs = roomRecordings.filter((rec) => rec.roomId === room.id);
+    for (const rec of matchingRecs) {
+      await deleteRecordFromFirestore('platform_records', rec.id).catch(() => {});
+    }
+    void deleteRecordFromFirestore('platform_records', room.id);
+    showToast(`Room "${room.title}" and its recordings were permanently deleted.`, 'info');
+  };
+
+  const handleDownloadRecording = async (rec: RoomRecording) => {
+    if (!firebaseUser) {
+      showToast('Sign in to download session recordings.', 'error');
+      return;
+    }
+    setDownloadingRecId(rec.id);
+    try {
+      const token = await firebaseUser.getIdToken();
+      const resp = await fetch(
+        `/api/rooms/${encodeURIComponent(rec.roomId)}/recordings/${encodeURIComponent(rec.serverRecordingId)}/download`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (resp.status === 410) {
+        await deleteRecordFromFirestore('platform_records', rec.id).catch(() => {});
+        setRoomRecordings((prev) => prev.filter((x) => x.id !== rec.id));
+        showToast('This recording expired and was deleted from the server.', 'error');
+        return;
+      }
+      if (!resp.ok) {
+        const errData = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Download failed.');
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = rec.fileName || 'room-session.webm';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded ${rec.fileName}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not download recording.', 'error');
+    } finally {
+      setDownloadingRecId(null);
+    }
+  };
+
+  const handleDeleteRecording = async (rec: RoomRecording, room: GroupRoom) => {
+    if (!isRoomCreator(room) && rec.ownerUid !== currentUser.uid) {
+      showToast('Only the recording owner, room creator, or admin can delete this recording.', 'error');
+      return;
+    }
+    const token = await firebaseUser?.getIdToken().catch(() => null);
+    if (token) {
+      await fetch(
+        `/api/rooms/${encodeURIComponent(rec.roomId)}/recordings/${encodeURIComponent(rec.serverRecordingId)}`,
+        { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }
+      ).catch(() => {});
+    }
+    await deleteRecordFromFirestore('platform_records', rec.id).catch(() => {});
+    setRoomRecordings((prev) => prev.filter((x) => x.id !== rec.id));
+    showToast('Recording permanently deleted from server and database.', 'info');
+  };
+
+  const handleDownloadRoomTranscript = (room: GroupRoom) => {
+    const lines = [
+      `Akrmna Room Transcript: ${room.title}`,
+      `Category: ${room.category} | Mode: ${room.mode} | Scope: ${room.areaScope}`,
+      `End Date: ${formatRoomEndDate(room.endDate)}`,
+      '------------------------------------------------------------',
+      ...room.chatMessages.map(
+        (m) => `[${new Date(m.createdAt).toLocaleString()}] ${m.senderName}: ${m.text}`
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeTitle = room.title.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'room';
+    a.download = `${safeTitle}-transcript.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Room transcript downloaded.', 'success');
+  };
+
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRoom.title.trim()) return;
+    if (!newRoom.endDate) {
+      showToast('Please choose a room end date so the room does not stay open forever.', 'error');
+      return;
+    }
+    if (newRoom.endDate < todayDateInput) {
+      showToast('Room end date must be today or a future date.', 'error');
+      return;
+    }
     if (newRoom.roomScopeType === 'Entity') {
       const leadsAssociation = associations.some((a) => a.leaderUid === currentUser.uid);
       if (!leadsAssociation) {
@@ -641,6 +1285,9 @@ export const ScheduleMasteryView: React.FC = () => {
         return;
       }
     }
+    const endDateIso = toEndOfDayIso(newRoom.endDate);
+    const endDateMs = new Date(endDateIso).getTime();
+    const retentionMs = newRoom.allowRecording ? endDateMs + 7 * 86400_000 : endDateMs;
     const created: GroupRoom = {
       id: `room-${Date.now()}`,
       title: newRoom.title.trim(),
@@ -656,6 +1303,18 @@ export const ScheduleMasteryView: React.FC = () => {
       leaderUid: currentUser.uid,
       leaderUin: currentUser.uin,
       leaderName: currentUser.displayName,
+      creatorUid: currentUser.uid,
+      creatorName: currentUser.displayName,
+      visibility: newRoom.visibility,
+      invitedUids: [],
+      invitedUsers: [],
+      joinRequests: [],
+      approvedMemberUids: [],
+      endDate: endDateIso,
+      isClosed: false,
+      allowRecording: newRoom.allowRecording,
+      retentionExpiresAt: new Date(retentionMs).toISOString(),
+      retentionExpiresAtMs: retentionMs,
       associationId: newRoom.roomScopeType === 'Entity' ? newRoom.associationId || associations.find((a) => a.leaderUid === currentUser.uid)?.id : undefined,
       sessionActive: true,
       rewards: [],
@@ -666,7 +1325,9 @@ export const ScheduleMasteryView: React.FC = () => {
       isMock: false,
     };
     setRooms((prev) => [created, ...prev]);
+    setRoomStatusFilter('active');
     setSelectedRoomId(created.id);
+    setNewRoom((prev) => ({ ...prev, title: '', endDate: defaultEndDateInput, allowRecording: false, visibility: 'public' }));
     setShowNewRoom(false);
     void syncRecordToFirestore('group_room', created.id, created.title, created, false, currentUser.uid);
     if (created.mode === 'Physical') {
@@ -2227,6 +2888,29 @@ export const ScheduleMasteryView: React.FC = () => {
                   {sc}
                 </button>
               ))}
+              <span className="mx-1 opacity-30">|</span>
+              <button
+                type="button"
+                onClick={() => setRoomStatusFilter('active')}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer font-medium ${
+                  roomStatusFilter === 'active'
+                    ? 'bg-emerald-600 text-white'
+                    : 'border border-[var(--ak-border)]'
+                }`}
+              >
+                Active ({activeRoomsCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoomStatusFilter('closed')}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer font-medium ${
+                  roomStatusFilter === 'closed'
+                    ? 'bg-neutral-700 text-white'
+                    : 'border border-[var(--ak-border)]'
+                }`}
+              >
+                Ended (7-Day Download) ({closedRoomsCount})
+              </button>
             </div>
             <button
               type="button"
@@ -2276,17 +2960,52 @@ export const ScheduleMasteryView: React.FC = () => {
                 <option value="Country">Country Scope</option>
                 <option value="Global">Global Scope</option>
               </select>
-              <div className="flex gap-2">
-                <select
-                  value={newRoom.mode}
-                  onChange={(e) => setNewRoom((r) => ({ ...r, mode: e.target.value as 'Online' | 'Physical' }))}
-                  className="flex-1 px-2 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
-                >
-                  <option value="Online">Online</option>
-                  <option value="Physical">Physical</option>
-                </select>
-                <button type="submit" className="px-3 py-2 rounded-lg ak-gold-btn cursor-pointer">
-                  Launch
+              <select
+                value={newRoom.mode}
+                onChange={(e) => setNewRoom((r) => ({ ...r, mode: e.target.value as 'Online' | 'Physical' }))}
+                className="px-2.5 py-2 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+              >
+                <option value="Online">Online</option>
+                <option value="Physical">Physical</option>
+              </select>
+
+              <div className="sm:col-span-4 flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="font-semibold text-[#6E5320] inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <CalendarDays className="w-3.5 h-3.5" /> Room End Date (Required):
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    min={todayDateInput}
+                    value={newRoom.endDate}
+                    onChange={(e) => setNewRoom((r) => ({ ...r, endDate: e.target.value }))}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-neutral-900"
+                  />
+                  <select
+                    value={newRoom.visibility}
+                    onChange={(e) => setNewRoom((r) => ({ ...r, visibility: e.target.value as 'public' | 'private' }))}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#C5A059] bg-white text-neutral-900 font-semibold"
+                  >
+                    <option value="public">Public (Anyone can join)</option>
+                    <option value="private">Private (Invite or request to join)</option>
+                  </select>
+                </div>
+                <label className="inline-flex items-start gap-2 cursor-pointer text-[11px] text-[#6E5320]">
+                  <input
+                    type="checkbox"
+                    checked={newRoom.allowRecording}
+                    onChange={(e) => setNewRoom((r) => ({ ...r, allowRecording: e.target.checked }))}
+                    className="mt-0.5 accent-[#B89246]"
+                  />
+                  <span>
+                    <strong>Optional: Allow Session Recording.</strong> If checked, recordings stay downloadable for <strong>1 week after the room ends</strong>, then are automatically deleted from the server and database. Leave unchecked to delete the room immediately when ended (zero server storage).
+                  </span>
+                </label>
+              </div>
+              <div className="sm:col-span-2 flex items-end justify-end">
+                <button type="submit" className="w-full sm:w-auto px-5 py-2 rounded-lg ak-gold-btn font-semibold cursor-pointer">
+                  Launch Room
                 </button>
               </div>
               {newRoom.roomScopeType === 'Entity' && (
@@ -2309,39 +3028,260 @@ export const ScheduleMasteryView: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Room List */}
             <div className="space-y-2.5">
-              {filteredRooms.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => setSelectedRoomId(r.id)}
-                  className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1 ${
-                    activeRoom?.id === r.id ? 'ak-gold-container' : 'ak-surface hover:border-[#C5A059]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs font-semibold">
-                    <span>{r.roomScopeType} · {r.mode}</span>
-                    <span>{r.areaScope}</span>
-                  </div>
-                  <div className="font-bold text-sm">{r.title}</div>
-                  <div className="text-xs opacity-75">
-                    {r.category} · Leader: {r.leaderName}
-                  </div>
-                </button>
-              ))}
+              {filteredRooms.length === 0 ? (
+                <div className="ak-surface border rounded-xl p-4 text-xs ak-text-muted text-center">
+                  {roomStatusFilter === 'active'
+                    ? 'No active rooms right now. Create a new room to get started.'
+                    : 'No closed or expired rooms yet.'}
+                </div>
+              ) : (
+                filteredRooms.map((r) => {
+                  const closed = isRoomClosed(r);
+                  const expired = isRoomExpired(r);
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => setSelectedRoomId(r.id)}
+                      className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                        activeRoom?.id === r.id ? 'ak-gold-container' : 'ak-surface hover:border-[#C5A059]'
+                      } ${closed ? 'opacity-80' : ''}`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-semibold">
+                        <span className="inline-flex items-center gap-1">
+                          {isRoomPrivate(r) ? (
+                            <Lock className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                          ) : (
+                            <Globe className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                          )}
+                          {isRoomPrivate(r) ? 'Private' : 'Public'} · {r.mode}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          {isRoomCreator(r) && (r.joinRequests || []).length > 0 && (
+                            <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                              {(r.joinRequests || []).length} req
+                            </span>
+                          )}
+                          <span>{r.areaScope}</span>
+                        </span>
+                      </div>
+                      <div className="font-bold text-sm">{r.title}</div>
+                      <div className="text-xs opacity-75">
+                        {r.category} · Leader: {r.leaderName}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] pt-0.5">
+                        <span className="inline-flex items-center gap-1 opacity-80">
+                          <CalendarDays className="w-3 h-3 text-[#B89246]" />
+                          {closed
+                            ? formatTimeRemaining(getRoomRetentionExpiryMs(r))
+                            : r.endDate
+                              ? `Ends ${formatRoomEndDate(r.endDate)}`
+                              : 'No end date'}
+                        </span>
+                        <span className={`text-[10px] font-bold ${closed ? 'text-rose-600 dark:text-rose-400' : r.allowRecording ? 'text-[#B89246]' : 'opacity-65'}`}>
+                          {closed
+                            ? r.allowRecording ? '7-Day Download' : 'Deleting'
+                            : r.allowRecording ? 'Recordable' : 'No Recording'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
             </div>
 
             {/* Active Room Detail */}
-            {activeRoom && (
+            {activeRoom && (() => {
+              const roomIsClosed = isRoomClosed(activeRoom);
+              const roomIsExpired = isRoomExpired(activeRoom);
+              const canManageRoom = isRoomCreator(activeRoom);
+              const roomIsPrivate = isRoomPrivate(activeRoom);
+              const userHasAccess = hasRoomAccess(activeRoom);
+              const userHasPendingReq = hasPendingJoinRequest(activeRoom);
+              const inviteMatches = inviteQuery.trim()
+                ? users
+                    .filter((u) => {
+                      if (u.uid === currentUser.uid) return false;
+                      if ((activeRoom.invitedUids || []).includes(u.uid)) return false;
+                      const q = inviteQuery.trim().toLowerCase();
+                      return (
+                        u.displayName.toLowerCase().includes(q) ||
+                        u.uin.toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 6)
+                : [];
+              const activeRoomRecordings = roomRecordings.filter(
+                (rec) => rec.roomId === activeRoom.id && rec.expiresAtMs > Date.now()
+              );
+              const retentionExpiryMs = getRoomRetentionExpiryMs(activeRoom);
+              return (
               <div className="lg:col-span-2 ak-surface border rounded-xl p-5 space-y-5">
+                {roomIsClosed && (
+                  <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {activeRoom.isClosed
+                        ? `Session ended${activeRoom.closedAt ? ` on ${formatRoomEndDate(activeRoom.closedAt)}` : ''}. `
+                        : `Room ended on ${formatRoomEndDate(activeRoom.endDate)}. `}
+                      {formatTimeRemaining(retentionExpiryMs)} (auto-deleted from server &amp; database).
+                    </span>
+                    {canManageRoom && (
+                      <button
+                        type="button"
+                        onClick={() => handleReopenRoom(activeRoom)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        Reopen Room
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ak-border)] pb-4">
-                  <div>
+                  <div className="space-y-1">
                     <div className="text-xs font-semibold text-[#B89246]">
                       {activeRoom.roomScopeType} {activeRoom.mode} Room · {activeRoom.areaScope} ({activeRoom.district}, {activeRoom.city})
                     </div>
                     <h2 className="font-cinzel font-bold text-xl">{activeRoom.title}</h2>
-                    <div className="mt-1">
+                    <div className="flex flex-wrap items-center gap-3">
                       <UserBadge uid={activeRoom.leaderUid} name={activeRoom.leaderName} uin={activeRoom.leaderUin} compact />
+                      <span className="text-xs inline-flex items-center gap-1 opacity-80">
+                        <CalendarDays className="w-3.5 h-3.5 text-[#B89246]" />
+                        {activeRoom.endDate ? `Ends ${formatRoomEndDate(activeRoom.endDate)}` : 'No end date set'}
+                      </span>
                     </div>
+                    {canManageRoom && (
+                      <div className="pt-2 flex flex-wrap items-center gap-2 text-xs">
+                        {editingEndDateRoomId === activeRoom.id ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="date"
+                              min={todayDateInput}
+                              value={endDateDraft}
+                              onChange={(e) => setEndDateDraft(e.target.value)}
+                              className="px-2 py-1 rounded-lg border border-[#C5A059] bg-transparent text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateRoomEndDate(activeRoom)}
+                              className="px-2.5 py-1 rounded-lg ak-gold-btn text-[11px] font-semibold cursor-pointer"
+                            >
+                              Save Date
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingEndDateRoomId(null)}
+                              className="px-2 py-1 rounded-lg border border-[var(--ak-border)] text-[11px] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingEndDateRoomId(activeRoom.id);
+                              setEndDateDraft(toDateInputVal(activeRoom.endDate));
+                            }}
+                            className="px-2.5 py-1 rounded-lg border border-[var(--ak-border)] hover:border-[#C5A059] inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                          >
+                            <CalendarDays className="w-3 h-3 text-[#B89246]" />
+                            {activeRoom.endDate ? 'Change End Date' : 'Add End Date'}
+                          </button>
+                        )}
+
+                        {!roomIsClosed && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRoomVisibility(activeRoom)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                              roomIsPrivate
+                                ? 'border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {roomIsPrivate ? <Lock className="w-3 h-3" /> : <Globe className="w-3 h-3" />}
+                            {roomIsPrivate ? 'Private (Invite/Request)' : 'Public'}
+                          </button>
+                        )}
+
+                        {!roomIsClosed && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAllowRecording(activeRoom)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                              activeRoom.allowRecording
+                                ? 'border-[#C5A059] bg-[#C5A059]/15 text-[#B89246]'
+                                : 'border-[var(--ak-border)] hover:border-[#C5A059]'
+                            }`}
+                          >
+                            {activeRoom.allowRecording ? 'Recording: ON (7d auto-delete)' : 'Recording: OFF (no storage)'}
+                          </button>
+                        )}
+
+                        {!activeRoom.isClosed && !roomIsExpired && (
+                          confirmCloseRoomId === activeRoom.id ? (
+                            <div className="inline-flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                                {activeRoom.allowRecording || activeRoomRecordings.length > 0
+                                  ? 'End room? Recordings delete in 7 days.'
+                                  : 'Recording is off — closing deletes this room now.'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCloseRoom(activeRoom)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                {activeRoom.allowRecording || activeRoomRecordings.length > 0 ? 'Confirm End' : 'Close & Delete'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmCloseRoomId(null)}
+                                className="px-2 py-1 rounded-lg border border-[var(--ak-border)] text-[11px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCloseRoomId(activeRoom.id)}
+                              className="px-2.5 py-1 rounded-lg border border-rose-500/50 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Close Room
+                            </button>
+                          )
+                        )}
+
+                        {confirmDeleteRoomId === activeRoom.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">Delete forever?</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteRoom(activeRoom)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              Yes, Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRoomId(null)}
+                              className="px-2 py-1 rounded-lg border border-[var(--ak-border)] text-[11px] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteRoomId(activeRoom.id)}
+                            className="px-2.5 py-1 rounded-lg border border-[var(--ak-border)] hover:border-rose-500/60 hover:text-rose-600 inline-flex items-center gap-1 text-[11px] cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" /> Delete Room
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <PostShareBookmarkActions
@@ -2351,57 +3291,223 @@ export const ScheduleMasteryView: React.FC = () => {
                       summary={`${activeRoom.mode} Room · ${activeRoom.category}`}
                       compact
                     />
-                    {activeJoinedRoomId === activeRoom.id ? (
-                      <>
-                        <span className="px-3 py-1.5 rounded-lg ak-gold-container font-mono-num text-xs font-bold inline-flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5" />
-                          {Math.floor((activeTimerSeconds[activeRoom.id] || 0) / 60)}m {(activeTimerSeconds[activeRoom.id] || 0) % 60}s Auto-Logging
-                        </span>
-                        {activeRoom.leaderUid === currentUser.uid && (
-                          <button
-                            type="button"
-                            onClick={() => handleEndRoomSession(activeRoom)}
-                            className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            End Session & Credit Hours
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleJoinRoom(activeRoom)}
-                        className="px-4 py-2 rounded-lg ak-gold-btn text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {activeRoom.mode === 'Physical' ? <MapPin className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
-                        {activeRoom.mode === 'Physical' ? 'GPS Check-In (Physical Presence)' : 'Join Online Session'}
-                      </button>
+                    {!roomIsClosed && userHasAccess && (
+                      activeJoinedRoomId === activeRoom.id ? (
+                        <>
+                          <span className="px-3 py-1.5 rounded-lg ak-gold-container font-mono-num text-xs font-bold inline-flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" />
+                            {Math.floor((activeTimerSeconds[activeRoom.id] || 0) / 60)}m {(activeTimerSeconds[activeRoom.id] || 0) % 60}s Auto-Logging
+                          </span>
+                          {activeRoom.leaderUid === currentUser.uid && (
+                            <button
+                              type="button"
+                              onClick={() => handleEndRoomSession(activeRoom)}
+                              className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              End Session & Credit Hours
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleJoinRoom(activeRoom)}
+                          className="px-4 py-2 rounded-lg ak-gold-btn text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {activeRoom.mode === 'Physical' ? <MapPin className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
+                          {activeRoom.mode === 'Physical' ? 'GPS Check-In (Physical Presence)' : 'Join Online Session'}
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
 
+                {/* Host Invite & Join Requests Manager (Private Rooms) */}
+                {canManageRoom && roomIsPrivate && (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3.5 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
+                        <Lock className="w-3.5 h-3.5" /> Private Room Access — Invites &amp; Join Requests
+                      </span>
+                      <span className="text-[11px] opacity-75">
+                        {(activeRoom.invitedUsers || []).length} invited · {(activeRoom.joinRequests || []).length} pending
+                      </span>
+                    </div>
+
+                    {/* Pending Join Requests */}
+                    {(activeRoom.joinRequests || []).length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold opacity-80">Pending Join Requests</div>
+                        {(activeRoom.joinRequests || []).map((req) => (
+                          <div
+                            key={req.uid}
+                            className="p-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)] flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold">{req.name} ({req.uin})</div>
+                              {req.message && <div className="text-[11px] opacity-75 truncate">&ldquo;{req.message}&rdquo;</div>}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleApproveJoinRequest(activeRoom, req.uid)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeclineJoinRequest(activeRoom, req.uid)}
+                                className="px-2 py-1 rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-400 text-[11px] cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Invite Members Search */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <UserPlus className="w-3.5 h-3.5 text-[#B89246] shrink-0" />
+                        <input
+                          type="text"
+                          value={inviteQuery}
+                          onChange={(e) => setInviteQuery(e.target.value)}
+                          placeholder="Search member by name or UIN to invite..."
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)] text-xs"
+                        />
+                      </div>
+                      {inviteMatches.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {inviteMatches.map((u) => (
+                            <div
+                              key={u.uid}
+                              className="p-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)] flex items-center justify-between gap-2"
+                            >
+                              <span className="truncate font-medium">{u.displayName} · {u.uin}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleInviteMemberToRoom(activeRoom, u)}
+                                className="px-2 py-0.5 rounded ak-gold-btn text-[11px] font-semibold shrink-0 cursor-pointer"
+                              >
+                                Invite
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Invited & Approved Members */}
+                    {(activeRoom.invitedUsers || []).length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-semibold opacity-80">Invited &amp; Approved Members</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(activeRoom.invitedUsers || []).map((m) => (
+                            <span
+                              key={m.uid}
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)] text-[11px]"
+                            >
+                              <span>{m.name} ({m.uin})</span>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveInvitedMember(activeRoom, m.uid)}
+                                className="text-rose-600 hover:text-rose-700 cursor-pointer"
+                                title="Remove access"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!userHasAccess ? (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-6 text-center space-y-3">
+                    <Lock className="w-8 h-8 mx-auto text-amber-600 dark:text-amber-400" />
+                    <div className="space-y-1">
+                      <h3 className="font-cinzel font-bold text-lg">Private Room</h3>
+                      <p className="text-xs opacity-80 max-w-md mx-auto">
+                        This room is private. You must be invited by the host ({activeRoom.creatorName || activeRoom.leaderName}) or send a request to join to access live video, chat, recordings, and elections.
+                      </p>
+                    </div>
+                    {userHasPendingReq ? (
+                      <div className="flex flex-col items-center gap-2">
+                        <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                          Your request to join is pending approval from the host.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCancelJoinRequest(activeRoom)}
+                          className="px-3 py-1.5 rounded-lg border border-[var(--ak-border)] hover:border-rose-500/50 text-xs cursor-pointer"
+                        >
+                          Cancel Request
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="max-w-sm mx-auto space-y-2">
+                        <input
+                          type="text"
+                          value={joinRequestNote}
+                          onChange={(e) => setJoinRequestNote(e.target.value)}
+                          placeholder="Optional short note for the host..."
+                          className="w-full px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)] text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRequestJoinRoom(activeRoom)}
+                          className="px-4 py-2 rounded-lg ak-gold-btn text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" /> Request to Join
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                <>
                 {/* Online Video Call & Chat */}
                 {activeRoom.mode === 'Online' && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <LiveVideoRoom
-                      roomId={activeRoom.id}
-                      roomTitle={activeRoom.title}
-                      userUid={currentUser.uid}
-                      displayName={currentUser.displayName}
-                      uin={currentUser.uin}
-                      fallbackAttendeeCount={activeRoom.activeAttendees.length}
-                    />
+                    {roomIsClosed ? (
+                      <div className="rounded-xl border border-[var(--ak-border)] p-4 flex flex-col items-center justify-center text-center text-xs gap-2 bg-black/5">
+                        <Video className="w-6 h-6 opacity-40" />
+                        <p className="font-semibold opacity-80">Live Video &amp; Mic Closed</p>
+                        <p className="opacity-65">This room has ended, so live calls are no longer available.</p>
+                      </div>
+                    ) : (
+                      <LiveVideoRoom
+                        roomId={activeRoom.id}
+                        roomTitle={activeRoom.title}
+                        userUid={currentUser.uid}
+                        displayName={currentUser.displayName}
+                        uin={currentUser.uin}
+                        fallbackAttendeeCount={activeRoom.activeAttendees.length}
+                        allowRecording={Boolean(activeRoom.allowRecording)}
+                        roomEndDate={activeRoom.endDate}
+                        onRecordingSaved={(rec) => {
+                          setRoomRecordings((prev) => [rec, ...prev.filter((x) => x.id !== rec.id)]);
+                        }}
+                      />
+                    )}
 
                     <div className="rounded-xl border border-[var(--ak-border)] p-3 flex flex-col justify-between space-y-2">
                       <div className="flex items-center justify-between text-xs font-semibold">
                         <span>Room Chat</span>
-                        <button
-                          type="button"
-                          onClick={() => setShowChatMedia((s) => !s)}
-                          className="underline text-[11px] cursor-pointer"
-                        >
-                          {showChatMedia ? 'Hide Media Links' : '+ Video / Image / Doc / Web Link'}
-                        </button>
+                        {!roomIsClosed && (
+                          <button
+                            type="button"
+                            onClick={() => setShowChatMedia((s) => !s)}
+                            className="underline text-[11px] cursor-pointer"
+                          >
+                            {showChatMedia ? 'Hide Media Links' : '+ Video / Image / Doc / Web Link'}
+                          </button>
+                        )}
                       </div>
                       <div className="max-h-56 overflow-y-auto space-y-2 text-xs">
                         {activeRoom.chatMessages.map((m, mIdx) => (
@@ -2444,7 +3550,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                             }
                                       ),
                                     };
-                                    void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                    void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                     return updated;
                                   })
                                 );
@@ -2458,7 +3564,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                       ...r,
                                       chatMessages: r.chatMessages.filter((cm) => cm.id !== m.id),
                                     };
-                                    void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                    void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                     return updated;
                                   })
                                 );
@@ -2469,90 +3575,166 @@ export const ScheduleMasteryView: React.FC = () => {
                           </div>
                         ))}
                       </div>
-                      {showChatMedia && (
-                        <MediaAttachmentFields compact value={chatMedia} onChange={setChatMedia} />
+                      {roomIsClosed ? (
+                        <div className="text-[11px] opacity-65 italic border-t border-[var(--ak-border)] pt-2">
+                          Room is closed — chat is read-only.
+                        </div>
+                      ) : (
+                        <>
+                          {showChatMedia && (
+                            <MediaAttachmentFields compact value={chatMedia} onChange={setChatMedia} />
+                          )}
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={chatDraft}
+                              onChange={(e) => setChatDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                  e.preventDefault();
+                                  if (!chatDraft.trim()) return;
+                                  const hasMedia = chatMedia.videoUrl || chatMedia.imageUrl || chatMedia.documentUrl || chatMedia.linkUrl;
+                                  const text = chatDraft.trim();
+                                  const mediaPayload = hasMedia ? chatMedia : undefined;
+                                  setRooms((prev) =>
+                                    prev.map((r) => {
+                                      if (r.id !== activeRoom.id) return r;
+                                      const updated: GroupRoom = {
+                                        ...r,
+                                        chatMessages: [
+                                          ...r.chatMessages,
+                                          {
+                                            id: `cm-${Date.now()}`,
+                                            senderUid: currentUser.uid,
+                                            senderName: currentUser.displayName,
+                                            text,
+                                            media: mediaPayload,
+                                            editLog: [],
+                                            createdAt: new Date().toISOString(),
+                                          },
+                                        ],
+                                      };
+                                      void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+                                      return updated;
+                                    })
+                                  );
+                                  setChatDraft('');
+                                  setChatMedia({});
+                                  setShowChatMedia(false);
+                                }
+                              }}
+                              placeholder="Message room..."
+                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!chatDraft.trim()) return;
+                                const hasMedia = chatMedia.videoUrl || chatMedia.imageUrl || chatMedia.documentUrl || chatMedia.linkUrl;
+                                const text = chatDraft.trim();
+                                const mediaPayload = hasMedia ? chatMedia : undefined;
+                                setRooms((prev) =>
+                                  prev.map((r) => {
+                                    if (r.id !== activeRoom.id) return r;
+                                    const updated: GroupRoom = {
+                                      ...r,
+                                      chatMessages: [
+                                        ...r.chatMessages,
+                                        {
+                                          id: `cm-${Date.now()}`,
+                                          senderUid: currentUser.uid,
+                                          senderName: currentUser.displayName,
+                                          text,
+                                          media: mediaPayload,
+                                          editLog: [],
+                                          createdAt: new Date().toISOString(),
+                                        },
+                                      ],
+                                    };
+                                    void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+                                    return updated;
+                                  })
+                                );
+                                setChatDraft('');
+                                setChatMedia({});
+                                setShowChatMedia(false);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg ak-gold-btn cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </>
                       )}
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={chatDraft}
-                          onChange={(e) => setChatDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey) {
-                              e.preventDefault();
-                              if (!chatDraft.trim()) return;
-                              const hasMedia = chatMedia.videoUrl || chatMedia.imageUrl || chatMedia.documentUrl || chatMedia.linkUrl;
-                              const text = chatDraft.trim();
-                              const mediaPayload = hasMedia ? chatMedia : undefined;
-                              setRooms((prev) =>
-                                prev.map((r) => {
-                                  if (r.id !== activeRoom.id) return r;
-                                  const updated: GroupRoom = {
-                                    ...r,
-                                    chatMessages: [
-                                      ...r.chatMessages,
-                                      {
-                                        id: `cm-${Date.now()}`,
-                                        senderUid: currentUser.uid,
-                                        senderName: currentUser.displayName,
-                                        text,
-                                        media: mediaPayload,
-                                        editLog: [],
-                                        createdAt: new Date().toISOString(),
-                                      },
-                                    ],
-                                  };
-                                  void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
-                                  return updated;
-                                })
-                              );
-                              setChatDraft('');
-                              setChatMedia({});
-                              setShowChatMedia(false);
-                            }
-                          }}
-                          placeholder="Message room..."
-                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs"
-                        />
+                    </div>
+                  </div>
+                )}
+
+                {/* 7-Day Temporary Session Recordings & Transcript Downloads */}
+                {(activeRoom.allowRecording || activeRoomRecordings.length > 0) && (
+                  <div className="border-t border-[var(--ak-border)] pt-4 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                        <Download className="w-4 h-4 text-[#B89246]" />
+                        Temporary Recordings (Auto-Deleted 7 Days After Room Ends)
+                      </h3>
+                      {activeRoom.chatMessages.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (!chatDraft.trim()) return;
-                            const hasMedia = chatMedia.videoUrl || chatMedia.imageUrl || chatMedia.documentUrl || chatMedia.linkUrl;
-                            const text = chatDraft.trim();
-                            const mediaPayload = hasMedia ? chatMedia : undefined;
-                            setRooms((prev) =>
-                              prev.map((r) => {
-                                if (r.id !== activeRoom.id) return r;
-                                const updated: GroupRoom = {
-                                  ...r,
-                                  chatMessages: [
-                                    ...r.chatMessages,
-                                    {
-                                      id: `cm-${Date.now()}`,
-                                      senderUid: currentUser.uid,
-                                      senderName: currentUser.displayName,
-                                      text,
-                                      media: mediaPayload,
-                                      editLog: [],
-                                      createdAt: new Date().toISOString(),
-                                    },
-                                  ],
-                                };
-                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
-                                return updated;
-                              })
-                            );
-                            setChatDraft('');
-                            setChatMedia({});
-                            setShowChatMedia(false);
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg ak-gold-btn cursor-pointer"
+                          onClick={() => handleDownloadRoomTranscript(activeRoom)}
+                          className="px-2.5 py-1 rounded-lg border border-[var(--ak-border)] hover:border-[#C5A059] inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
                         >
-                          <Send className="w-3.5 h-3.5" />
+                          <Download className="w-3 h-3" /> Download Chat Transcript (.txt)
                         </button>
-                      </div>
+                      )}
                     </div>
+                    {activeRoomRecordings.length === 0 ? (
+                      <p className="text-[11px] opacity-70">
+                        {roomIsClosed
+                          ? 'No video/audio recordings were saved for this session.'
+                          : 'Recording is enabled for this room. Start a video call and click Record — saved clips stay downloadable for 7 days after ending, then auto-delete from the server and database.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {activeRoomRecordings.map((rec) => (
+                          <div
+                            key={rec.id}
+                            className="p-2.5 rounded-lg border border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="font-semibold truncate">{rec.fileName}</div>
+                              <div className="text-[11px] opacity-75">
+                                By {rec.recordedByName} · {Math.floor(rec.durationSec / 60)}m {rec.durationSec % 60}s · {formatBytes(rec.sizeBytes)} ·{' '}
+                                <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                                  {formatTimeRemaining(rec.expiresAtMs)}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={downloadingRecId === rec.id}
+                                onClick={() => void handleDownloadRecording(rec)}
+                                className="px-2.5 py-1 rounded-lg ak-gold-btn text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                              >
+                                <Download className="w-3 h-3" />
+                                {downloadingRecId === rec.id ? 'Downloading…' : 'Download'}
+                              </button>
+                              {(canManageRoom || rec.ownerUid === currentUser.uid) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteRecording(rec, activeRoom)}
+                                  className="p-1.5 rounded-lg border border-rose-500/40 text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                                  title="Delete recording now"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2594,7 +3776,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                   { uid: currentUser.uid, uin: currentUser.uin, name: currentUser.displayName, role: candRole, term: candTerm, votes: [] },
                                 ],
                               };
-                              void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                              void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                               return updated;
                             })
                           );
@@ -2639,7 +3821,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                     leaderUin: winner?.uin || r.leaderUin,
                                     leaderName: winner?.name || r.leaderName,
                                   };
-                                  void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                  void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                   return updated;
                                 })
                               );
@@ -2696,7 +3878,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                   ...r,
                                   rewards: [...r.rewards, { id: `rw-${Date.now()}`, title: rewardTitle.trim(), karamBonus: rewardBonus }],
                                 };
-                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                 return updated;
                               })
                             );
@@ -2746,7 +3928,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                       ...r,
                                       linkedListings: r.linkedListings.map((x) => (x.id === dl.id ? { ...x, adPaid: true } : x)),
                                     };
-                                    void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                    void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                     return updated;
                                   })
                                 );
@@ -2792,7 +3974,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                         }
                                   ),
                                 };
-                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                 return updated;
                               })
                             );
@@ -2806,7 +3988,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                   ...r,
                                   linkedListings: r.linkedListings.filter((x) => x.id !== dl.id),
                                 };
-                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                 return updated;
                               })
                             );
@@ -2882,7 +4064,7 @@ export const ScheduleMasteryView: React.FC = () => {
                                     },
                                   ],
                                 };
-                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                 return updated;
                               })
                             );
@@ -2899,8 +4081,11 @@ export const ScheduleMasteryView: React.FC = () => {
                     </div>
                   </div>
                 </div>
+                </>
+                )}
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

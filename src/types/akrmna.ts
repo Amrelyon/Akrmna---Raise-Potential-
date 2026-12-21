@@ -346,6 +346,37 @@ export interface ScheduleMeta {
   todayPlanTitle: string;
 }
 
+export interface RoomRecording {
+  id: string;
+  roomId: string;
+  roomTitle: string;
+  serverRecordingId: string;
+  ownerUid: string;
+  recordedByName: string;
+  durationSec: number;
+  sizeBytes: number;
+  mimeType: string;
+  fileName: string;
+  createdAt: string;
+  expiresAt: string;
+  expiresAtMs: number;
+}
+
+export interface RoomInvitedUser {
+  uid: string;
+  uin: string;
+  name: string;
+  invitedAt: string;
+}
+
+export interface RoomJoinRequest {
+  uid: string;
+  uin: string;
+  name: string;
+  message?: string;
+  requestedAt: string;
+}
+
 export interface GroupRoom {
   id: string;
   title: string;
@@ -361,6 +392,22 @@ export interface GroupRoom {
   leaderUid: string;
   leaderUin: string;
   leaderName: string;
+  creatorUid?: string;
+  creatorName?: string;
+  visibility?: 'public' | 'private';
+  invitedUids?: string[];
+  invitedUsers?: RoomInvitedUser[];
+  joinRequests?: RoomJoinRequest[];
+  approvedMemberUids?: string[];
+  endDate?: string;
+  isClosed?: boolean;
+  closedAt?: string;
+  closedByUid?: string;
+  allowRecording?: boolean;
+  endedAt?: string;
+  retentionExpiresAt?: string;
+  retentionExpiresAtMs?: number;
+  recordings?: RoomRecording[];
   associationId?: string;
   sessionActive: boolean;
   rewards: { id: string; title: string; karamBonus: number }[];

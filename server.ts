@@ -1,6 +1,7 @@
 import express from 'express';
 import http from 'http';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -1112,6 +1113,318 @@ app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, (req: Authed
     reference: safeRef,
     confirmedAt: new Date().toISOString(),
   });
+});
+
+// Temporary Room Recordings (1-week max retention after room ending, then permanently deleted from disk)
+const ROOM_RECORDINGS_DIR = path.join(os.tmpdir(), 'akrmna-recordings');
+const ROOM_RECORDING_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const ROOM_RECORDING_MAX_BYTES = 25 * 1024 * 1024;
+const ROOM_RECORDING_TOTAL_CAP_BYTES = 200 * 1024 * 1024;
+const SAFE_RECORDING_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+
+interface StoredRecordingMeta {
+  recordingId: string;
+  roomId: string;
+  roomTitle: string;
+  ownerUid: string;
+  recordedByName: string;
+  durationSec: number;
+  sizeBytes: number;
+  mimeType: string;
+  fileName: string;
+  createdAt: string;
+  expiresAt: string;
+  expiresAtMs: number;
+}
+
+function ensureRecordingsDir() {
+  if (!fs.existsSync(ROOM_RECORDINGS_DIR)) {
+    fs.mkdirSync(ROOM_RECORDINGS_DIR, { recursive: true });
+  }
+}
+
+function getRecordingPaths(recordingId: string) {
+  return {
+    dataPath: path.join(ROOM_RECORDINGS_DIR, `${recordingId}.webm`),
+    metaPath: path.join(ROOM_RECORDINGS_DIR, `${recordingId}.meta.json`),
+  };
+}
+
+function deleteRecordingFiles(recordingId: string) {
+  const { dataPath, metaPath } = getRecordingPaths(recordingId);
+  try {
+    if (fs.existsSync(dataPath)) fs.unlinkSync(dataPath);
+  } catch {
+    // ignore unlink race
+  }
+  try {
+    if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
+  } catch {
+    // ignore unlink race
+  }
+}
+
+function readRecordingMeta(recordingId: string): StoredRecordingMeta | null {
+  const { metaPath } = getRecordingPaths(recordingId);
+  if (!fs.existsSync(metaPath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(metaPath, 'utf8')) as StoredRecordingMeta;
+  } catch {
+    return null;
+  }
+}
+
+function purgeExpiredRoomRecordings(): { deletedCount: number; totalBytesUsed: number } {
+  ensureRecordingsDir();
+  const now = Date.now();
+  let deletedCount = 0;
+  let totalBytesUsed = 0;
+  const entries = fs.readdirSync(ROOM_RECORDINGS_DIR);
+  const seenMetaIds = new Set<string>();
+
+  for (const name of entries) {
+    if (!name.endsWith('.meta.json')) continue;
+    const recordingId = name.slice(0, -'.meta.json'.length);
+    if (!SAFE_RECORDING_ID_RE.test(recordingId)) continue;
+    seenMetaIds.add(recordingId);
+    const meta = readRecordingMeta(recordingId);
+    const { dataPath } = getRecordingPaths(recordingId);
+    if (!meta || !Number.isFinite(meta.expiresAtMs) || meta.expiresAtMs <= now || !fs.existsSync(dataPath)) {
+      deleteRecordingFiles(recordingId);
+      deletedCount += 1;
+    } else {
+      try {
+        totalBytesUsed += fs.statSync(dataPath).size;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // Clean up orphan .webm files without metadata
+  for (const name of entries) {
+    if (!name.endsWith('.webm')) continue;
+    const recordingId = name.slice(0, -'.webm'.length);
+    if (!seenMetaIds.has(recordingId)) {
+      deleteRecordingFiles(recordingId);
+      deletedCount += 1;
+    }
+  }
+
+  return { deletedCount, totalBytesUsed };
+}
+
+// Run cleanup immediately on boot and every 15 minutes
+try {
+  purgeExpiredRoomRecordings();
+} catch (err) {
+  console.warn('Initial room recordings cleanup warning:', err);
+}
+const recordingCleanupInterval = setInterval(() => {
+  try {
+    purgeExpiredRoomRecordings();
+  } catch {
+    // ignore background cleanup error
+  }
+}, 15 * 60 * 1000);
+if (typeof recordingCleanupInterval.unref === 'function') {
+  recordingCleanupInterval.unref();
+}
+
+app.get('/api/rooms/:roomId/recordings', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  const roomId = String(req.params.roomId || '').trim();
+  if (!SAFE_RECORDING_ID_RE.test(roomId)) {
+    res.status(400).json({ error: 'Invalid room ID.' });
+    return;
+  }
+  purgeExpiredRoomRecordings();
+  ensureRecordingsDir();
+  const list: StoredRecordingMeta[] = [];
+  for (const name of fs.readdirSync(ROOM_RECORDINGS_DIR)) {
+    if (!name.endsWith('.meta.json')) continue;
+    const recordingId = name.slice(0, -'.meta.json'.length);
+    if (!SAFE_RECORDING_ID_RE.test(recordingId)) continue;
+    const meta = readRecordingMeta(recordingId);
+    if (meta && meta.roomId === roomId && meta.expiresAtMs > Date.now()) {
+      list.push(meta);
+    }
+  }
+  list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  res.json({ recordings: list });
+});
+
+app.post(
+  '/api/rooms/:roomId/recordings',
+  requireFirebaseAuth,
+  widgetRateLimiter,
+  express.raw({ type: ['video/webm', 'application/octet-stream', 'video/*'], limit: '25mb' }),
+  (req: AuthedRequest, res) => {
+    const roomId = String(req.params.roomId || '').trim();
+    if (!SAFE_RECORDING_ID_RE.test(roomId)) {
+      res.status(400).json({ error: 'Invalid room ID.' });
+      return;
+    }
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length === 0) {
+      res.status(400).json({ error: 'Empty recording payload.' });
+      return;
+    }
+    if (body.length > ROOM_RECORDING_MAX_BYTES) {
+      res.status(413).json({ error: 'Recording exceeds the 25 MB temporary storage limit.' });
+      return;
+    }
+    const { totalBytesUsed } = purgeExpiredRoomRecordings();
+    if (totalBytesUsed + body.length > ROOM_RECORDING_TOTAL_CAP_BYTES) {
+      res.status(507).json({
+        error: 'Temporary recording storage is currently full. Download recordings locally or delete old ones.',
+      });
+      return;
+    }
+
+    const user = req.firebaseUser!;
+    const recordingId = `rec-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const nowMs = Date.now();
+    const rawExpiresMs = Number(req.headers['x-expires-at-ms'] || 0);
+    const maxAllowedExpiresMs = nowMs + ROOM_RECORDING_RETENTION_MS;
+    const expiresAtMs =
+      Number.isFinite(rawExpiresMs) && rawExpiresMs > nowMs
+        ? Math.min(rawExpiresMs, maxAllowedExpiresMs)
+        : maxAllowedExpiresMs;
+
+    const roomTitleHeader = decodeURIComponent(String(req.headers['x-room-title'] || 'Room Session')).slice(0, 120);
+    const recorderNameHeader = decodeURIComponent(String(req.headers['x-recorder-name'] || user.name || 'Member')).slice(0, 80);
+    const durationSec = Math.max(0, Math.min(86400, Number(req.headers['x-duration-sec'] || 0) || 0));
+    const safeFileTitle = roomTitleHeader.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'room-session';
+    const mimeType = String(req.headers['content-type'] || 'video/webm').split(';')[0].trim() || 'video/webm';
+
+    const meta: StoredRecordingMeta = {
+      recordingId,
+      roomId,
+      roomTitle: roomTitleHeader,
+      ownerUid: user.uid,
+      recordedByName: recorderNameHeader,
+      durationSec,
+      sizeBytes: body.length,
+      mimeType,
+      fileName: `${safeFileTitle}-${recordingId.slice(-6)}.webm`,
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      expiresAtMs,
+    };
+
+    try {
+      ensureRecordingsDir();
+      const { dataPath, metaPath } = getRecordingPaths(recordingId);
+      fs.writeFileSync(dataPath, body);
+      fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+      res.status(201).json({ recording: meta });
+    } catch (err) {
+      deleteRecordingFiles(recordingId);
+      console.error('Failed to persist temp room recording:', err);
+      res.status(500).json({ error: 'Could not save temporary room recording on the server.' });
+    }
+  }
+);
+
+app.get('/api/rooms/:roomId/recordings/:recordingId/download', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  const roomId = String(req.params.roomId || '').trim();
+  const recordingId = String(req.params.recordingId || '').trim();
+  if (!SAFE_RECORDING_ID_RE.test(roomId) || !SAFE_RECORDING_ID_RE.test(recordingId)) {
+    res.status(400).json({ error: 'Invalid room or recording ID.' });
+    return;
+  }
+  purgeExpiredRoomRecordings();
+  const meta = readRecordingMeta(recordingId);
+  const { dataPath } = getRecordingPaths(recordingId);
+  if (!meta || meta.roomId !== roomId || meta.expiresAtMs <= Date.now() || !fs.existsSync(dataPath)) {
+    deleteRecordingFiles(recordingId);
+    res.status(410).json({ error: 'This recording has expired and was permanently deleted from the server.' });
+    return;
+  }
+  res.setHeader('Content-Type', meta.mimeType || 'video/webm');
+  res.setHeader('Content-Disposition', `attachment; filename="${meta.fileName.replace(/"/g, '')}"`);
+  res.setHeader('Content-Length', String(meta.sizeBytes));
+  fs.createReadStream(dataPath).pipe(res);
+});
+
+app.post('/api/rooms/:roomId/recordings/sync-expiry', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  const roomId = String(req.params.roomId || '').trim();
+  if (!SAFE_RECORDING_ID_RE.test(roomId)) {
+    res.status(400).json({ error: 'Invalid room ID.' });
+    return;
+  }
+  const { expiresAtMs } = req.body as { expiresAtMs?: number };
+  if (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs)) {
+    res.status(400).json({ error: 'Invalid expiresAtMs value.' });
+    return;
+  }
+  const maxMs = Date.now() + ROOM_RECORDING_RETENTION_MS;
+  const clampedMs = Math.min(expiresAtMs, maxMs);
+  ensureRecordingsDir();
+  let updatedCount = 0;
+  for (const name of fs.readdirSync(ROOM_RECORDINGS_DIR)) {
+    if (!name.endsWith('.meta.json')) continue;
+    const recordingId = name.slice(0, -'.meta.json'.length);
+    if (!SAFE_RECORDING_ID_RE.test(recordingId)) continue;
+    const meta = readRecordingMeta(recordingId);
+    if (!meta || meta.roomId !== roomId) continue;
+    if (clampedMs <= Date.now()) {
+      deleteRecordingFiles(recordingId);
+      updatedCount += 1;
+    } else if (clampedMs < meta.expiresAtMs) {
+      meta.expiresAtMs = clampedMs;
+      meta.expiresAt = new Date(clampedMs).toISOString();
+      fs.writeFileSync(getRecordingPaths(recordingId).metaPath, JSON.stringify(meta, null, 2), 'utf8');
+      updatedCount += 1;
+    }
+  }
+  res.json({ ok: true, updatedCount });
+});
+
+app.delete('/api/rooms/:roomId/recordings/:recordingId', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  const roomId = String(req.params.roomId || '').trim();
+  const recordingId = String(req.params.recordingId || '').trim();
+  if (!SAFE_RECORDING_ID_RE.test(roomId) || !SAFE_RECORDING_ID_RE.test(recordingId)) {
+    res.status(400).json({ error: 'Invalid room or recording ID.' });
+    return;
+  }
+  const user = req.firebaseUser!;
+  const meta = readRecordingMeta(recordingId);
+  if (!meta || meta.roomId !== roomId) {
+    res.json({ ok: true, deleted: false });
+    return;
+  }
+  const isAdmin = (user.email || '').toLowerCase() === PRIMARY_ADMIN_EMAIL;
+  if (meta.ownerUid !== user.uid && !isAdmin) {
+    res.status(403).json({ error: 'Only the recording owner or admin can delete this recording.' });
+    return;
+  }
+  deleteRecordingFiles(recordingId);
+  res.json({ ok: true, deleted: true });
+});
+
+app.delete('/api/rooms/:roomId/recordings', requireFirebaseAuth, (req: AuthedRequest, res) => {
+  const roomId = String(req.params.roomId || '').trim();
+  if (!SAFE_RECORDING_ID_RE.test(roomId)) {
+    res.status(400).json({ error: 'Invalid room ID.' });
+    return;
+  }
+  const user = req.firebaseUser!;
+  const isAdmin = (user.email || '').toLowerCase() === PRIMARY_ADMIN_EMAIL;
+  ensureRecordingsDir();
+  let deletedCount = 0;
+  for (const name of fs.readdirSync(ROOM_RECORDINGS_DIR)) {
+    if (!name.endsWith('.meta.json')) continue;
+    const recordingId = name.slice(0, -'.meta.json'.length);
+    if (!SAFE_RECORDING_ID_RE.test(recordingId)) continue;
+    const meta = readRecordingMeta(recordingId);
+    if (!meta || meta.roomId !== roomId) continue;
+    if (isAdmin || meta.ownerUid === user.uid || meta.expiresAtMs <= Date.now()) {
+      deleteRecordingFiles(recordingId);
+      deletedCount += 1;
+    }
+  }
+  res.json({ ok: true, deletedCount });
 });
 
 interface RoomPeer {

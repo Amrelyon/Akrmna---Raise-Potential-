@@ -859,7 +859,32 @@ service cloud.firestore {
                   )
                 ) ||
                 (
+                  existing().domain == 'group_room' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
+                  (
+                    (
+                      ('visibility' in existing().payload && existing().payload.visibility == 'private') &&
+                      !(('invitedUids' in existing().payload) && existing().payload.invitedUids is list && request.auth.uid in existing().payload.invitedUids) &&
+                      !(('approvedMemberUids' in existing().payload) && existing().payload.approvedMemberUids is list && request.auth.uid in existing().payload.approvedMemberUids) &&
+                      incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['joinRequests'])
+                    ) ||
+                    (
+                      (
+                        !('visibility' in existing().payload) ||
+                        existing().payload.visibility != 'private' ||
+                        (('invitedUids' in existing().payload) && existing().payload.invitedUids is list && request.auth.uid in existing().payload.invitedUids) ||
+                        (('approvedMemberUids' in existing().payload) && existing().payload.approvedMemberUids is list && request.auth.uid in existing().payload.approvedMemberUids)
+                      ) &&
+                      incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
+                        'activeAttendees', 'chatMessages', 'candidates', 'leaderUid', 'leaderUin', 'leaderName',
+                        'rewards', 'linkedListings', 'joinRequests'
+                      ])
+                    )
+                  )
+                ) ||
+                (
                   existing().domain != 'association' &&
+                  existing().domain != 'group_room' &&
                   existing().domain != 'user_schedule' &&
                   existing().domain != 'saved_batch' &&
                   (!('ownerUid' in existing().payload) || incoming().payload.ownerUid == existing().payload.ownerUid) &&
@@ -888,6 +913,12 @@ service cloud.firestore {
                 ) ||
                 isValidDecisionVoteOrOpinionUpdate(existing().payload, incoming().payload)
               )
+            ) ||
+            // Domain 10: Live Room WebRTC Presence, Signaling & Temp Recordings (Strictly owner-only update)
+            (
+              existing().domain in ['room_rtc_peer', 'room_rtc_signal', 'room_recording'] &&
+              existing().ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'payload', 'updatedAt'])
             )
           )
         )
@@ -895,7 +926,21 @@ service cloud.firestore {
       allow delete: if isValidId(recordId) && isVerified() &&
         (
           (existing().domain == 'platform_announcement' && isAdmin()) ||
-          (existing().domain != 'platform_announcement' && (existing().ownerUid == request.auth.uid || isAdmin()))
+          (existing().domain != 'platform_announcement' && (existing().ownerUid == request.auth.uid || isAdmin())) ||
+          (
+            existing().domain == 'group_room' &&
+            'payload' in existing() &&
+            'retentionExpiresAtMs' in existing().payload &&
+            existing().payload.retentionExpiresAtMs is number &&
+            existing().payload.retentionExpiresAtMs <= request.time.toMillis()
+          ) ||
+          (
+            existing().domain == 'room_recording' &&
+            'payload' in existing() &&
+            'expiresAtMs' in existing().payload &&
+            existing().payload.expiresAtMs is number &&
+            existing().payload.expiresAtMs <= request.time.toMillis()
+          )
         );
     }
 
