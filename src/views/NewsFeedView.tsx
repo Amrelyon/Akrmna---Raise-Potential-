@@ -404,7 +404,11 @@ export const NewsFeedView: React.FC = () => {
     };
 
     setNewsPosts((prev) => [created, ...prev]);
-    void syncRecordToFirestore('news_post', created.id, created.title, created, false, currentUser.uid);
+    try {
+      await syncRecordToFirestore('news_post', created.id, created.title, created, false, currentUser.uid);
+    } catch {
+      return;
+    }
 
     const toNotify = Array.from(
       new Set([

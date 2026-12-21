@@ -364,6 +364,27 @@ function toIsoDate(val: unknown): string | undefined {
 
 const AkrmnaContext = createContext<AkrmnaContextValue | null>(null);
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  // Preserve Firestore Timestamp / Date / sentinel objects (non-plain objects)
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v !== undefined) {
+      clean[k] = stripUndefinedDeep(v);
+    }
+  }
+  return clean as T;
+}
+
 function sanitizePinMedia(media?: MapPin['media']) {
   if (!media) return undefined;
   const clean: Record<string, string> = {};
@@ -1003,11 +1024,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     const loadPublicData = async () => {
       try {
-        const [configSnap, pinsSnap, usersSnap, recordsSnap] = await Promise.all([
+        const [configSnap, pinsSnap, usersSnap, recordsSnap, newsRecordsSnap] = await Promise.all([
           getDoc(doc(db, 'platform_config', 'exchange')).catch(() => null),
           getDocs(query(collection(db, 'map_pins'), limit(200))).catch(() => null),
           getDocs(query(collection(db, 'users_public'), where('isBlocked', '==', false), limit(100))).catch(() => null),
           getDocs(query(collection(db, 'platform_records'), limit(500))).catch(() => null),
+          getDocs(query(collection(db, 'platform_records'), where('domain', '==', 'news_post'), limit(200))).catch(() => null),
         ]);
 
         const wasDisabledLocally = isMockDataDisabledLocally();
@@ -1246,6 +1268,41 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           mergeLoaded(_setDecisionEntries, decisionsLoaded);
         }
 
+        const directNewsLoaded: NewsPost[] = [];
+        const loadedNewsIds = new Set<string>();
+        if (recordsSnap && !recordsSnap.empty) {
+          recordsSnap.docs.forEach((d) => {
+            const rec = d.data() as { domain?: string; payload?: Record<string, unknown> };
+            if (rec.domain === 'news_post' && rec.payload?.id) {
+              loadedNewsIds.add(String(rec.payload.id));
+            }
+          });
+        }
+        if (newsRecordsSnap && !newsRecordsSnap.empty) {
+          newsRecordsSnap.docs.forEach((d) => {
+            const rec = d.data() as { ownerUid?: string; isMock?: boolean; payload?: Record<string, unknown> };
+            if (!rec?.payload) return;
+            const pObj = rec.payload as unknown as NewsPost;
+            if (
+              remoteMockDisabled &&
+              (rec.isMock ||
+                pObj.isMock ||
+                SEED_RECORD_ID_SET.has(d.id) ||
+                SEED_RECORD_ID_SET.has(String(pObj.id || '')) ||
+                rec.ownerUid === 'admin-1' ||
+                rec.ownerUid === 'user-2' ||
+                pObj.ownerUid === 'admin-1' ||
+                pObj.ownerUid === 'user-2')
+            ) {
+              return;
+            }
+            if (pObj.id) {
+              loadedNewsIds.add(pObj.id);
+              directNewsLoaded.push(pObj);
+            }
+          });
+        }
+
         if (pinsSnap && !pinsSnap.empty) {
           const loadedPins = pinsSnap.docs
             .map((d) => d.data() as MapPin)
@@ -1255,7 +1312,54 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               const ids = new Set(loadedPins.map((p) => p.id));
               return [...loadedPins, ...prev.filter((p) => !ids.has(p.id) && !(remoteMockDisabled && isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)))];
             });
+
+            // Recover orphaned news/emergency pins whose news_post doc previously failed to write
+            loadedPins.forEach((pin) => {
+              if (pin.kind !== 'news' && pin.kind !== 'emergency') return;
+              const newsId = pin.linkedEntityId || `news-from-${pin.id}`;
+              if (loadedNewsIds.has(newsId)) return;
+              loadedNewsIds.add(newsId);
+              directNewsLoaded.push({
+                id: newsId,
+                ownerUid: pin.ownerUid,
+                ownerUin: pin.ownerUin,
+                ownerName: pin.ownerName,
+                ownerAvatar: pin.ownerAvatar,
+                title: pin.title,
+                text: pin.description,
+                category: pin.category || 'Community',
+                scope: pin.scope,
+                country: pin.country,
+                city: pin.city,
+                district: pin.district,
+                lat: pin.lat,
+                lng: pin.lng,
+                isEmergency: pin.kind === 'emergency',
+                emergencyStatus: pin.emergencyStatus,
+                emergencyTarget: pin.emergencyTarget,
+                respondedByUid: pin.respondedByUid,
+                respondedByName: pin.respondedByName,
+                respondedByUin: pin.respondedByUin,
+                respondedByRole: pin.respondedByRole,
+                respondedAt: pin.respondedAt,
+                media: pin.media,
+                editLog: pin.editLog || [],
+                votesFor: [pin.ownerUid],
+                votesAgainst: [],
+                comments: [],
+                pinId: pin.id,
+                createdAt: pin.createdAt,
+                isMock: Boolean(pin.isMock),
+              });
+            });
           }
+        }
+
+        if (directNewsLoaded.length > 0) {
+          _setNewsPosts((prev) => {
+            const ids = new Set(directNewsLoaded.map((x) => x.id));
+            return [...directNewsLoaded, ...prev.filter((x) => !ids.has(x.id))];
+          });
         }
 
         if (usersSnap && !usersSnap.empty) {
@@ -2105,7 +2209,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             payload.linkedEntityId = pin.linkedEntityId;
           }
           if (pin.payload) {
-            payload.payload = pin.payload;
+            payload.payload = stripUndefinedDeep(pin.payload);
           }
           if (cleanMedia) {
             payload.media = cleanMedia;
@@ -2380,7 +2484,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           domain: 'news_post',
           ownerUid: existingPin.ownerUid,
           title: entryToSync.title.slice(0, 240),
-          payload: entryToSync,
+          payload: stripUndefinedDeep(entryToSync),
           isMock: false,
           updatedAt: new Date().toISOString(),
         }).catch(() => {});
@@ -2395,11 +2499,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const fb = firebaseUserRef.current;
       if (!fb || !fb.emailVerified) return;
       const nowIso = new Date().toISOString();
+      const safePayload = stripUndefinedDeep(payload);
       try {
         if (ownerUid && ownerUid !== fb.uid && !isAdminRef.current) {
           try {
             await updateDoc(doc(db, 'platform_records', id), {
-              payload,
+              payload: safePayload,
               updatedAt: nowIso,
             });
             return;
@@ -2416,15 +2521,16 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           domain: domain.slice(0, 64),
           ownerUid: ownerUid && isAdminRef.current ? ownerUid : fb.uid,
           title: title.slice(0, 240),
-          payload,
+          payload: safePayload,
           isMock,
           updatedAt: nowIso,
         });
       } catch (err) {
+        showToast(`Could not sync ${domain.replace(/_/g, ' ')} to cloud.`, 'error');
         handleFirestoreError(err, OperationType.WRITE, `platform_records/${id}`);
       }
     },
-    []
+    [showToast]
   );
 
   const deleteRecordFromFirestore = useCallback(
