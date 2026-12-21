@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Award,
   BookOpen,
   CheckCircle2,
@@ -8,10 +10,12 @@ import {
   Folder,
   FolderOpen,
   Globe,
+  Paperclip,
   Plus,
   Printer,
   RotateCcw,
   Sparkles,
+  Trash2,
   User,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
@@ -21,7 +25,23 @@ import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
 import { CertificatePreviewModal } from '../components/CertificatePreviewModal';
-import type { CertificateRecord, EducationLesson, MediaAttachment } from '../types/akrmna';
+import type { CertificateRecord, EducationLesson, MediaAttachment, StepGuideItem } from '../types/akrmna';
+
+interface LessonStepDraft {
+  id: string;
+  title: string;
+  text: string;
+  showMedia: boolean;
+  media: MediaAttachment;
+}
+
+const createBlankLessonStep = (): LessonStepDraft => ({
+  id: `es-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+  title: '',
+  text: '',
+  showMedia: false,
+  media: {},
+});
 
 export const EducationView: React.FC = () => {
   const {
@@ -56,7 +76,7 @@ export const EducationView: React.FC = () => {
   const [rebuttalInputs, setRebuttalInputs] = useState<Record<string, string>>({});
   const [evidenceInputs, setEvidenceInputs] = useState<Record<string, { text: string; proof: string; media?: MediaAttachment }>>({});
 
-  // Create lesson form
+  // Create lesson form (supports arbitrary multi-step lessons)
   const [showCreate, setShowCreate] = useState(false);
   const [newLessonMedia, setNewLessonMedia] = useState<MediaAttachment>({});
   const [newLessonForm, setNewLessonForm] = useState({
@@ -65,9 +85,12 @@ export const EducationView: React.FC = () => {
     thing: 'Distributed Governance',
     name: 'Local Resilience Playbook',
     title: '',
-    stepTitle: '',
-    stepText: '',
   });
+  const [newLessonSteps, setNewLessonSteps] = useState<LessonStepDraft[]>([createBlankLessonStep()]);
+
+  // Append step to existing owned lesson
+  const [showAddExistingStep, setShowAddExistingStep] = useState(false);
+  const [existingStepDraft, setExistingStepDraft] = useState<LessonStepDraft>(createBlankLessonStep);
 
   const scopedLessons = useMemo(() => {
     return educationLessons.filter((l) => {
@@ -237,9 +260,45 @@ export const EducationView: React.FC = () => {
     );
   };
 
+  const moveCreateStep = (index: number, delta: -1 | 1) => {
+    setNewLessonSteps((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
   const handleCreateLesson = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireAuth('publish a lesson to the Tree of Knowledge')) return;
     if (!newLessonForm.title.trim()) return;
+
+    const validDrafts = newLessonSteps.filter(
+      (s) =>
+        s.title.trim() ||
+        s.text.trim() ||
+        s.media.videoUrl ||
+        s.media.imageUrl ||
+        s.media.documentUrl ||
+        s.media.linkUrl
+    );
+    const builtSteps: StepGuideItem[] = (
+      validDrafts.length > 0 ? validDrafts : [newLessonSteps[0] || createBlankLessonStep()]
+    ).map((s, idx) => ({
+      id: s.id,
+      stepNumber: idx + 1,
+      title: s.title.trim() || (idx === 0 ? 'Core Concept' : `Step ${idx + 1}`),
+      text: s.text.trim(),
+      videoUrl: s.media.videoUrl || undefined,
+      imageUrl: s.media.imageUrl || undefined,
+      documentUrl: s.media.documentUrl || undefined,
+      linkUrl: s.media.linkUrl || undefined,
+    }));
+
+    const firstStepTitle = builtSteps[0]?.title || 'Core Concept';
     const created: EducationLesson = {
       id: `edu-${Date.now()}`,
       ownerUid: currentUser.uid,
@@ -258,21 +317,14 @@ export const EducationView: React.FC = () => {
         ? newLessonMedia
         : undefined,
       editLog: [],
-      steps: [
-        {
-          id: `es-${Date.now()}`,
-          stepNumber: 1,
-          title: newLessonForm.stepTitle.trim() || 'Core Concept',
-          text: newLessonForm.stepText.trim(),
-        },
-      ],
+      steps: builtSteps,
       quiz: [
         {
           id: `q-${Date.now()}`,
-          question: `What is the main principle covered in "${newLessonForm.title.trim()}"?`,
-          options: [newLessonForm.stepTitle.trim() || 'Core Concept', 'Unverified Guess', 'None', 'Skip'],
+          question: `What is the primary concept covered in "${newLessonForm.title.trim()}"?`,
+          options: [firstStepTitle, 'Unverified Guess', 'None', 'Skip'],
           correctIndex: 0,
-          explanation: `Review Step 1: ${newLessonForm.stepTitle.trim() || 'Core Concept'}.`,
+          explanation: `Review ${builtSteps.map((s) => `Step ${s.stepNumber}: ${s.title}`).join(' · ')}.`,
         },
       ],
       debates: [],
@@ -284,8 +336,58 @@ export const EducationView: React.FC = () => {
     setSelectedLessonId(created.id);
     setShowCreate(false);
     setNewLessonMedia({});
-    setNewLessonForm((f) => ({ ...f, title: '', stepTitle: '', stepText: '' }));
-    showToast(`Added "${created.title}" to Tree of Knowledge.`, 'success');
+    setNewLessonForm((f) => ({ ...f, title: '' }));
+    setNewLessonSteps([createBlankLessonStep()]);
+    showToast(`Published "${created.title}" with ${builtSteps.length} ${builtSteps.length === 1 ? 'step' : 'steps'}.`, 'success');
+  };
+
+  const handleAppendStepToActiveLesson = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeLesson) return;
+    if (!requireAuth('add a step to this lesson')) return;
+    if (activeLesson.ownerUid !== currentUser.uid && !isAdminUser) {
+      showToast('Only the lesson author or an admin can add steps.', 'error');
+      return;
+    }
+    if (!existingStepDraft.title.trim() && !existingStepDraft.text.trim()) {
+      showToast('Enter a step title or content before adding.', 'error');
+      return;
+    }
+    const nextStepNumber = activeLesson.steps.length + 1;
+    const newStep: StepGuideItem = {
+      id: existingStepDraft.id,
+      stepNumber: nextStepNumber,
+      title: existingStepDraft.title.trim() || `Step ${nextStepNumber}`,
+      text: existingStepDraft.text.trim(),
+      videoUrl: existingStepDraft.media.videoUrl || undefined,
+      imageUrl: existingStepDraft.media.imageUrl || undefined,
+      documentUrl: existingStepDraft.media.documentUrl || undefined,
+      linkUrl: existingStepDraft.media.linkUrl || undefined,
+    };
+    setEducationLessons((prev) =>
+      prev.map((l) => {
+        if (l.id !== activeLesson.id) return l;
+        const updated: EducationLesson = {
+          ...l,
+          steps: [...l.steps, newStep],
+          editLog: [
+            ...(l.editLog || []),
+            {
+              editedAt: new Date().toISOString(),
+              editorName: currentUser.displayName,
+              editorUin: currentUser.uin,
+              summary: `Added Step ${nextStepNumber}: ${newStep.title}`,
+              previousText: `${l.steps.length} steps`,
+            },
+          ],
+        };
+        void syncRecordToFirestore('education_lesson', updated.id, updated.title, updated, Boolean(updated.isMock), updated.ownerUid);
+        return updated;
+      })
+    );
+    setExistingStepDraft(createBlankLessonStep());
+    setShowAddExistingStep(false);
+    showToast(`Added Step ${nextStepNumber}: "${newStep.title}".`, 'success');
   };
 
   return (
@@ -382,23 +484,160 @@ export const EducationView: React.FC = () => {
       )}
 
       {showCreate && (
-        <form onSubmit={handleCreateLesson} className="ak-gold-container rounded-2xl p-5 space-y-3">
-          <h2 className="font-bold text-lg">Create Knowledge Tree Lesson</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+        <form onSubmit={handleCreateLesson} className="ak-gold-container rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold text-lg">Create Knowledge Tree Lesson</h2>
+            <span className="text-xs font-mono-num font-semibold px-2.5 py-1 rounded-lg bg-white/80 text-[#1A1610] border border-[#C5A059]/60">
+              {newLessonSteps.length} {newLessonSteps.length === 1 ? 'Step' : 'Steps'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
             <input type="text" value={newLessonForm.subject} onChange={(e) => setNewLessonForm((f) => ({ ...f, subject: e.target.value }))} placeholder="Subject" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
             <input type="text" value={newLessonForm.category} onChange={(e) => setNewLessonForm((f) => ({ ...f, category: e.target.value }))} placeholder="Category" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
             <input type="text" value={newLessonForm.thing} onChange={(e) => setNewLessonForm((f) => ({ ...f, thing: e.target.value }))} placeholder="Thing" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
             <input type="text" value={newLessonForm.name} onChange={(e) => setNewLessonForm((f) => ({ ...f, name: e.target.value }))} placeholder="Name" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-            <input type="text" required value={newLessonForm.title} onChange={(e) => setNewLessonForm((f) => ({ ...f, title: e.target.value }))} placeholder="Lesson Title" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
-            <input type="text" value={newLessonForm.stepTitle} onChange={(e) => setNewLessonForm((f) => ({ ...f, stepTitle: e.target.value }))} placeholder="Step 1 Title" className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]" />
+          <div className="text-xs">
+            <input
+              type="text"
+              required
+              value={newLessonForm.title}
+              onChange={(e) => setNewLessonForm((f) => ({ ...f, title: e.target.value }))}
+              placeholder="Lesson Title (required)"
+              className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-medium"
+            />
           </div>
-          <textarea rows={2} value={newLessonForm.stepText} onChange={(e) => setNewLessonForm((f) => ({ ...f, stepText: e.target.value }))} placeholder="Step 1 detailed factual content (used by AI Quiz generator)..." className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs" />
-          <MediaAttachmentFields compact value={newLessonMedia} onChange={setNewLessonMedia} />
+
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#9C7A35]">
+                Lesson Steps (Optional Multi-Step Guide)
+              </span>
+              <button
+                type="button"
+                onClick={() => setNewLessonSteps((prev) => [...prev, createBlankLessonStep()])}
+                className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white text-[#1A1610] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#FAF5E8] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#9C7A35]" /> Add Step
+              </button>
+            </div>
+
+            {newLessonSteps.map((st, idx) => (
+              <div key={st.id} className="rounded-xl border border-[#C5A059]/70 bg-white/85 text-[#1A1610] p-3.5 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-xs px-2 py-0.5 rounded bg-[#C5A059]/20 text-[#6F531B]">
+                    Step {idx + 1}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {newLessonSteps.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveCreateStep(idx, -1)}
+                          title="Move step up"
+                          className="p-1 rounded border border-[#C5A059]/50 hover:bg-[#FAF5E8] disabled:opacity-40 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === newLessonSteps.length - 1}
+                          onClick={() => moveCreateStep(idx, 1)}
+                          title="Move step down"
+                          className="p-1 rounded border border-[#C5A059]/50 hover:bg-[#FAF5E8] disabled:opacity-40 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewLessonSteps((prev) =>
+                          prev.map((item) => (item.id === st.id ? { ...item, showMedia: !item.showMedia } : item))
+                        )
+                      }
+                      className="px-2 py-1 rounded border border-[#C5A059]/60 hover:bg-[#FAF5E8] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Paperclip className="w-3 h-3" /> {st.showMedia ? 'Hide Media' : 'Step Media'}
+                    </button>
+                    {newLessonSteps.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setNewLessonSteps((prev) => prev.filter((item) => item.id !== st.id))}
+                        title="Remove step"
+                        className="p-1 rounded border border-red-300 text-red-600 hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  value={st.title}
+                  onChange={(e) =>
+                    setNewLessonSteps((prev) =>
+                      prev.map((item) => (item.id === st.id ? { ...item, title: e.target.value } : item))
+                    )
+                  }
+                  placeholder={`Step ${idx + 1} Title (e.g. Core Concept, Practical Setup, Verification)`}
+                  className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                />
+                <textarea
+                  rows={2}
+                  value={st.text}
+                  onChange={(e) =>
+                    setNewLessonSteps((prev) =>
+                      prev.map((item) => (item.id === st.id ? { ...item, text: e.target.value } : item))
+                    )
+                  }
+                  placeholder={`Step ${idx + 1} detailed factual content (used by AI Quiz generator)...`}
+                  className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                />
+                {st.showMedia && (
+                  <MediaAttachmentFields
+                    compact
+                    value={st.media}
+                    onChange={(m) =>
+                      setNewLessonSteps((prev) =>
+                        prev.map((item) => (item.id === st.id ? { ...item, media: m } : item))
+                      )
+                    }
+                  />
+                )}
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => setNewLessonSteps((prev) => [...prev, createBlankLessonStep()])}
+              className="w-full py-2 rounded-xl border border-dashed border-[#C5A059] bg-white/60 hover:bg-white text-[#1A1610] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#9C7A35]" /> Add Another Step (Step {newLessonSteps.length + 1})
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            <span className="text-[11px] font-semibold opacity-80 block">Lesson Overview Media (Optional)</span>
+            <MediaAttachmentFields compact value={newLessonMedia} onChange={setNewLessonMedia} />
+          </div>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShowCreate(false)} className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer">Cancel</button>
-            <button type="submit" className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">Publish Lesson</button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreate(false);
+                setNewLessonSteps([createBlankLessonStep()]);
+              }}
+              className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">
+              Publish Lesson ({newLessonSteps.length} {newLessonSteps.length === 1 ? 'Step' : 'Steps'})
+            </button>
           </div>
         </form>
       )}
@@ -445,7 +684,9 @@ export const EducationView: React.FC = () => {
                       <span>{lesson.path.category}</span>
                     </div>
                     <p className="font-bold text-sm mt-1">{lesson.title}</p>
-                    <p className="text-[11px] opacity-70">{lesson.path.thing} · {lesson.quiz.length} Quiz Qs</p>
+                    <p className="text-[11px] opacity-70">
+                      {lesson.path.thing} · {lesson.steps.length} {lesson.steps.length === 1 ? 'Step' : 'Steps'} · {lesson.quiz.length} Quiz Qs
+                    </p>
                   </button>
                 );
               })}
@@ -598,6 +839,62 @@ export const EducationView: React.FC = () => {
                 />
 
                 <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#C5A059]">
+                      Lesson Steps ({activeLesson.steps.length})
+                    </span>
+                    {(activeLesson.ownerUid === currentUser.uid || isAdminUser) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExistingStepDraft(createBlankLessonStep());
+                          setShowAddExistingStep((v) => !v);
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-[#C5A059] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#C5A059]/10 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-[#C5A059]" />
+                        {showAddExistingStep ? 'Close Step Form' : `Add Step ${activeLesson.steps.length + 1}`}
+                      </button>
+                    )}
+                  </div>
+
+                  {showAddExistingStep && (activeLesson.ownerUid === currentUser.uid || isAdminUser) && (
+                    <form onSubmit={handleAppendStepToActiveLesson} className="ak-gold-container rounded-xl p-4 space-y-2.5 text-xs">
+                      <div className="font-bold">Add Step {activeLesson.steps.length + 1} to &ldquo;{activeLesson.title}&rdquo;</div>
+                      <input
+                        type="text"
+                        value={existingStepDraft.title}
+                        onChange={(e) => setExistingStepDraft((d) => ({ ...d, title: e.target.value }))}
+                        placeholder={`Step ${activeLesson.steps.length + 1} Title`}
+                        className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                      />
+                      <textarea
+                        rows={2}
+                        value={existingStepDraft.text}
+                        onChange={(e) => setExistingStepDraft((d) => ({ ...d, text: e.target.value }))}
+                        placeholder={`Step ${activeLesson.steps.length + 1} content...`}
+                        className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                      />
+                      <MediaAttachmentFields
+                        compact
+                        value={existingStepDraft.media}
+                        onChange={(m) => setExistingStepDraft((d) => ({ ...d, media: m }))}
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddExistingStep(false)}
+                          className="px-3 py-1.5 rounded-lg border border-[#C5A059] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button type="submit" className="ak-gold-btn px-3.5 py-1.5 rounded-lg cursor-pointer">
+                          Save Step {activeLesson.steps.length + 1}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   {activeLesson.steps.map((st) => (
                     <div key={st.id} className="ak-gold-container rounded-xl p-4">
                       <p className="font-bold text-sm">Step {st.stepNumber}: {st.title}</p>
