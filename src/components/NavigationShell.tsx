@@ -29,6 +29,8 @@ import { AkrmnaLogo } from './AkrmnaLogo';
 import { LanguageSelector } from './LanguageSelector';
 import { AnnouncementBanner } from './AnnouncementBanner';
 import { BookmarksDrawer } from './BookmarksDrawer';
+import { resolveDisplayImageUrl } from './MediaBlock';
+import { ASSETS } from '../data/seedData';
 import type { NavSection, PlatformTheme } from '../types/akrmna';
 
 const NAV_ITEMS: { id: NavSection; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -278,9 +280,15 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
                   className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-[var(--ak-border)] hover:border-[#C5A059] cursor-pointer shrink-0 min-h-[34px]"
                 >
                   <img
-                    src={currentUser.avatarUrl}
+                    src={resolveDisplayImageUrl(currentUser.avatarUrl) || ASSETS.certificateSeal}
                     alt={currentUser.displayName}
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (img.dataset.fallbackApplied) return;
+                      img.dataset.fallbackApplied = '1';
+                      img.src = ASSETS.certificateSeal;
+                    }}
                     className="w-6 h-6 rounded-full object-cover shrink-0"
                   />
                   {headerWidth >= 600 && (

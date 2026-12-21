@@ -1053,10 +1053,10 @@ export const HealthView: React.FC = () => {
 
       {/* 3-Step Dialog Modal Wizard for Submitting Certified Treatment Guides */}
       {showAddGuide && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain">
           <form
             onSubmit={handleAddGuideSubmit}
-            className="w-full max-w-2xl ak-surface border-2 border-[#C5A059] rounded-2xl p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-2xl ak-surface border-2 border-[#C5A059] rounded-2xl p-4 sm:p-6 space-y-5 shadow-2xl my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0"
           >
             <div className="flex items-start justify-between gap-3 border-b border-[var(--ak-border)] pb-3">
               <div>
@@ -1249,8 +1249,8 @@ export const HealthView: React.FC = () => {
 
       {/* Doctor Certification Verification Dialog */}
       {inspectCertDoctor && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-lg ak-surface border-2 border-[#C5A059] rounded-2xl p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain">
+          <div className="w-full max-w-lg ak-surface border-2 border-[#C5A059] rounded-2xl p-4 sm:p-6 space-y-4 shadow-2xl my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0">
             <div className="flex items-start justify-between gap-2 border-b border-[var(--ak-border)] pb-3">
               <div>
                 <div className="text-xs font-semibold text-[#C5A059] inline-flex items-center gap-1">

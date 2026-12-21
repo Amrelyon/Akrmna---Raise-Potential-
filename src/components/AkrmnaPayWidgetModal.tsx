@@ -65,6 +65,8 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
   const {
     currentUser,
     isSignedIn,
+    hasLivePicture,
+    openLivePicturePrompt,
     authReady,
     users,
     unverifiedKaram,
@@ -144,6 +146,11 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
       setErrorMsg('Please sign in to your Akrmna account first.');
       return;
     }
+    if (!hasLivePicture) {
+      openLivePicturePrompt();
+      setErrorMsg('Take your live verification picture first to use Akrmna Pay and Akrmna Bank.');
+      return;
+    }
     if (isInvalidOrder) {
       setErrorMsg('Enter a valid receiver UIN and Karam payment amount.');
       return;
@@ -215,16 +222,16 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
 
   const cardContent = (
     <div
-      className="w-full max-w-md rounded-2xl border border-[#C5A059] bg-[#FAF7F0] text-[#1A1610] shadow-2xl overflow-hidden"
+      className="w-full max-w-md rounded-2xl border border-[#C5A059] bg-[#FAF7F0] text-[#1A1610] shadow-2xl overflow-hidden my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[92dvh] flex flex-col min-w-0"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Header */}
-      <div className="ak-gold-container px-5 py-4 flex items-center justify-between gap-3 border-b border-[#C5A059]/60">
-        <div className="flex items-center gap-2.5">
+      <div className="ak-gold-container px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-3 border-b border-[#C5A059]/60 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <AkrmnaLogo size={32} />
-          <div>
-            <h3 className="font-cinzel font-bold text-base leading-tight">Akrmna Pay</h3>
-            <p className="text-[11px] opacity-85">Secure UIN Checkout</p>
+          <div className="min-w-0">
+            <h3 className="font-cinzel font-bold text-base leading-tight truncate">Akrmna Pay</h3>
+            <p className="text-[11px] opacity-85 truncate">Secure UIN Checkout</p>
           </div>
         </div>
         <button
@@ -232,13 +239,13 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
           onClick={handleClose}
           disabled={processing}
           aria-label="Close Akrmna Pay"
-          className="p-1.5 rounded-lg hover:bg-black/10 transition cursor-pointer disabled:opacity-40"
+          className="p-1.5 rounded-lg hover:bg-black/10 transition cursor-pointer disabled:opacity-40 shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="p-5 space-y-4">
+      <div className="p-4 sm:p-5 space-y-4 overflow-y-auto min-w-0">
         {/* Order Summary */}
         <div className="rounded-xl bg-white border border-[#C5A059]/60 p-3.5 space-y-2 text-xs">
           {isReceiverLocked ? (
@@ -437,9 +444,22 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
               </div>
             )}
 
+            {!hasLivePicture && (
+              <div className="rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs p-2.5 flex items-center justify-between gap-2">
+                <span>Live picture verification is required before paying.</span>
+                <button
+                  type="button"
+                  onClick={openLivePicturePrompt}
+                  className="px-2.5 py-1 rounded bg-[#C5A059] text-white font-bold shrink-0 cursor-pointer"
+                >
+                  Take Picture
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
-              disabled={processing || isInvalidOrder || isSelfPayment || hasInsufficientBalance}
+              disabled={processing || !hasLivePicture || isInvalidOrder || isSelfPayment || hasInsufficientBalance}
               onClick={() => void handleConfirmPayment()}
               className="w-full ak-gold-btn py-3 rounded-xl text-sm font-bold cursor-pointer disabled:opacity-50"
             >
@@ -463,7 +483,7 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
 
   if (standalone) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-[#1A1610] via-[#2B2418] to-[#1A1610]">
+      <div className="min-h-[100dvh] flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain bg-gradient-to-br from-[#1A1610] via-[#2B2418] to-[#1A1610]">
         {cardContent}
       </div>
     );
@@ -471,7 +491,7 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-5 overflow-y-auto overscroll-contain"
       onClick={handleClose}
     >
       {cardContent}

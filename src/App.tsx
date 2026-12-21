@@ -4,6 +4,7 @@ import { NavigationShell } from './components/NavigationShell';
 import { ProfileModal } from './components/ProfileModal';
 import { EmergencyModal } from './components/EmergencyModal';
 import { AkrmnaPayWidgetModal } from './components/AkrmnaPayWidgetModal';
+import { LivePictureGateModal } from './components/LivePictureGateModal';
 import { FrontMapView } from './views/FrontMapView';
 import { NewsFeedView } from './views/NewsFeedView';
 import { ScheduleMasteryView } from './views/ScheduleMasteryView';
@@ -98,6 +99,7 @@ const AkrmnaWorkspace: React.FC = () => {
             }
           }}
         />
+        <LivePictureGateModal />
         {toast && (
           <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 sm:max-w-sm pointer-events-none">
             <div
@@ -153,13 +155,14 @@ const AkrmnaWorkspace: React.FC = () => {
       <NavigationShell>{renderSection()}</NavigationShell>
       <ProfileModal />
       <EmergencyModal />
+      <LivePictureGateModal />
       {authPromptReason && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-5 overflow-y-auto overscroll-contain"
           onClick={closeAuthPrompt}
         >
           <div
-            className="w-full max-w-md ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-6 space-y-4 text-center"
+            className="w-full max-w-md ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-4 sm:p-6 space-y-4 text-center my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="ak-gold-container rounded-xl p-3 space-y-1">

@@ -1544,8 +1544,8 @@ export const MarketplaceLogisticsView: React.FC = () => {
         const activeChoice = buyingListing.choices?.find((c) => c.id === selectedChoiceId) || buyingListing.choices?.find((c) => c.quantityAvailable > 0);
         const unitPrice = Math.max(0, buyingListing.priceKaram + (activeChoice?.priceDeltaKaram || 0));
         return (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setBuyingListing(null)}>
-          <div className="ak-gold-container rounded-2xl w-full max-w-md p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain" onClick={() => setBuyingListing(null)}>
+          <div className="ak-gold-container rounded-2xl w-full max-w-md p-4 sm:p-5 space-y-4 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-bold text-lg">Confirm Order: {buyingListing.title}</h3>
 
             {buyingListing.choices && buyingListing.choices.length > 0 && (

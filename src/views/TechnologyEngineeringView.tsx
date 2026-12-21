@@ -32,7 +32,7 @@ import { useAkrmna } from '../context/AkrmnaContext';
 import { authFetch } from '../lib/firebase';
 import { AI_SECTORS, ASSETS, PHYSICAL_ENGINEERING_CATEGORIES } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
-import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
+import { MediaAttachmentFields, MediaBlock, resolveDisplayImageUrl, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
 import type {
   AIFunctionItem,
@@ -3088,8 +3088,15 @@ export const TechnologyEngineeringView: React.FC = () => {
                   {/* PUBLIC INTRODUCTION ONLY (Visible before fulfillment) */}
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
                     <img
-                      src={prod.imageUrl}
+                      src={resolveDisplayImageUrl(prod.imageUrl) || ASSETS.blueprintHardware}
                       alt={prod.title}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackApplied) return;
+                        img.dataset.fallbackApplied = '1';
+                        img.src = ASSETS.blueprintHardware;
+                      }}
                       className="md:col-span-4 w-full h-52 object-cover rounded-xl border border-[#C5A059]/40"
                     />
                     <div className="md:col-span-8 space-y-3">

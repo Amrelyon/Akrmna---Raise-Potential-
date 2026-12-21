@@ -1549,8 +1549,8 @@ export const NetworkingView: React.FC = () => {
       )}
 
       {respondingPost && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setRespondingPost(null)}>
-          <div className="ak-gold-container rounded-2xl w-full max-w-md p-5 space-y-3 max-h-[88vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain" onClick={() => setRespondingPost(null)}>
+          <div className="ak-gold-container rounded-2xl w-full max-w-md p-4 sm:p-5 space-y-3 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-bold text-lg">Respond to {respondingPost.ownerName}</h3>
             <p className="text-xs opacity-80">{respondingPost.lookingFor}</p>
             {respondingPost.quizQuestions?.map((q, idx) => (

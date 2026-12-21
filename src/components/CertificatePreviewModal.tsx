@@ -72,14 +72,14 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
       aria-modal="true"
       aria-label="Certificate Preview"
       onClick={onClose}
-      className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto overscroll-contain print:p-0 print:bg-white"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl bg-[#FFFDF8] text-[#1A1610] rounded-2xl border-2 border-[#C5A059] shadow-2xl overflow-hidden my-auto"
+        className="w-full max-w-3xl bg-[#FFFDF8] text-[#1A1610] rounded-2xl border-2 border-[#C5A059] shadow-2xl overflow-hidden my-auto max-h-[calc(100dvh-1.25rem)] sm:max-h-[92dvh] flex flex-col min-w-0 print:max-h-none print:overflow-visible print:border-0"
       >
         {/* Top Action Bar (hidden when printing) */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-[#F5EFE1] border-b border-[#C5A059]/60">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#F5EFE1] border-b border-[#C5A059]/60 shrink-0">
           <div className="text-xs font-semibold text-[#5C4E36]">
             Official Akrmna Certificate · Printable &amp; Sharable Credential
           </div>
@@ -110,8 +110,8 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
         </div>
 
         {/* Printable Diploma Body */}
-        <div className="p-6 sm:p-10">
-          <div className="border-4 border-double border-[#C5A059] rounded-xl p-6 sm:p-8 space-y-6 bg-[#FFFDF8] relative">
+        <div className="p-3.5 sm:p-8 overflow-y-auto min-w-0 print:overflow-visible print:p-4">
+          <div className="border-4 border-double border-[#C5A059] rounded-xl p-4 sm:p-8 space-y-6 bg-[#FFFDF8] relative">
             {/* Header with Akrmna Logo & Seal */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#C5A059]/40 pb-5">
               <div className="flex items-center gap-3">

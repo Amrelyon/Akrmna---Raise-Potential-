@@ -53,6 +53,7 @@ import { UserBadge } from '../components/UserBadge';
 import {
   MediaAttachmentFields,
   MediaBlock,
+  resolveDisplayImageUrl,
   resolveVideoEmbed,
   sanitizeHttpUrl,
 } from '../components/MediaBlock';
@@ -1536,9 +1537,12 @@ export const FrontMapView: React.FC = () => {
               )
             ) : hoverImageUrl ? (
               <img
-                src={hoverImageUrl}
+                src={resolveDisplayImageUrl(hoverImageUrl) || hoverImageUrl}
                 alt={hoveredPin.title}
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-full h-36 rounded-lg object-cover border border-[#C5A059]/40"
               />
             ) : null}
@@ -1989,13 +1993,13 @@ export const FrontMapView: React.FC = () => {
       {/* Unified Platform Activity & Map Pin Dialog */}
       {createCoords && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-5 overflow-y-auto overscroll-contain"
           onClick={() => setCreateCoords(null)}
         >
           <form
             onSubmit={handleCreatePin}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-4 sm:p-5 space-y-3 text-sm max-h-[90dvh] overflow-y-auto"
+            className="w-full max-w-xl ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-4 sm:p-5 space-y-3 text-sm my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0"
           >
             <div className="flex items-center justify-between border-b border-[var(--ak-border)] pb-2.5">
               <div className="min-w-0">
@@ -2627,12 +2631,12 @@ export const FrontMapView: React.FC = () => {
       {/* Active Online Work Completion & Beneficiary Tagging Modal */}
       {completeWorkPin && completeWorkPin.payload && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-5 overflow-y-auto overscroll-contain"
           onClick={() => setCompleteWorkPinId(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-5 space-y-4 text-xs max-h-[90dvh] overflow-y-auto"
+            className="w-full max-w-lg ak-surface border border-[#C5A059] rounded-2xl shadow-2xl p-4 sm:p-5 space-y-4 text-xs my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0"
           >
             <div className="flex items-start justify-between border-b border-[var(--ak-border)] pb-3">
               <div>

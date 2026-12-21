@@ -2756,11 +2756,11 @@ export const AssociationsView: React.FC = () => {
       {/* 4-Tier Profit Allocation & Shareholder Distribution Dialog */}
       {showProfitDialog && selected && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain"
           onClick={() => setShowProfitDialog(false)}
         >
           <div
-            className="ak-gold-container rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[92dvh] overflow-y-auto text-xs"
+            className="ak-gold-container rounded-2xl w-full max-w-2xl p-4 sm:p-5 space-y-4 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[92dvh] overflow-y-auto overflow-x-hidden min-w-0 text-xs"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2 border-b border-[#C5A059]/40 pb-2.5">

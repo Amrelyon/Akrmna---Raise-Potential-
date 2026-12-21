@@ -27,7 +27,7 @@ import { useAkrmna } from '../context/AkrmnaContext';
 import { ASSETS } from '../data/seedData';
 import { ServiceLogMatcher } from './ServiceLogMatcher';
 import { CertificatePreviewModal } from './CertificatePreviewModal';
-import { sanitizeHttpUrl } from './MediaBlock';
+import { resolveDisplayImageUrl, sanitizeHttpUrl } from './MediaBlock';
 import {
   computeAvailabilityMatch,
   evaluateRecognitionAntiCheat,
@@ -79,6 +79,7 @@ export const ProfileModal: React.FC = () => {
     isAdminUser,
     requireAuth,
     updateCurrentUser,
+    saveLiveVerificationPhoto,
     recognitions,
     setRecognitions,
     mapPins,
@@ -215,55 +216,67 @@ export const ProfileModal: React.FC = () => {
 
   const startCamera = async () => {
     try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('Live camera access is not supported in this browser context.', 'error');
+        return;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
       streamRef.current = stream;
       setCameraActive(true);
       window.setTimeout(() => {
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => {});
         }
       }, 60);
     } catch {
-      showToast('Camera unavailable in this browser context. You may capture via file upload.', 'info');
+      showToast('Camera permission denied or unavailable. Allow camera access to take a live picture.', 'error');
     }
   };
 
-  const captureLivePhoto = () => {
-    let dataUrl = user.avatarUrl;
-    let thumbUrl = user.avatarUrl;
-    if (videoRef.current) {
-      const canvas = document.createElement('canvas');
-      canvas.width = 480;
-      canvas.height = 360;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-        dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-      }
-      const thumbCanvas = document.createElement('canvas');
-      thumbCanvas.width = 72;
-      thumbCanvas.height = 54;
-      const tctx = thumbCanvas.getContext('2d');
-      if (tctx) {
-        tctx.drawImage(videoRef.current, 0, 0, thumbCanvas.width, thumbCanvas.height);
-        thumbUrl = thumbCanvas.toDataURL('image/jpeg', 0.45);
-      }
+  const captureLivePhoto = async () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      showToast('Camera preview is not ready yet. Please wait a second and try again.', 'error');
+      return;
     }
+
+    let dataUrl = '';
+    let thumbUrl = '';
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    }
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = 72;
+    thumbCanvas.height = 54;
+    const tctx = thumbCanvas.getContext('2d');
+    if (tctx) {
+      tctx.drawImage(video, 0, 0, thumbCanvas.width, thumbCanvas.height);
+      thumbUrl = thumbCanvas.toDataURL('image/jpeg', 0.45);
+    }
+
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+      showToast('Could not capture live camera frame. Please retry.', 'error');
+      return;
+    }
+
     stopCamera();
-    const newEntry = {
-      id: `pic-${Date.now()}`,
-      imageUrl: dataUrl,
-      capturedAt: new Date().toISOString(),
-      note: `Live Camera Verification #${user.pictureHistory.length + 1}`,
-    };
-    const nextHistory = [newEntry, ...user.pictureHistory];
-    const nextAvatar = thumbUrl.length <= 980 ? thumbUrl : user.avatarUrl;
     if (user.uid === currentUser.uid) {
-      void updateCurrentUser({
-        avatarUrl: nextAvatar,
-        pictureHistory: nextHistory,
-      });
+      await saveLiveVerificationPhoto(dataUrl, thumbUrl);
     } else {
+      const newEntry = {
+        id: `pic-${Date.now()}`,
+        imageUrl: dataUrl,
+        capturedAt: new Date().toISOString(),
+        note: `Live Camera Verification #${user.pictureHistory.length + 1}`,
+      };
+      const nextHistory = [newEntry, ...user.pictureHistory];
+      const nextAvatar = thumbUrl.length <= 980 ? thumbUrl : user.avatarUrl;
       setUsers((prev) =>
         prev.map((u) =>
           u.uid === user.uid
@@ -271,8 +284,8 @@ export const ProfileModal: React.FC = () => {
             : u
         )
       );
+      showToast('Live verification photo added to immutable Picture History Log.', 'success');
     }
-    showToast('Live verification photo added to immutable Picture History Log.', 'success');
   };
 
   const stopCamera = () => {
@@ -456,23 +469,29 @@ export const ProfileModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2.5 sm:p-5 overflow-y-auto overscroll-contain"
       onClick={() => {
         stopCamera();
         openProfileModal(null);
       }}
     >
       <div
-        className="w-full max-w-4xl ak-surface border rounded-xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+        className="w-full max-w-4xl ak-surface border rounded-xl shadow-2xl overflow-hidden my-auto max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] flex flex-col min-w-0"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="ak-gold-container px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="ak-gold-container px-4 sm:px-5 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3.5 min-w-0">
             <img
-              src={user.avatarUrl}
+              src={resolveDisplayImageUrl(user.avatarUrl) || ASSETS.certificateSeal}
               alt={user.displayName}
               referrerPolicy="no-referrer"
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (img.dataset.fallbackApplied) return;
+                img.dataset.fallbackApplied = '1';
+                img.src = ASSETS.certificateSeal;
+              }}
               className="w-14 h-14 rounded-full object-cover border-2 border-[#96722D]"
             />
             <div className="min-w-0">
@@ -1318,9 +1337,15 @@ export const ProfileModal: React.FC = () => {
                 {user.pictureHistory.map((pic) => (
                   <div key={pic.id} className="rounded-xl border border-[var(--ak-border)] overflow-hidden">
                     <img
-                      src={pic.imageUrl}
+                      src={resolveDisplayImageUrl(pic.imageUrl) || ASSETS.certificateSeal}
                       alt={pic.note}
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackApplied) return;
+                        img.dataset.fallbackApplied = '1';
+                        img.src = ASSETS.certificateSeal;
+                      }}
                       className="w-full h-40 object-cover"
                     />
                     <div className="p-2.5 text-xs">

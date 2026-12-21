@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   setDoc,
   updateDoc,
@@ -162,14 +163,19 @@ interface AkrmnaContextValue {
   firebaseUser: FirebaseUser | null;
   currentUser: AkrmnaUser;
   isSignedIn: boolean;
+  hasLivePicture: boolean;
   isAdminUser: boolean;
   authPromptReason: string | null;
+  livePicturePromptOpen: boolean;
+  openLivePicturePrompt: () => void;
+  closeLivePicturePrompt: () => void;
   openAuthPrompt: (reason?: string) => void;
   closeAuthPrompt: () => void;
   requireAuth: (actionLabel?: string) => boolean;
   signInWithGoogle: () => Promise<void>;
   logoutUser: () => Promise<void>;
   updateCurrentUser: (patch: Partial<AkrmnaUser>) => Promise<void>;
+  saveLiveVerificationPhoto: (dataUrl: string, thumbUrl?: string) => Promise<boolean>;
   users: AkrmnaUser[];
   setUsers: React.Dispatch<React.SetStateAction<AkrmnaUser[]>>;
   profileModalUid: string | null;
@@ -711,6 +717,16 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }, 4000);
   }, []);
 
+  const [livePicturePromptOpen, setLivePicturePromptOpen] = useState(false);
+
+  const openLivePicturePrompt = useCallback(() => {
+    setLivePicturePromptOpen(true);
+  }, []);
+
+  const closeLivePicturePrompt = useCallback(() => {
+    setLivePicturePromptOpen(false);
+  }, []);
+
   const openAuthPrompt = useCallback((reason?: string) => {
     setAuthPromptReason(reason || 'participate, post, vote, comment, or transact on Akrmna');
   }, []);
@@ -730,6 +746,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const active = usersRef.current.find((u) => u.uid === fb.uid);
       if (active?.isBlocked) {
         showToast('Your account is currently blocked. Contact the administrator.', 'error');
+        return false;
+      }
+      if (!active || !Array.isArray(active.pictureHistory) || active.pictureHistory.length === 0) {
+        setLivePicturePromptOpen(true);
+        showToast('Live Picture Required: Capture your live verification photo to use Akrmna and Akrmna Bank.', 'info');
         return false;
       }
       return true;
@@ -1020,124 +1041,220 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
-  // Load public pins, public exchange/basket config, public members, and platform records on mount (available to Guests in view-only mode)
+  // Real-time public listeners (available to Guests in view-only mode and synced instantaneously across accounts)
   useEffect(() => {
-    const loadPublicData = async () => {
-      try {
-        const [configSnap, pinsSnap, usersSnap, recordsSnap, newsRecordsSnap] = await Promise.all([
-          getDoc(doc(db, 'platform_config', 'exchange')).catch(() => null),
-          getDocs(query(collection(db, 'map_pins'), limit(200))).catch(() => null),
-          getDocs(query(collection(db, 'users_public'), where('isBlocked', '==', false), limit(100))).catch(() => null),
-          getDocs(query(collection(db, 'platform_records'), limit(500))).catch(() => null),
-          getDocs(query(collection(db, 'platform_records'), where('domain', '==', 'news_post'), limit(200))).catch(() => null),
-        ]);
+    const unsubs: Array<() => void> = [];
+    let remoteMockDisabled = isMockDataDisabledLocally();
+    let latestPins: MapPin[] = [];
+    let latestRecordNewsIds = new Set<string>();
+    let latestDirectNews: NewsPost[] = [];
+    let prevRemotePinIds = new Set<string>();
+    let prevDirectNewsIds = new Set<string>();
+    const prevDomainIds: Record<string, Set<string>> = {};
 
-        const wasDisabledLocally = isMockDataDisabledLocally();
-        let remoteMockDisabled = wasDisabledLocally;
+    const syncMockVisibility = (nextDisabled: boolean, wasDisabledLocally: boolean) => {
+      if (nextDisabled) {
+        _setUsers((prev) => prev.filter((u) => !isMockUserEntry(u)));
+        _setMapPins((prev) => prev.filter((p) => !isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)));
+        _setNewsPosts((prev) => prev.filter((n) => !isMockRecordEntry(n)));
+        _setRooms((prev) => prev.filter((r) => !isMockRecordEntry(r)));
+        _setPeaceRecords((prev) => prev.filter((p) => !isMockRecordEntry(p)));
+        _setPeaceCandidates((prev) => prev.filter((c) => !c.isMock && c.uid !== 'admin-1' && c.uid !== 'user-2'));
+        _setPeaceForces((prev) => prev.filter((f) => !isMockRecordEntry(f)));
+        _setPeaceTasks((prev) => prev.filter((t) => !isMockRecordEntry(t)));
+        _setInterestPosts((prev) => prev.filter((i) => !isMockRecordEntry(i)));
+        _setInterestResponses((prev) => prev.filter((ir) => !isMockRecordEntry(ir)));
+        _setEducationLessons((prev) => prev.filter((e) => !isMockRecordEntry(e)));
+        _setAiFunctions((prev) => prev.filter((f) => !isMockRecordEntry(f)));
+        _setPhysicalProducts((prev) => prev.filter((p) => !isMockRecordEntry(p)));
+        _setEngineeringOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+        _setAolDevices((prev) => prev.filter((d) => !isMockRecordEntry(d)));
+        _setAolWorkflows((prev) => prev.filter((w) => !isMockRecordEntry(w)));
+        _setHealthGuides((prev) => prev.filter((h) => !isMockRecordEntry(h)));
+        _setDoctorProfiles((prev) => prev.filter((d) => !isMockRecordEntry(d)));
+        _setAssociations((prev) => prev.filter((a) => !isMockRecordEntry(a)));
+        _setMarketplaceListings((prev) => prev.filter((m) => !isMockRecordEntry(m)));
+        _setLogisticsProviders((prev) => prev.filter((l) => !isMockRecordEntry(l)));
+        _setDeliveryOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+        _setLedger((prev) => prev.filter((t) => !isMockRecordEntry(t, SEED_LEDGER_ID_SET)));
+        _setSavedBatches((prev) => prev.filter((b) => !isMockRecordEntry(b)));
+        _setRecognitions((prev) => prev.filter((r) => !isMockRecordEntry(r)));
+        _setP2pOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+      } else if (wasDisabledLocally) {
+        _setUsers((prev) => mergeMockUsers(prev, SEED_USERS));
+        _setMapPins((prev) => mergeSeedById(prev, SEED_MAP_PINS));
+        _setNewsPosts((prev) => mergeSeedById(prev, SEED_NEWS_POSTS));
+        _setRooms((prev) => mergeSeedById(prev, SEED_ROOMS));
+        _setPeaceRecords((prev) => mergeSeedById(prev, SEED_PEACE_RECORDS));
+        _setPeaceCandidates((prev) => mergePeaceCandidates(prev, SEED_PEACE_CANDIDATES));
+        _setPeaceForces((prev) => mergeSeedById(prev, SEED_PEACE_FORCES));
+        _setPeaceTasks((prev) => mergeSeedById(prev, SEED_PEACE_TASKS));
+        _setInterestPosts((prev) => mergeSeedById(prev, SEED_INTEREST_POSTS));
+        _setInterestResponses((prev) => mergeSeedById(prev, SEED_INTEREST_RESPONSES));
+        _setEducationLessons((prev) => mergeSeedById(prev, SEED_EDUCATION_LESSONS));
+        _setAiFunctions((prev) => mergeSeedById(prev, SEED_AI_FUNCTIONS));
+        _setPhysicalProducts((prev) => mergeSeedById(prev, SEED_PHYSICAL_PRODUCTS));
+        _setAolDevices((prev) => mergeSeedById(prev, SEED_AOL_DEVICES));
+        _setHealthGuides((prev) => mergeSeedById(prev, SEED_HEALTH_GUIDES));
+        _setDoctorProfiles((prev) => mergeSeedById(prev, SEED_DOCTOR_PROFILES));
+        _setAssociations((prev) => mergeSeedById(prev, SEED_ASSOCIATIONS));
+        _setMarketplaceListings((prev) => mergeSeedById(prev, SEED_MARKETPLACE_LISTINGS));
+        _setLogisticsProviders((prev) => mergeSeedById(prev, SEED_LOGISTICS_PROVIDERS));
+        _setLedger((prev) => mergeSeedById(prev, SEED_LEDGER));
+        _setSavedBatches((prev) => mergeSeedById(prev, SEED_SAVED_BATCHES));
+        _setRecognitions((prev) => mergeSeedById(prev, SEED_RECOGNITIONS));
+      }
+    };
 
-        if (configSnap && configSnap.exists()) {
+    const mergeDomain = <T extends { id: string }>(
+      domainKey: string,
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+      loaded: T[]
+    ) => {
+      const prevIds = prevDomainIds[domainKey] || new Set<string>();
+      const nextIds = new Set(loaded.map((x) => x.id));
+      prevDomainIds[domainKey] = nextIds;
+      if (loaded.length === 0 && prevIds.size === 0) return;
+      setter((prev) => {
+        const remaining = prev.filter((x) => !nextIds.has(x.id) && !prevIds.has(x.id));
+        return [...loaded, ...remaining];
+      });
+    };
+
+    const syncDirectAndOrphanedNews = () => {
+      const knownIds = new Set<string>(latestRecordNewsIds);
+      const merged: NewsPost[] = [];
+
+      latestDirectNews.forEach((post) => {
+        if (post?.id && !knownIds.has(post.id)) {
+          knownIds.add(post.id);
+        }
+        if (post?.id) merged.push(post);
+      });
+
+      // Recover orphaned news/emergency pins whose news_post doc previously failed to write
+      latestPins.forEach((pin) => {
+        if (pin.kind !== 'news' && pin.kind !== 'emergency') return;
+        const newsId = pin.linkedEntityId || `news-from-${pin.id}`;
+        if (knownIds.has(newsId)) return;
+        knownIds.add(newsId);
+        merged.push({
+          id: newsId,
+          ownerUid: pin.ownerUid,
+          ownerUin: pin.ownerUin,
+          ownerName: pin.ownerName,
+          ownerAvatar: pin.ownerAvatar,
+          title: pin.title,
+          text: pin.description,
+          category: pin.category || 'Community',
+          scope: pin.scope,
+          country: pin.country,
+          city: pin.city,
+          district: pin.district,
+          lat: pin.lat,
+          lng: pin.lng,
+          isEmergency: pin.kind === 'emergency',
+          emergencyStatus: pin.emergencyStatus,
+          emergencyTarget: pin.emergencyTarget,
+          respondedByUid: pin.respondedByUid,
+          respondedByName: pin.respondedByName,
+          respondedByUin: pin.respondedByUin,
+          respondedByRole: pin.respondedByRole,
+          respondedAt: pin.respondedAt,
+          media: pin.media,
+          editLog: pin.editLog || [],
+          votesFor: [pin.ownerUid],
+          votesAgainst: [],
+          comments: [],
+          pinId: pin.id,
+          createdAt: pin.createdAt,
+          isMock: Boolean(pin.isMock),
+        });
+      });
+
+      const nextIds = new Set(merged.map((x) => x.id));
+      const removedIds = new Set<string>();
+      prevDirectNewsIds.forEach((oldId) => {
+        if (!nextIds.has(oldId) && !latestRecordNewsIds.has(oldId)) removedIds.add(oldId);
+      });
+      prevDirectNewsIds = nextIds;
+
+      if (merged.length === 0 && removedIds.size === 0) return;
+      _setNewsPosts((prev) => {
+        const remaining = prev.filter((x) => !nextIds.has(x.id) && !removedIds.has(x.id));
+        return [...merged, ...remaining];
+      });
+    };
+
+    // 1. Live Exchange & Admin Public Config listener
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'platform_config', 'exchange'),
+        (configSnap) => {
+          if (!configSnap.exists()) return;
           const payload = configSnap.data()?.payload as (Partial<AdminConfig> & { mockStateUpdatedAt?: number }) | undefined;
-          if (payload) {
-            if (typeof payload.mockDataDisabled === 'boolean') {
-              let localDisabledAt = 0;
+          if (!payload) return;
+          const wasDisabledLocally = isMockDataDisabledLocally();
+          const prevDisabled = remoteMockDisabled;
+          if (typeof payload.mockDataDisabled === 'boolean') {
+            let localDisabledAt = 0;
+            try {
+              localDisabledAt = Number(localStorage.getItem(MOCK_DISABLED_AT_KEY) || 0);
+            } catch {
+              localDisabledAt = 0;
+            }
+            if (payload.mockDataDisabled) {
+              remoteMockDisabled = true;
               try {
-                localDisabledAt = Number(localStorage.getItem(MOCK_DISABLED_AT_KEY) || 0);
+                localStorage.setItem(MOCK_DISABLED_STORAGE_KEY, 'true');
               } catch {
-                localDisabledAt = 0;
+                // ignore storage errors
               }
-              if (payload.mockDataDisabled) {
-                remoteMockDisabled = true;
-                try {
-                  localStorage.setItem(MOCK_DISABLED_STORAGE_KEY, 'true');
-                } catch {
-                  // ignore storage errors
-                }
-              } else if (!wasDisabledLocally || Number(payload.mockStateUpdatedAt || 0) > localDisabledAt) {
-                remoteMockDisabled = false;
-                try {
-                  localStorage.removeItem(MOCK_DISABLED_STORAGE_KEY);
-                } catch {
-                  // ignore storage errors
-                }
+            } else if (!wasDisabledLocally || Number(payload.mockStateUpdatedAt || 0) > localDisabledAt) {
+              remoteMockDisabled = false;
+              try {
+                localStorage.removeItem(MOCK_DISABLED_STORAGE_KEY);
+              } catch {
+                // ignore storage errors
               }
             }
-            _setAdminConfig((prev) => ({
-              ...prev,
-              ...payload,
-              mockDataDisabled: remoteMockDisabled,
-              delegates: remoteMockDisabled
-                ? (prev.delegates || []).filter((d) => !d.isMock && d.uid !== 'user-2' && !d.email?.toLowerCase().includes('layla.alharbi@akrmna'))
-                : prev.delegates,
-              successorEmail:
-                remoteMockDisabled &&
-                (prev.successorEmail === 'layla.alharbi@akrmna.org' ||
-                  prev.successorEmail === 'layla.alharbi@akrmna.com')
-                  ? ''
-                  : prev.successorEmail,
-              basketCategories:
-                Array.isArray(payload.basketCategories) && payload.basketCategories.length === 22
-                  ? payload.basketCategories.map((c, idx) => ({
-                      ...c,
-                      name: ECONOMIC_CATEGORIES_22[idx]?.name || c.name,
-                    }))
-                  : prev.basketCategories,
-            }));
           }
+          _setAdminConfig((prev) => ({
+            ...prev,
+            ...payload,
+            mockDataDisabled: remoteMockDisabled,
+            delegates: remoteMockDisabled
+              ? (prev.delegates || []).filter((d) => !d.isMock && d.uid !== 'user-2' && !d.email?.toLowerCase().includes('layla.alharbi@akrmna'))
+              : prev.delegates,
+            successorEmail:
+              remoteMockDisabled &&
+              (prev.successorEmail === 'layla.alharbi@akrmna.org' ||
+                prev.successorEmail === 'layla.alharbi@akrmna.com')
+                ? ''
+                : prev.successorEmail,
+            basketCategories:
+              Array.isArray(payload.basketCategories) && payload.basketCategories.length === 22
+                ? payload.basketCategories.map((c, idx) => ({
+                    ...c,
+                    name: ECONOMIC_CATEGORIES_22[idx]?.name || c.name,
+                  }))
+                : prev.basketCategories,
+          }));
+          if (remoteMockDisabled || prevDisabled !== remoteMockDisabled) {
+            syncMockVisibility(remoteMockDisabled, prevDisabled || wasDisabledLocally);
+          }
+        },
+        (err) => {
+          console.warn('Realtime config sync unavailable:', err?.message || err);
         }
+      )
+    );
 
-        if (remoteMockDisabled) {
-          _setUsers((prev) => prev.filter((u) => !isMockUserEntry(u)));
-          _setMapPins((prev) => prev.filter((p) => !isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)));
-          _setNewsPosts((prev) => prev.filter((n) => !isMockRecordEntry(n)));
-          _setRooms((prev) => prev.filter((r) => !isMockRecordEntry(r)));
-          _setPeaceRecords((prev) => prev.filter((p) => !isMockRecordEntry(p)));
-          _setPeaceCandidates((prev) => prev.filter((c) => !c.isMock && c.uid !== 'admin-1' && c.uid !== 'user-2'));
-          _setPeaceForces((prev) => prev.filter((f) => !isMockRecordEntry(f)));
-          _setPeaceTasks((prev) => prev.filter((t) => !isMockRecordEntry(t)));
-          _setInterestPosts((prev) => prev.filter((i) => !isMockRecordEntry(i)));
-          _setInterestResponses((prev) => prev.filter((ir) => !isMockRecordEntry(ir)));
-          _setEducationLessons((prev) => prev.filter((e) => !isMockRecordEntry(e)));
-          _setAiFunctions((prev) => prev.filter((f) => !isMockRecordEntry(f)));
-          _setPhysicalProducts((prev) => prev.filter((p) => !isMockRecordEntry(p)));
-          _setEngineeringOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
-          _setAolDevices((prev) => prev.filter((d) => !isMockRecordEntry(d)));
-          _setAolWorkflows((prev) => prev.filter((w) => !isMockRecordEntry(w)));
-          _setHealthGuides((prev) => prev.filter((h) => !isMockRecordEntry(h)));
-          _setDoctorProfiles((prev) => prev.filter((d) => !isMockRecordEntry(d)));
-          _setAssociations((prev) => prev.filter((a) => !isMockRecordEntry(a)));
-          _setMarketplaceListings((prev) => prev.filter((m) => !isMockRecordEntry(m)));
-          _setLogisticsProviders((prev) => prev.filter((l) => !isMockRecordEntry(l)));
-          _setDeliveryOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
-          _setLedger((prev) => prev.filter((t) => !isMockRecordEntry(t, SEED_LEDGER_ID_SET)));
-          _setSavedBatches((prev) => prev.filter((b) => !isMockRecordEntry(b)));
-          _setRecognitions((prev) => prev.filter((r) => !isMockRecordEntry(r)));
-          _setP2pOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
-        } else if (wasDisabledLocally) {
-          _setUsers((prev) => mergeMockUsers(prev, SEED_USERS));
-          _setMapPins((prev) => mergeSeedById(prev, SEED_MAP_PINS));
-          _setNewsPosts((prev) => mergeSeedById(prev, SEED_NEWS_POSTS));
-          _setRooms((prev) => mergeSeedById(prev, SEED_ROOMS));
-          _setPeaceRecords((prev) => mergeSeedById(prev, SEED_PEACE_RECORDS));
-          _setPeaceCandidates((prev) => mergePeaceCandidates(prev, SEED_PEACE_CANDIDATES));
-          _setPeaceForces((prev) => mergeSeedById(prev, SEED_PEACE_FORCES));
-          _setPeaceTasks((prev) => mergeSeedById(prev, SEED_PEACE_TASKS));
-          _setInterestPosts((prev) => mergeSeedById(prev, SEED_INTEREST_POSTS));
-          _setInterestResponses((prev) => mergeSeedById(prev, SEED_INTEREST_RESPONSES));
-          _setEducationLessons((prev) => mergeSeedById(prev, SEED_EDUCATION_LESSONS));
-          _setAiFunctions((prev) => mergeSeedById(prev, SEED_AI_FUNCTIONS));
-          _setPhysicalProducts((prev) => mergeSeedById(prev, SEED_PHYSICAL_PRODUCTS));
-          _setAolDevices((prev) => mergeSeedById(prev, SEED_AOL_DEVICES));
-          _setHealthGuides((prev) => mergeSeedById(prev, SEED_HEALTH_GUIDES));
-          _setDoctorProfiles((prev) => mergeSeedById(prev, SEED_DOCTOR_PROFILES));
-          _setAssociations((prev) => mergeSeedById(prev, SEED_ASSOCIATIONS));
-          _setMarketplaceListings((prev) => mergeSeedById(prev, SEED_MARKETPLACE_LISTINGS));
-          _setLogisticsProviders((prev) => mergeSeedById(prev, SEED_LOGISTICS_PROVIDERS));
-          _setLedger((prev) => mergeSeedById(prev, SEED_LEDGER));
-          _setSavedBatches((prev) => mergeSeedById(prev, SEED_SAVED_BATCHES));
-          _setRecognitions((prev) => mergeSeedById(prev, SEED_RECOGNITIONS));
-        }
-
-        if (recordsSnap && !recordsSnap.empty) {
+    // 2. Live Platform Records listener (chat rooms, associations, news, governance, marketplace, announcements, decisions, etc.)
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'platform_records'), limit(500)),
+        (recordsSnap) => {
           const newsLoaded: NewsPost[] = [];
           const roomsLoaded: GroupRoom[] = [];
           const peaceLoaded: PeaceRecord[] = [];
@@ -1163,6 +1280,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const peaceCandLoaded: PeaceCandidate[] = [];
           const announcementsLoaded: PlatformAnnouncement[] = [];
           const decisionsLoaded: DecisionEntry[] = [];
+          const nextNewsIds = new Set<string>();
 
           recordsSnap.docs.forEach((d) => {
             const rec = d.data() as { id?: string; ownerUid?: string; domain?: string; isMock?: boolean; payload?: Record<string, unknown> };
@@ -1183,7 +1301,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ) {
               return;
             }
-            if (rec.domain === 'news_post') newsLoaded.push(rec.payload as unknown as NewsPost);
+            if (rec.domain === 'news_post') {
+              const post = rec.payload as unknown as NewsPost;
+              if (post.id) nextNewsIds.add(post.id);
+              newsLoaded.push(post);
+            }
             else if (rec.domain === 'group_room') roomsLoaded.push(rec.payload as unknown as GroupRoom);
             else if (rec.domain === 'peace_record') peaceLoaded.push(rec.payload as unknown as PeaceRecord);
             else if (rec.domain === 'peace_candidate') peaceCandLoaded.push(rec.payload as unknown as PeaceCandidate);
@@ -1225,61 +1347,60 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             else if (rec.domain === 'decision_entry') decisionsLoaded.push(rec.payload as unknown as DecisionEntry);
           });
 
-          const mergeLoaded = <T extends { id: string }>(
-            setter: React.Dispatch<React.SetStateAction<T[]>>,
-            loaded: T[]
-          ) => {
-            if (loaded.length === 0) return;
-            setter((prev) => {
-              const ids = new Set(loaded.map((x) => x.id));
-              return [...loaded, ...prev.filter((x) => !ids.has(x.id))];
-            });
-          };
+          latestRecordNewsIds = nextNewsIds;
 
-          mergeLoaded(_setNewsPosts, newsLoaded);
-          mergeLoaded(_setRooms, roomsLoaded);
-          mergeLoaded(_setPeaceRecords, peaceLoaded);
-          if (peaceCandLoaded.length > 0) {
-            _setPeaceCandidates((prev) => {
-              const keys = new Set(peaceCandLoaded.map((c) => `${c.uid}::${c.level}::${c.familyGroup || ''}`));
-              return [...peaceCandLoaded, ...prev.filter((c) => !keys.has(`${c.uid}::${c.level}::${c.familyGroup || ''}`))];
-            });
+          mergeDomain('news_post', _setNewsPosts, newsLoaded);
+          mergeDomain('group_room', _setRooms, roomsLoaded);
+          mergeDomain('peace_record', _setPeaceRecords, peaceLoaded);
+          const prevCandKeys = prevDomainIds['peace_candidate'] || new Set<string>();
+          const nextCandKeys = new Set(peaceCandLoaded.map((c) => `${c.uid}::${c.level}::${c.familyGroup || ''}`));
+          prevDomainIds['peace_candidate'] = nextCandKeys;
+          if (peaceCandLoaded.length > 0 || prevCandKeys.size > 0) {
+            _setPeaceCandidates((prev) => [
+              ...peaceCandLoaded,
+              ...prev.filter((c) => {
+                const key = `${c.uid}::${c.level}::${c.familyGroup || ''}`;
+                return !nextCandKeys.has(key) && !prevCandKeys.has(key);
+              }),
+            ]);
           }
-          mergeLoaded(_setPeaceForces, forcesLoaded);
-          mergeLoaded(_setPeaceTasks, tasksLoaded);
-          mergeLoaded(_setHealthGuides, healthLoaded);
-          mergeLoaded(_setDoctorProfiles, doctorsLoaded);
-          mergeLoaded(_setAssociations, assocLoaded);
-          mergeLoaded(_setMarketplaceListings, mktLoaded);
-          mergeLoaded(_setP2pOrders, p2pLoaded);
-          mergeLoaded(_setEducationLessons, eduLoaded);
-          mergeLoaded(_setAiFunctions, aiLoaded);
-          mergeLoaded(_setPhysicalProducts, physLoaded);
-          mergeLoaded(_setEngineeringOrders, engOrdersLoaded);
-          mergeLoaded(_setAolDevices, aolDevicesLoaded);
-          mergeLoaded(_setAolWorkflows, aolWorkflowsLoaded);
-          mergeLoaded(_setRecognitions, recLoaded);
-          mergeLoaded(_setInterestPosts, intPostsLoaded);
-          mergeLoaded(_setInterestResponses, intRespLoaded);
-          mergeLoaded(_setLogisticsProviders, logProvLoaded);
-          mergeLoaded(_setDeliveryOrders, delivLoaded);
-          mergeLoaded(_setSavedBatches, batchesLoaded);
-          mergeLoaded(_setAnnouncements, announcementsLoaded);
-          mergeLoaded(_setDecisionEntries, decisionsLoaded);
-        }
+          mergeDomain('peace_force', _setPeaceForces, forcesLoaded);
+          mergeDomain('peace_task', _setPeaceTasks, tasksLoaded);
+          mergeDomain('health_guide', _setHealthGuides, healthLoaded);
+          mergeDomain('doctor_profile', _setDoctorProfiles, doctorsLoaded);
+          mergeDomain('association', _setAssociations, assocLoaded);
+          mergeDomain('marketplace_listing', _setMarketplaceListings, mktLoaded);
+          mergeDomain('p2p_exchange', _setP2pOrders, p2pLoaded);
+          mergeDomain('education_lesson', _setEducationLessons, eduLoaded);
+          mergeDomain('ai_function', _setAiFunctions, aiLoaded);
+          mergeDomain('physical_product', _setPhysicalProducts, physLoaded);
+          mergeDomain('engineering_order', _setEngineeringOrders, engOrdersLoaded);
+          mergeDomain('aol_device', _setAolDevices, aolDevicesLoaded);
+          mergeDomain('aol_workflow', _setAolWorkflows, aolWorkflowsLoaded);
+          mergeDomain('recognition_record', _setRecognitions, recLoaded);
+          mergeDomain('interest_post', _setInterestPosts, intPostsLoaded);
+          mergeDomain('interest_response', _setInterestResponses, intRespLoaded);
+          mergeDomain('logistics_provider', _setLogisticsProviders, logProvLoaded);
+          mergeDomain('delivery_order', _setDeliveryOrders, delivLoaded);
+          mergeDomain('saved_batch', _setSavedBatches, batchesLoaded);
+          mergeDomain('platform_announcement', _setAnnouncements, announcementsLoaded);
+          mergeDomain('decision_entry', _setDecisionEntries, decisionsLoaded);
 
-        const directNewsLoaded: NewsPost[] = [];
-        const loadedNewsIds = new Set<string>();
-        if (recordsSnap && !recordsSnap.empty) {
-          recordsSnap.docs.forEach((d) => {
-            const rec = d.data() as { domain?: string; payload?: Record<string, unknown> };
-            if (rec.domain === 'news_post' && rec.payload?.id) {
-              loadedNewsIds.add(String(rec.payload.id));
-            }
-          });
+          syncDirectAndOrphanedNews();
+        },
+        (err) => {
+          console.warn('Realtime platform records sync unavailable:', err?.message || err);
         }
-        if (newsRecordsSnap && !newsRecordsSnap.empty) {
-          newsRecordsSnap.docs.forEach((d) => {
+      )
+    );
+
+    // 3. Dedicated live news_post listener (guarantees news sync even beyond 500 general platform records)
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'platform_records'), where('domain', '==', 'news_post'), limit(200)),
+        (newsSnap) => {
+          const direct: NewsPost[] = [];
+          newsSnap.docs.forEach((d) => {
             const rec = d.data() as { ownerUid?: string; isMock?: boolean; payload?: Record<string, unknown> };
             if (!rec?.payload) return;
             const pObj = rec.payload as unknown as NewsPost;
@@ -1296,73 +1417,55 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ) {
               return;
             }
-            if (pObj.id) {
-              loadedNewsIds.add(pObj.id);
-              directNewsLoaded.push(pObj);
-            }
+            if (pObj.id) direct.push(pObj);
           });
+          latestDirectNews = direct;
+          syncDirectAndOrphanedNews();
+        },
+        (err) => {
+          console.warn('Realtime news sync unavailable:', err?.message || err);
         }
+      )
+    );
 
-        if (pinsSnap && !pinsSnap.empty) {
+    // 4. Live Map Pins listener + orphaned news/emergency pin recovery
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'map_pins'), limit(200)),
+        (pinsSnap) => {
           const loadedPins = pinsSnap.docs
             .map((d) => d.data() as MapPin)
             .filter((p) => !(remoteMockDisabled && isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)));
-          if (loadedPins.length > 0) {
-            _setMapPins((prev) => {
-              const ids = new Set(loadedPins.map((p) => p.id));
-              return [...loadedPins, ...prev.filter((p) => !ids.has(p.id) && !(remoteMockDisabled && isMockRecordEntry(p, SEED_MAP_PIN_ID_SET)))];
-            });
+          latestPins = loadedPins;
 
-            // Recover orphaned news/emergency pins whose news_post doc previously failed to write
-            loadedPins.forEach((pin) => {
-              if (pin.kind !== 'news' && pin.kind !== 'emergency') return;
-              const newsId = pin.linkedEntityId || `news-from-${pin.id}`;
-              if (loadedNewsIds.has(newsId)) return;
-              loadedNewsIds.add(newsId);
-              directNewsLoaded.push({
-                id: newsId,
-                ownerUid: pin.ownerUid,
-                ownerUin: pin.ownerUin,
-                ownerName: pin.ownerName,
-                ownerAvatar: pin.ownerAvatar,
-                title: pin.title,
-                text: pin.description,
-                category: pin.category || 'Community',
-                scope: pin.scope,
-                country: pin.country,
-                city: pin.city,
-                district: pin.district,
-                lat: pin.lat,
-                lng: pin.lng,
-                isEmergency: pin.kind === 'emergency',
-                emergencyStatus: pin.emergencyStatus,
-                emergencyTarget: pin.emergencyTarget,
-                respondedByUid: pin.respondedByUid,
-                respondedByName: pin.respondedByName,
-                respondedByUin: pin.respondedByUin,
-                respondedByRole: pin.respondedByRole,
-                respondedAt: pin.respondedAt,
-                media: pin.media,
-                editLog: pin.editLog || [],
-                votesFor: [pin.ownerUid],
-                votesAgainst: [],
-                comments: [],
-                pinId: pin.id,
-                createdAt: pin.createdAt,
-                isMock: Boolean(pin.isMock),
-              });
-            });
+          const nextIds = new Set(loadedPins.map((p) => p.id));
+          const oldIds = prevRemotePinIds;
+          prevRemotePinIds = nextIds;
+
+          if (loadedPins.length > 0 || oldIds.size > 0) {
+            _setMapPins((prev) => [
+              ...loadedPins,
+              ...prev.filter(
+                (p) =>
+                  !nextIds.has(p.id) &&
+                  !oldIds.has(p.id) &&
+                  !(remoteMockDisabled && isMockRecordEntry(p, SEED_MAP_PIN_ID_SET))
+              ),
+            ]);
           }
+          syncDirectAndOrphanedNews();
+        },
+        (err) => {
+          console.warn('Realtime map pins sync unavailable:', err?.message || err);
         }
+      )
+    );
 
-        if (directNewsLoaded.length > 0) {
-          _setNewsPosts((prev) => {
-            const ids = new Set(directNewsLoaded.map((x) => x.id));
-            return [...directNewsLoaded, ...prev.filter((x) => !ids.has(x.id))];
-          });
-        }
-
-        if (usersSnap && !usersSnap.empty) {
+    // 5. Live Public Member Profiles listener
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'users_public'), where('isBlocked', '==', false), limit(100)),
+        (usersSnap) => {
           const loadedUsers = usersSnap.docs
             .map((d) => {
               const pub = d.data() as Partial<AkrmnaUser>;
@@ -1389,27 +1492,166 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               } as AkrmnaUser;
             })
             .filter((u) => !(remoteMockDisabled && isMockUserEntry(u)));
-          if (loadedUsers.length > 0) {
-            _setUsers((prev) => {
-              const combined = [...loadedUsers, ...prev];
-              const seenUids = new Set<string>();
-              const deduped = combined.filter((u) => {
-                if (remoteMockDisabled && isMockUserEntry(u)) return false;
-                if (seenUids.has(u.uid)) return false;
-                seenUids.add(u.uid);
-                return true;
-              });
-              const hasRealUin1 = deduped.some((u) => !u.isMock && u.uin === 'UIN-1');
-              return hasRealUin1 ? deduped.filter((u) => u.uid !== 'admin-1') : deduped;
+          if (loadedUsers.length === 0) return;
+          _setUsers((prev) => {
+            const loadedByUid = new Map(loadedUsers.map((u) => [u.uid, u]));
+            const mergedExisting = prev.map((existing) => {
+              const remote = loadedByUid.get(existing.uid);
+              if (!remote) return existing;
+              loadedByUid.delete(existing.uid);
+              return {
+                ...existing,
+                ...remote,
+                // Keep private hydrated fields intact if already loaded for the current user
+                pictureHistory: existing.pictureHistory?.length ? existing.pictureHistory : remote.pictureHistory,
+                savedHealthGuideIds: existing.savedHealthGuideIds?.length ? existing.savedHealthGuideIds : remote.savedHealthGuideIds,
+                enrolledCourseIds: existing.enrolledCourseIds?.length ? existing.enrolledCourseIds : remote.enrolledCourseIds,
+                earnedCertificates: existing.earnedCertificates?.length ? existing.earnedCertificates : remote.earnedCertificates,
+                notifications: existing.notifications?.length ? existing.notifications : remote.notifications,
+                masteryHours: existing.masteryHours || remote.masteryHours,
+                leadershipHours: existing.leadershipHours || remote.leadershipHours,
+              };
             });
-          }
+            const combined = [...Array.from(loadedByUid.values()), ...mergedExisting].filter(
+              (u) => !(remoteMockDisabled && isMockUserEntry(u))
+            );
+            const hasRealUin1 = combined.some((u) => !u.isMock && u.uin === 'UIN-1');
+            return hasRealUin1 ? combined.filter((u) => u.uid !== 'admin-1') : combined;
+          });
+        },
+        (err) => {
+          console.warn('Realtime members sync unavailable:', err?.message || err);
         }
-      } catch {
-        // Non-fatal during initial public boot
-      }
+      )
+    );
+
+    return () => {
+      unsubs.forEach((unsub) => {
+        try {
+          unsub();
+        } catch {
+          // ignore cleanup errors
+        }
+      });
     };
-    void loadPublicData();
   }, []);
+
+  // Real-time signed-in user ledger, notifications, bookmarks, and admin reports listeners
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    const uid = firebaseUser.uid;
+    const isFounder = firebaseUser.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL;
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'platform_records', `bookmarks-${uid}`),
+        (bmSnap) => {
+          if (!bmSnap.exists()) return;
+          const items = (bmSnap.data()?.payload as { items?: PostBookmark[] } | undefined)?.items;
+          if (Array.isArray(items)) _setBookmarks(items);
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'users_private', uid),
+        (privSnap) => {
+          if (!privSnap.exists()) return;
+          const priv = privSnap.data() as Partial<AkrmnaUser>;
+          _setUsers((prev) =>
+            prev.map((u) =>
+              u.uid !== uid
+                ? u
+                : {
+                    ...u,
+                    notifications: Array.isArray(priv.notifications) ? priv.notifications : u.notifications,
+                    balanceKaram: typeof priv.balanceKaram === 'number' ? priv.balanceKaram : u.balanceKaram,
+                    savedHealthGuideIds: Array.isArray(priv.savedHealthGuideIds) ? priv.savedHealthGuideIds : u.savedHealthGuideIds,
+                    enrolledCourseIds: Array.isArray(priv.enrolledCourseIds) ? priv.enrolledCourseIds : u.enrolledCourseIds,
+                    earnedCertificates: Array.isArray(priv.earnedCertificates) ? priv.earnedCertificates : u.earnedCertificates,
+                    pictureHistory: Array.isArray(priv.pictureHistory) ? priv.pictureHistory : u.pictureHistory,
+                  }
+            )
+          );
+        },
+        () => {}
+      )
+    );
+
+    if (isFounder) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'ledger'), limit(200)),
+          (snap) => {
+            const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+            const loaded = snap.docs
+              .map((d) => d.data() as LedgerTransaction)
+              .filter((t) => !(stripMockNow && isMockRecordEntry(t, SEED_LEDGER_ID_SET)));
+            if (loaded.length === 0) return;
+            _setLedger((prev) => {
+              const ids = new Set(loaded.map((t) => t.id));
+              return [...loaded, ...prev.filter((t) => !ids.has(t.id))];
+            });
+          },
+          () => {}
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'reports'), limit(100)),
+          (snap) => {
+            const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+            const loaded = snap.docs
+              .map((d) => d.data() as AdminReport)
+              .filter((r) => !(stripMockNow && (r.reporterUin === 'UIN-2' || SEED_RECORD_ID_SET.has(r.targetId))));
+            if (loaded.length === 0) return;
+            _setReports((prev) => {
+              const ids = new Set(loaded.map((r) => r.id));
+              return [...loaded, ...prev.filter((r) => !ids.has(r.id))];
+            });
+          },
+          () => {}
+        )
+      );
+    } else {
+      const mergeUserLedger = (docs: LedgerTransaction[]) => {
+        const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+        const filtered = docs.filter((t) => !(stripMockNow && isMockRecordEntry(t, SEED_LEDGER_ID_SET)));
+        if (filtered.length === 0) return;
+        _setLedger((prev) => {
+          const ids = new Set(filtered.map((t) => t.id));
+          return [...filtered, ...prev.filter((t) => !ids.has(t.id))];
+        });
+      };
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'ledger'), where('fromUid', '==', uid), limit(100)),
+          (snap) => mergeUserLedger(snap.docs.map((d) => d.data() as LedgerTransaction)),
+          () => {}
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'ledger'), where('toUid', '==', uid), limit(100)),
+          (snap) => mergeUserLedger(snap.docs.map((d) => d.data() as LedgerTransaction)),
+          () => {}
+        )
+      );
+    }
+
+    return () => {
+      unsubs.forEach((unsub) => {
+        try {
+          unsub();
+        } catch {
+          // ignore cleanup errors
+        }
+      });
+    };
+  }, [firebaseUser]);
 
   // Firebase Auth listener & automatic UIN profile provisioning
   useEffect(() => {
@@ -2169,6 +2411,91 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [currentUser, requireAuth, showToast]
+  );
+
+  const saveLiveVerificationPhoto = useCallback(
+    async (dataUrl: string, thumbUrl?: string): Promise<boolean> => {
+      const fb = firebaseUserRef.current;
+      if (!fb || !fb.emailVerified) {
+        setAuthPromptReason('complete live picture verification');
+        return false;
+      }
+      if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+        showToast('Please capture a real live photo using your camera.', 'error');
+        return false;
+      }
+      const latest = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const newEntry = {
+        id: `pic-${Date.now()}`,
+        imageUrl: dataUrl,
+        capturedAt: new Date().toISOString(),
+        note: `Live Camera Verification #${(latest.pictureHistory || []).length + 1}`,
+      };
+      const nextHistory = [newEntry, ...(latest.pictureHistory || [])].slice(0, 20);
+      const nextAvatar =
+        thumbUrl && thumbUrl.startsWith('data:image/') && thumbUrl.length <= 980
+          ? thumbUrl
+          : latest.avatarUrl;
+
+      const nextUser: AkrmnaUser = {
+        ...latest,
+        avatarUrl: nextAvatar,
+        pictureHistory: nextHistory,
+      };
+
+      usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? nextUser : u));
+      _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? nextUser : u)));
+      setLivePicturePromptOpen(false);
+
+      try {
+        localStorage.setItem(`akrmna_user_cache_${fb.uid}`, JSON.stringify(nextUser));
+      } catch {
+        // ignore storage quota
+      }
+
+      try {
+        const nowIso = new Date().toISOString();
+        const isFounder = fb.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL;
+        const safeUin = /^UIN-[0-9]+$/.test(nextUser.uin) ? nextUser.uin : isFounder ? 'UIN-1' : 'UIN-2';
+        await Promise.all([
+          setDoc(
+            doc(db, 'users_private', fb.uid),
+            {
+              uid: fb.uid,
+              uin: safeUin,
+              email: (fb.email || nextUser.email || '').slice(0, 200),
+              balanceKaram: Math.max(0, Number(nextUser.balanceKaram || 0)),
+              pictureHistoryCount: nextHistory.length,
+              pictureHistory: nextHistory,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          ),
+          setDoc(
+            doc(db, 'users_public', fb.uid),
+            {
+              uid: fb.uid,
+              uin: safeUin,
+              displayName: (nextUser.displayName || 'Akrmna Member').slice(0, 120),
+              avatarUrl: (nextAvatar || ASSETS.certificateSeal).slice(0, 1024),
+              country: (nextUser.country || 'Saudi Arabia').slice(0, 80),
+              city: (nextUser.city || 'Jeddah').slice(0, 80),
+              district: (nextUser.district || 'Al-Marwah').slice(0, 80),
+              nationality: (nextUser.nationality || 'Saudi Arabian').slice(0, 80),
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          ),
+        ]);
+        showToast('Live verification picture saved! Akrmna & Akrmna Bank are now unlocked.', 'success');
+        return true;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users_private/${fb.uid}`);
+        showToast('Could not save your live picture. Please try again.', 'error');
+        return false;
+      }
+    },
+    [currentUser, showToast]
   );
 
   const addOrUpdateMapPin = useCallback(
@@ -5434,14 +5761,19 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         firebaseUser,
         currentUser,
         isSignedIn,
+        hasLivePicture: isSignedIn && Array.isArray(currentUser.pictureHistory) && currentUser.pictureHistory.length > 0,
         isAdminUser,
         authPromptReason,
+        livePicturePromptOpen,
+        openLivePicturePrompt,
+        closeLivePicturePrompt,
         openAuthPrompt,
         closeAuthPrompt,
         requireAuth,
         signInWithGoogle,
         logoutUser,
         updateCurrentUser,
+        saveLiveVerificationPhoto,
         users,
         setUsers,
         profileModalUid,

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { resolveDisplayImageUrl } from './MediaBlock';
 
 interface Props {
   uid: string;
@@ -12,9 +13,14 @@ interface Props {
 
 export const UserBadge: React.FC<Props> = ({ uid, name, uin, avatarUrl, subtitle, compact = false }) => {
   const { users, openProfileModal } = useAkrmna();
+  const [imgFailed, setImgFailed] = useState(false);
   const matched = users.find((u) => u.uid === uid || (uin && u.uin === uin));
-  const resolvedAvatar = avatarUrl || matched?.avatarUrl;
+  const resolvedAvatar = resolveDisplayImageUrl(avatarUrl || matched?.avatarUrl);
   const resolvedUin = uin || matched?.uin;
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolvedAvatar]);
 
   return (
     <button
@@ -25,11 +31,12 @@ export const UserBadge: React.FC<Props> = ({ uid, name, uin, avatarUrl, subtitle
       }}
       className="inline-flex items-center gap-2 text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5A059] rounded-md"
     >
-      {resolvedAvatar ? (
+      {resolvedAvatar && !imgFailed ? (
         <img
           src={resolvedAvatar}
           alt={name}
           referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
           className={`${compact ? 'w-6 h-6' : 'w-8 h-8'} rounded-full object-cover border border-[#C5A059]/60 shrink-0`}
         />
       ) : (

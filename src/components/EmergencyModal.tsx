@@ -70,14 +70,14 @@ export const EmergencyModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-5 overflow-y-auto overscroll-contain"
       onClick={() => setEmergencyOpen(false)}
     >
       <div
-        className="w-full max-w-lg ak-surface border border-red-600 rounded-xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+        className="w-full max-w-lg ak-surface border border-red-600 rounded-xl shadow-2xl overflow-hidden my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[92dvh] flex flex-col min-w-0"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-red-700 text-white px-5 py-3.5 flex items-center justify-between shrink-0">
+        <div className="bg-red-700 text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 font-bold">
             <AlertTriangle className="w-5 h-5 animate-pulse" />
             <span>Emergency SOS & Live Map Dispatch</span>

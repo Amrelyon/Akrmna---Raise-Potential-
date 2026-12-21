@@ -70,7 +70,7 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({ open, onClose 
   return (
     <>
       <div className="fixed inset-0 z-50 bg-black/45" onClick={onClose} />
-      <aside className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-md ak-surface border-l border-[#C5A059] shadow-2xl flex flex-col">
+      <aside className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-[min(28rem,100vw)] ak-surface border-l border-[#C5A059] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <div className="p-4 border-b border-[var(--ak-border)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bookmark className="w-5 h-5 text-[#C5A059] fill-[#C5A059]" />

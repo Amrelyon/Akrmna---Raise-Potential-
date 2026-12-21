@@ -31,17 +31,18 @@ import type {
   ScheduleMeta,
 } from '../types/akrmna';
 
+import founderAvatarAsset from '../assets/images/akrmna_founder_avatar_1796983046397.jpg';
+import engineerAvatarAsset from '../assets/images/akrmna_engineer_avatar_1796983047127.jpg';
+import blueprintHardwareAsset from '../assets/images/akrmna_blueprint_hardware_1796983048977.jpg';
+import certificateSealAsset from '../assets/images/akrmna_certificate_seal_1796983054183.jpg';
+
 export type { EconomicCategoryDef };
 
-const ASSET_BASE = import.meta.env.BASE_URL.endsWith('/')
-  ? import.meta.env.BASE_URL
-  : `${import.meta.env.BASE_URL}/`;
-
 export const ASSETS = {
-  founderAvatar: `${ASSET_BASE}src/assets/images/akrmna_founder_avatar_1796983046397.jpg`,
-  engineerAvatar: `${ASSET_BASE}src/assets/images/akrmna_engineer_avatar_1796983047127.jpg`,
-  blueprintHardware: `${ASSET_BASE}src/assets/images/akrmna_blueprint_hardware_1796983048977.jpg`,
-  certificateSeal: `${ASSET_BASE}src/assets/images/akrmna_certificate_seal_1796983054183.jpg`,
+  founderAvatar: founderAvatarAsset,
+  engineerAvatar: engineerAvatarAsset,
+  blueprintHardware: blueprintHardwareAsset,
+  certificateSeal: certificateSealAsset,
 };
 
 // Default 22-Category Monthly Living Basket = 88.00 Karam/Month ($1,408 USD at 1 Karam = $16 USD)

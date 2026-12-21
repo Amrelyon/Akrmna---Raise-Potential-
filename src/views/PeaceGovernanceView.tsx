@@ -2184,8 +2184,8 @@ export const PeaceGovernanceView: React.FC = () => {
 
       {/* Peace Guide Modal */}
       {showGuideModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowGuideModal(false)}>
-          <div className="ak-gold-container rounded-2xl w-full max-w-xl p-6 space-y-4 max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain" onClick={() => setShowGuideModal(false)}>
+          <div className="ak-gold-container rounded-2xl w-full max-w-xl p-4 sm:p-6 space-y-4 my-auto max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh] overflow-y-auto overflow-x-hidden min-w-0" onClick={(e) => e.stopPropagation()}>
             <h2 className="font-cinzel font-bold text-2xl">The Peace — Participation Guide</h2>
             <ol className="list-decimal pl-5 space-y-2 text-sm">
               <li><strong>5 Hierarchical Scopes:</strong> Participate in Family, District, City, National, and Global governance levels.</li>

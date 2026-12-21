@@ -1,8 +1,10 @@
 import express from 'express';
+import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Type } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
@@ -1112,6 +1114,221 @@ app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, (req: Authed
   });
 });
 
+interface RoomPeer {
+  peerId: string;
+  displayName: string;
+  uin: string;
+  roomId: string;
+  audioEnabled: boolean;
+  videoEnabled: boolean;
+  ws: WebSocket;
+  isAlive: boolean;
+}
+
+function sanitizeShortToken(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\r\n\t\0<>]/g, '').trim().slice(0, maxLen);
+}
+
+function sendWsJson(ws: WebSocket, payload: Record<string, unknown>) {
+  if (ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      // ignore send errors on closing sockets
+    }
+  }
+}
+
+function attachRoomSignalingServer(server: http.Server) {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const rooms = new Map<string, Map<string, RoomPeer>>();
+
+  const removePeer = (peer: RoomPeer | null) => {
+    if (!peer) return;
+    const room = rooms.get(peer.roomId);
+    if (!room) return;
+    if (room.get(peer.peerId)?.ws === peer.ws) {
+      room.delete(peer.peerId);
+      room.forEach((other) => {
+        sendWsJson(other.ws, { type: 'room:peer-left', roomId: peer.roomId, peerId: peer.peerId });
+      });
+      if (room.size === 0) {
+        rooms.delete(peer.roomId);
+      }
+    }
+  };
+
+  server.on('upgrade', (request, socket, head) => {
+    try {
+      const parsed = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
+      if (parsed.pathname !== '/ws/rooms') {
+        return;
+      }
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wss.on('connection', (ws) => {
+    let activePeer: RoomPeer | null = null;
+    (ws as WebSocket & { isAlive?: boolean }).isAlive = true;
+
+    ws.on('pong', () => {
+      if (activePeer) activePeer.isAlive = true;
+      (ws as WebSocket & { isAlive?: boolean }).isAlive = true;
+    });
+
+    ws.on('message', (raw) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(raw)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const type = typeof msg.type === 'string' ? msg.type : '';
+
+      if (type === 'room:join') {
+        const roomId = sanitizeShortToken(msg.roomId, 80);
+        const peerId = sanitizeShortToken(msg.peerId, 80);
+        const displayName = sanitizeShortToken(msg.displayName, 60) || 'Member';
+        const uin = sanitizeShortToken(msg.uin, 32) || '';
+        const audioEnabled = Boolean(msg.audioEnabled);
+        const videoEnabled = Boolean(msg.videoEnabled);
+        if (!roomId || !peerId) return;
+
+        if (activePeer) {
+          removePeer(activePeer);
+          activePeer = null;
+        }
+
+        let room = rooms.get(roomId);
+        if (!room) {
+          room = new Map();
+          rooms.set(roomId, room);
+        }
+        if (room.size >= 50 && !room.has(peerId)) {
+          sendWsJson(ws, { type: 'room:error', error: 'Room has reached maximum capacity (50 participants).' });
+          return;
+        }
+
+        const existingPeers = Array.from(room.values())
+          .filter((p) => p.peerId !== peerId)
+          .map((p) => ({
+            peerId: p.peerId,
+            displayName: p.displayName,
+            uin: p.uin,
+            audioEnabled: p.audioEnabled,
+            videoEnabled: p.videoEnabled,
+          }));
+
+        const nextPeer: RoomPeer = {
+          peerId,
+          displayName,
+          uin,
+          roomId,
+          audioEnabled,
+          videoEnabled,
+          ws,
+          isAlive: true,
+        };
+        activePeer = nextPeer;
+        room.set(peerId, nextPeer);
+
+        sendWsJson(ws, { type: 'room:peers', roomId, peers: existingPeers });
+        room.forEach((other) => {
+          if (other.peerId === peerId) return;
+          sendWsJson(other.ws, {
+            type: 'room:peer-joined',
+            roomId,
+            peer: {
+              peerId: nextPeer.peerId,
+              displayName: nextPeer.displayName,
+              uin: nextPeer.uin,
+              audioEnabled: nextPeer.audioEnabled,
+              videoEnabled: nextPeer.videoEnabled,
+            },
+          });
+        });
+        return;
+      }
+
+      if (!activePeer) return;
+      const room = rooms.get(activePeer.roomId);
+      if (!room) return;
+
+      if (type === 'room:leave') {
+        removePeer(activePeer);
+        activePeer = null;
+        return;
+      }
+
+      if (type === 'room:media-state') {
+        activePeer.audioEnabled = Boolean(msg.audioEnabled);
+        activePeer.videoEnabled = Boolean(msg.videoEnabled);
+        room.forEach((other) => {
+          if (other.peerId === activePeer?.peerId) return;
+          sendWsJson(other.ws, {
+            type: 'room:peer-state',
+            roomId: activePeer?.roomId,
+            peerId: activePeer?.peerId,
+            audioEnabled: activePeer?.audioEnabled,
+            videoEnabled: activePeer?.videoEnabled,
+          });
+        });
+        return;
+      }
+
+      if (type === 'webrtc:offer' || type === 'webrtc:answer' || type === 'webrtc:ice-candidate') {
+        const targetPeerId = sanitizeShortToken(msg.targetPeerId, 80);
+        if (!targetPeerId) return;
+        const target = room.get(targetPeerId);
+        if (!target) return;
+        sendWsJson(target.ws, {
+          type,
+          roomId: activePeer.roomId,
+          fromPeerId: activePeer.peerId,
+          sdp: msg.sdp,
+          candidate: msg.candidate,
+        });
+      }
+    });
+
+    ws.on('close', () => {
+      removePeer(activePeer);
+      activePeer = null;
+    });
+
+    ws.on('error', () => {
+      removePeer(activePeer);
+      activePeer = null;
+    });
+  });
+
+  const keepaliveInterval = setInterval(() => {
+    wss.clients.forEach((client) => {
+      const c = client as WebSocket & { isAlive?: boolean };
+      if (c.isAlive === false) {
+        c.terminate();
+        return;
+      }
+      c.isAlive = false;
+      try {
+        c.ping();
+      } catch {
+        c.terminate();
+      }
+    });
+  }, 30000);
+
+  wss.on('close', () => {
+    clearInterval(keepaliveInterval);
+  });
+}
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1128,8 +1345,10 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Akrmna server running on http://0.0.0.0:${PORT}`);
+  const server = http.createServer(app);
+  attachRoomSignalingServer(server);
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Akrmna server running on http://0.0.0.0:${PORT} (WebRTC WS on /ws/rooms)`);
   });
 }
 

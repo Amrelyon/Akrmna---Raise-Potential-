@@ -9,7 +9,6 @@ import {
   Clock,
   Download,
   MapPin,
-  Mic,
   Pencil,
   Plus,
   Printer,
@@ -23,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { LiveVideoRoom } from '../components/LiveVideoRoom';
 import {
   COMPLETE_LIFE_TIERS,
   DEFAULT_WEEK_SCHEDULE,
@@ -184,7 +184,6 @@ export const ScheduleMasteryView: React.FC = () => {
   const [showChatMedia, setShowChatMedia] = useState(false);
   const [listingMedia, setListingMedia] = useState<MediaAttachment>({});
   const [showListingMedia, setShowListingMedia] = useState(false);
-  const [videoCallActive, setVideoCallActive] = useState(false);
 
   // Create room modal/form
   const [showNewRoom, setShowNewRoom] = useState(false);
@@ -618,7 +617,6 @@ export const ScheduleMasteryView: React.FC = () => {
         : currentUser.leadershipHours,
     });
     setActiveJoinedRoomId(null);
-    setVideoCallActive(false);
     setRooms((prev) =>
       prev.map((r) => {
         if (r.id !== room.id) return r;
@@ -2385,32 +2383,14 @@ export const ScheduleMasteryView: React.FC = () => {
                 {/* Online Video Call & Chat */}
                 {activeRoom.mode === 'Online' && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="rounded-xl border border-[var(--ak-border)] p-3 space-y-2">
-                      <div className="flex items-center justify-between text-xs font-semibold">
-                        <span>Live Video Room</span>
-                        <button
-                          type="button"
-                          onClick={() => setVideoCallActive((v) => !v)}
-                          className="px-2.5 py-1 rounded ak-gold-btn cursor-pointer"
-                        >
-                          {videoCallActive ? 'Leave Call' : 'Start Video / Audio'}
-                        </button>
-                      </div>
-                      <div className="h-36 rounded-lg bg-neutral-900 text-white flex flex-col items-center justify-center text-xs gap-2">
-                        {videoCallActive ? (
-                          <>
-                            <div className="flex items-center gap-3">
-                              <Video className="w-5 h-5 text-[#C5A059]" />
-                              <Mic className="w-5 h-5 text-emerald-400" />
-                            </div>
-                            <span>Connected to {activeRoom.title} Live Stream</span>
-                            <span className="opacity-70">{activeRoom.activeAttendees.length} active participant(s)</span>
-                          </>
-                        ) : (
-                          <span className="opacity-65">Click "Start Video / Audio" to join live collaboration</span>
-                        )}
-                      </div>
-                    </div>
+                    <LiveVideoRoom
+                      roomId={activeRoom.id}
+                      roomTitle={activeRoom.title}
+                      userUid={currentUser.uid}
+                      displayName={currentUser.displayName}
+                      uin={currentUser.uin}
+                      fallbackAttendeeCount={activeRoom.activeAttendees.length}
+                    />
 
                     <div className="rounded-xl border border-[var(--ak-border)] p-3 flex flex-col justify-between space-y-2">
                       <div className="flex items-center justify-between text-xs font-semibold">
@@ -2497,6 +2477,40 @@ export const ScheduleMasteryView: React.FC = () => {
                           type="text"
                           value={chatDraft}
                           onChange={(e) => setChatDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              if (!chatDraft.trim()) return;
+                              const hasMedia = chatMedia.videoUrl || chatMedia.imageUrl || chatMedia.documentUrl || chatMedia.linkUrl;
+                              const text = chatDraft.trim();
+                              const mediaPayload = hasMedia ? chatMedia : undefined;
+                              setRooms((prev) =>
+                                prev.map((r) => {
+                                  if (r.id !== activeRoom.id) return r;
+                                  const updated: GroupRoom = {
+                                    ...r,
+                                    chatMessages: [
+                                      ...r.chatMessages,
+                                      {
+                                        id: `cm-${Date.now()}`,
+                                        senderUid: currentUser.uid,
+                                        senderName: currentUser.displayName,
+                                        text,
+                                        media: mediaPayload,
+                                        editLog: [],
+                                        createdAt: new Date().toISOString(),
+                                      },
+                                    ],
+                                  };
+                                  void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.leaderUid);
+                                  return updated;
+                                })
+                              );
+                              setChatDraft('');
+                              setChatMedia({});
+                              setShowChatMedia(false);
+                            }
+                          }}
                           placeholder="Message room..."
                           className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs"
                         />
@@ -2505,6 +2519,8 @@ export const ScheduleMasteryView: React.FC = () => {
                           onClick={() => {
                             if (!chatDraft.trim()) return;
                             const hasMedia = chatMedia.videoUrl || chatMedia.imageUrl || chatMedia.documentUrl || chatMedia.linkUrl;
+                            const text = chatDraft.trim();
+                            const mediaPayload = hasMedia ? chatMedia : undefined;
                             setRooms((prev) =>
                               prev.map((r) => {
                                 if (r.id !== activeRoom.id) return r;
@@ -2516,8 +2532,8 @@ export const ScheduleMasteryView: React.FC = () => {
                                       id: `cm-${Date.now()}`,
                                       senderUid: currentUser.uid,
                                       senderName: currentUser.displayName,
-                                      text: chatDraft.trim(),
-                                      media: hasMedia ? chatMedia : undefined,
+                                      text,
+                                      media: mediaPayload,
                                       editLog: [],
                                       createdAt: new Date().toISOString(),
                                     },

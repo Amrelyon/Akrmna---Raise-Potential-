@@ -1,6 +1,55 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { ExternalLink, FileText, Video, Image as ImageIcon } from 'lucide-react';
 import type { MediaAttachment } from '../types/akrmna';
+import founderAvatarAsset from '../assets/images/akrmna_founder_avatar_1796983046397.jpg';
+import engineerAvatarAsset from '../assets/images/akrmna_engineer_avatar_1796983047127.jpg';
+import blueprintHardwareAsset from '../assets/images/akrmna_blueprint_hardware_1796983048977.jpg';
+import certificateSealAsset from '../assets/images/akrmna_certificate_seal_1796983054183.jpg';
+
+const LEGACY_ASSET_MAP: Record<string, string> = {
+  'akrmna_founder_avatar_1796983046397.jpg': founderAvatarAsset,
+  'akrmna_engineer_avatar_1796983047127.jpg': engineerAvatarAsset,
+  'akrmna_blueprint_hardware_1796983048977.jpg': blueprintHardwareAsset,
+  'akrmna_certificate_seal_1796983054183.jpg': certificateSealAsset,
+};
+
+export function resolveDisplayImageUrl(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+
+  for (const [filename, bundledUrl] of Object.entries(LEGACY_ASSET_MAP)) {
+    if (trimmed.includes(`src/assets/images/${filename}`)) {
+      return bundledUrl;
+    }
+  }
+
+  if (trimmed.startsWith('data:image/')) {
+    return trimmed;
+  }
+
+  const safe = sanitizeHttpUrl(trimmed);
+  if (!safe) return undefined;
+
+  try {
+    const parsed = new URL(safe, typeof window !== 'undefined' ? window.location.origin : 'https://localhost');
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'drive.google.com') {
+      const fileMatch = /\/file\/d\/([^/]+)/.exec(parsed.pathname);
+      if (fileMatch?.[1]) {
+        return `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileMatch[1])}&sz=w1200`;
+      }
+      const idParam = parsed.searchParams.get('id');
+      if (idParam) {
+        return `https://drive.google.com/thumbnail?id=${encodeURIComponent(idParam)}&sz=w1200`;
+      }
+    }
+  } catch {
+    return safe;
+  }
+
+  return safe;
+}
 
 export function sanitizeHttpUrl(raw?: string): string | undefined {
   if (!raw) return undefined;
@@ -52,11 +101,19 @@ export function resolveVideoEmbed(url: string): { kind: 'iframe' | 'video'; src:
 }
 
 export const MediaBlock: React.FC<{ media?: MediaAttachment; compact?: boolean }> = ({ media, compact }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const safeVideo = sanitizeHttpUrl(media?.videoUrl);
+  const safeImage = resolveDisplayImageUrl(media?.imageUrl);
+  const safeImageHref = sanitizeHttpUrl(media?.imageUrl) || safeImage;
+  const safeDoc = sanitizeHttpUrl(media?.documentUrl);
+  const safeLink = sanitizeHttpUrl(media?.linkUrl);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [safeImage]);
+
   if (!media) return null;
-  const safeVideo = sanitizeHttpUrl(media.videoUrl);
-  const safeImage = sanitizeHttpUrl(media.imageUrl);
-  const safeDoc = sanitizeHttpUrl(media.documentUrl);
-  const safeLink = sanitizeHttpUrl(media.linkUrl);
 
   const hasAny = media.text || safeImage || safeVideo || safeDoc || safeLink;
   if (!hasAny) return null;
@@ -84,20 +141,35 @@ export const MediaBlock: React.FC<{ media?: MediaAttachment; compact?: boolean }
         </div>
       )}
 
-      {safeImage && (
+      {safeImage && !imgFailed && (
         <div className="rounded-xl overflow-hidden border border-[#C5A059]/40 max-w-md bg-black/5">
-          <a href={safeImage} target="_blank" rel="noopener noreferrer" title="Open linked image">
+          <a href={safeImageHref} target="_blank" rel="noopener noreferrer" title="Open linked image">
             <img
               src={safeImage}
               alt="Linked attachment preview"
               referrerPolicy="no-referrer"
+              loading="lazy"
+              onError={() => setImgFailed(true)}
               className="w-full max-h-56 object-cover"
             />
           </a>
         </div>
       )}
 
-      {(safeVideo || safeImage || safeDoc || safeLink) && (
+      {safeImage && imgFailed && safeImageHref && (
+        <a
+          href={safeImageHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-[#C5A059]/40 bg-black/5 text-xs hover:border-[#C5A059]"
+        >
+          <ImageIcon className="w-4 h-4 text-[#C5A059] shrink-0" />
+          <span className="truncate max-w-[260px]">Preview unavailable — open image link</span>
+          <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
+        </a>
+      )}
+
+      {(safeVideo || safeImageHref || safeDoc || safeLink) && (
         <div className="flex flex-wrap items-center gap-3 text-xs">
           {safeVideo && (
             <a
