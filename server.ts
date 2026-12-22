@@ -886,6 +886,533 @@ Produce a complete, production-ready Akrmna Universal Function package following
   }
 });
 
+function sanitizeHttpUrlServer(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function isYoutubeUrl(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.replace(/^www\./, '').toLowerCase();
+    return host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be';
+  } catch {
+    return false;
+  }
+}
+
+// Server-side Gemini 4 Hydrogen Physical Engineering Build Guide Generator (Interactions API + Google Search Grounding + Patent Check)
+app.post('/api/engineering/ai-build-guide', requireFirebaseAuth, aiRateLimiter, async (req, res) => {
+  try {
+    const {
+      buildGoal = '',
+      category = '',
+      skillLevel = 'Intermediate',
+      budgetKaram,
+      preferredRegion = '',
+      existingPlatformPatents = [],
+    } = req.body as {
+      buildGoal?: string;
+      category?: string;
+      skillLevel?: string;
+      budgetKaram?: number;
+      preferredRegion?: string;
+      existingPlatformPatents?: Array<{
+        title?: string;
+        description?: string;
+        patentOwnerName?: string;
+        patentOwnerUid?: string;
+        patentOwnerUin?: string;
+        patentNumberOrRef?: string;
+        patentSummary?: string;
+      }>;
+    };
+
+    if (typeof buildGoal !== 'string' || buildGoal.trim().length < 4) {
+      res.status(400).json({ error: 'Please describe what physical project you want to build (at least 4 characters).' });
+      return;
+    }
+
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured in Settings > Secrets. Please configure GEMINI_API_KEY.',
+      });
+      return;
+    }
+
+    const safeGoal = buildGoal.trim().slice(0, 1500);
+    const safeCat = typeof category === 'string' && category.trim() ? category.trim().slice(0, 100) : 'Mechanical & Prototyping';
+    const safeSkill = typeof skillLevel === 'string' ? skillLevel.trim().slice(0, 60) : 'Intermediate';
+    const safeRegion = typeof preferredRegion === 'string' ? preferredRegion.trim().slice(0, 120) : 'Global';
+    const budgetHint =
+      typeof budgetKaram === 'number' && Number.isFinite(budgetKaram) && budgetKaram > 0
+        ? `Target maximum BOM budget: ~${Math.round(budgetKaram)} Karam (~USD equivalent).`
+        : 'Provide realistic cost-effective consumer/industrial component estimates.';
+
+    const safePlatformPatents = Array.isArray(existingPlatformPatents)
+      ? existingPlatformPatents.slice(0, 30).map((p) => ({
+          title: String(p?.title || '').slice(0, 140),
+          description: String(p?.description || '').slice(0, 260),
+          patentOwnerName: String(p?.patentOwnerName || '').slice(0, 120),
+          patentOwnerUid: p?.patentOwnerUid ? String(p.patentOwnerUid).slice(0, 128) : undefined,
+          patentOwnerUin: p?.patentOwnerUin ? String(p.patentOwnerUin).slice(0, 32) : undefined,
+          patentNumberOrRef: p?.patentNumberOrRef ? String(p.patentNumberOrRef).slice(0, 80) : undefined,
+          patentSummary: p?.patentSummary ? String(p.patentSummary).slice(0, 300) : undefined,
+        }))
+      : [];
+
+    // Step 1: Google Search grounded research for real parts, stage costs, supplier links, YouTube tutorials & active patents
+    let groundedNotes = '';
+    const groundedCitations: Array<{ url: string; title?: string }> = [];
+    try {
+      const researchInteraction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: `Research how to physically build: "${safeGoal}" (Category: ${safeCat}, Skill level: ${safeSkill}, Region: ${safeRegion}).
+${budgetHint}
+
+Break the build into 4 to 7 logical stages (e.g. Planning & Frame, Power & Electronics, Drive/Actuation, Assembly, Calibration & Safety Testing).
+For EACH stage, find:
+1. Realistic component & material costs in USD / Karam.
+2. Actual supplier shopping pages or product category URLs (e.g. McMaster-Carr, DigiKey, Mouser, SparkFun, Adafruit, Amazon, Home Depot, AliExpress, RobotShop) for the parts in that stage.
+3. The most relevant YouTube video tutorial (youtube.com/watch?v=... or youtu.be/...) covering that stage's core skill or assembly.
+
+ALSO perform a Patent & Intellectual Property Check for this exact build/mechanism:
+- Check USPTO / WIPO / EPO / Google Patents whether the core product/invention described is covered by an active, enforceable patent (and if so, identify the current patent owner/assignee and patent number), OR whether it relies on open-source/generic/expired prior art (unpatented).`,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      groundedNotes = (researchInteraction.output_text || '').slice(0, 10000);
+      for (const step of researchInteraction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  groundedCitations.push({ url: ann.url, title: ann.title });
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (searchErr) {
+      console.warn('Google Search grounding step skipped/fallback:', searchErr instanceof Error ? searchErr.message : searchErr);
+    }
+
+    const youtubeCitations = groundedCitations.filter((c) => isYoutubeUrl(c.url)).slice(0, 15);
+    const shoppingCitations = groundedCitations.filter((c) => !isYoutubeUrl(c.url)).slice(0, 20);
+
+    // Step 2: Structured JSON generation using Interactions API response_format
+    const synthesisPrompt = `Design a complete, safe, practical multi-step Physical Engineering Build Guide for:
+"${safeGoal}"
+
+Category preference: ${safeCat}
+Builder Skill Level: ${safeSkill}
+Preferred Region: ${safeRegion}
+${budgetHint}
+
+${safePlatformPatents.length > 0 ? `Existing Akrmna Platform-Registered Patents (check if this build matches any):\n${JSON.stringify(safePlatformPatents)}\n` : ''}
+${groundedNotes ? `Grounded Web Research:\n${groundedNotes}\n` : ''}
+${youtubeCitations.length ? `Verified Grounded YouTube URLs found:\n${JSON.stringify(youtubeCitations)}\n` : ''}
+${shoppingCitations.length ? `Verified Grounded Supplier/Reference URLs found:\n${JSON.stringify(shoppingCitations)}\n` : ''}
+
+Instructions:
+- Output 4 to 7 chronological stages from foundation/parts procurement through final assembly, wiring/calibration, and safety testing.
+- Include realistic numeric stage costs in both estimatedCostUsd and estimatedCostKaram (use ~1 USD = 1 Karam baseline).
+- Each step MUST include concrete measurements, tools, materials, safety warnings, 1 to 3 actionable shoppingLinks ({ label, url }) for that stage's parts/tools, and 1 most related youtubeUrl + youtubeTitle for that step.
+- Only use grounded YouTube/shopping URLs from the research above or well-known direct supplier search/product URLs (never invent fake shortened or broken URLs).
+- REQUIRED PATENT ANALYSIS (patentInfo):
+  - Determine if this product/invention is ALREADY patented (either matching one of the Akrmna platform-registered patents above OR an active external patent found in patent search), OR if it is unpatented / eligible for a new patent.
+  - Under Akrmna platform rules:
+    * If isPatented is true: specify the exact patentOwnerName (company/inventor or Akrmna creator) and patentNumberOrRef, set royaltySharePct to 20, and state in patentSummary that the patent owner holds a 20% share of project net profit.
+    * If isPatented is false: set patentOwnerName to "Your Patent (Assigned on Save & Publish)", set royaltySharePct to 20, and state in patentSummary that it is unpatented so saving/publishing registers it as your patent, giving you 20% of net profit from anyone who commercializes it.`;
+
+    const jsonInteraction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      input: synthesisPrompt,
+      system_instruction:
+        'You are the Akrmna Senior Physical & Hardware Engineering Architect and IP/Patent Analyst. Produce accurate, safety-first, step-by-step physical build guides with realistic BOM stage costs, actionable shopping links, relevant YouTube tutorial videos, and explicit patent ownership + 20% profit-share analysis.',
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            projectName: { type: 'string', description: 'Concise engineering title for the physical build.' },
+            category: { type: 'string', description: 'Physical engineering discipline category.' },
+            summary: { type: 'string', description: '2-3 sentence technical overview of the build and performance specs.' },
+            patentInfo: {
+              type: 'object',
+              properties: {
+                isPatented: { type: 'boolean' },
+                patentStatusLabel: { type: 'string' },
+                patentOwnerName: { type: 'string' },
+                patentNumberOrRef: { type: 'string' },
+                patentSummary: { type: 'string' },
+                royaltySharePct: { type: 'number' },
+              },
+              required: ['isPatented', 'patentStatusLabel', 'patentOwnerName', 'patentNumberOrRef', 'patentSummary', 'royaltySharePct'],
+            },
+            steps: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  stepNumber: { type: 'integer' },
+                  title: { type: 'string' },
+                  instructions: { type: 'string' },
+                  estimatedCostUsd: { type: 'number' },
+                  estimatedCostKaram: { type: 'number' },
+                  measurements: { type: 'string' },
+                  tools: { type: 'string' },
+                  materials: { type: 'string' },
+                  warnings: { type: 'string' },
+                  shoppingLinks: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        label: { type: 'string' },
+                        url: { type: 'string' },
+                      },
+                      required: ['label', 'url'],
+                    },
+                  },
+                  youtubeUrl: { type: 'string' },
+                  youtubeTitle: { type: 'string' },
+                },
+                required: [
+                  'stepNumber',
+                  'title',
+                  'instructions',
+                  'estimatedCostUsd',
+                  'estimatedCostKaram',
+                  'measurements',
+                  'tools',
+                  'materials',
+                  'warnings',
+                  'shoppingLinks',
+                  'youtubeUrl',
+                  'youtubeTitle',
+                ],
+              },
+            },
+          },
+          required: ['projectName', 'category', 'summary', 'patentInfo', 'steps'],
+        },
+      },
+    });
+
+    const rawText = (jsonInteraction.output_text ?? '{}').trim();
+    const parsed = JSON.parse(rawText) as {
+      projectName?: string;
+      category?: string;
+      summary?: string;
+      patentInfo?: {
+        isPatented?: boolean;
+        patentStatusLabel?: string;
+        patentOwnerName?: string;
+        patentNumberOrRef?: string;
+        patentSummary?: string;
+        royaltySharePct?: number;
+      };
+      steps?: Array<{
+        stepNumber?: number;
+        title?: string;
+        instructions?: string;
+        estimatedCostUsd?: number;
+        estimatedCostKaram?: number;
+        measurements?: string;
+        tools?: string;
+        materials?: string;
+        warnings?: string;
+        shoppingLinks?: Array<{ label?: string; url?: string }>;
+        youtubeUrl?: string;
+        youtubeTitle?: string;
+      }>;
+    };
+
+    const projectTitle = (parsed.projectName || safeGoal).trim().slice(0, 140);
+    const normalizedSteps = (parsed.steps || []).slice(0, 10).map((st, idx) => {
+      const stepTitle = (st.title || `Stage ${idx + 1}`).trim();
+      const costKaram = Math.max(0, Number((Number(st.estimatedCostKaram) || Number(st.estimatedCostUsd) || 0).toFixed(2)));
+      const costUsd = Math.max(0, Number((Number(st.estimatedCostUsd) || costKaram).toFixed(2)));
+
+      const cleanShop = (st.shoppingLinks || [])
+        .map((lnk, li) => {
+          const safeUrl = sanitizeHttpUrlServer(lnk?.url);
+          if (!safeUrl) return null;
+          return {
+            label: (lnk?.label || `Shop Stage ${idx + 1} Parts #${li + 1}`).trim().slice(0, 80),
+            url: safeUrl,
+          };
+        })
+        .filter((x): x is { label: string; url: string } => Boolean(x));
+
+      const fallbackQuery = `${st.materials || stepTitle} ${projectTitle}`.trim().slice(0, 120);
+      const finalShoppingLinks =
+        cleanShop.length > 0
+          ? cleanShop
+          : [
+              {
+                label: `Search Parts: ${(st.materials || stepTitle).slice(0, 36)}`,
+                url: `https://www.amazon.com/s?k=${encodeURIComponent(fallbackQuery)}`,
+              },
+              {
+                label: 'Compare Suppliers (Google Shopping)',
+                url: `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(fallbackQuery)}`,
+              },
+            ];
+
+      const rawYt = sanitizeHttpUrlServer(st.youtubeUrl);
+      const matchedGroundedYt = youtubeCitations[idx]?.url ? sanitizeHttpUrlServer(youtubeCitations[idx].url) : null;
+      const validYt =
+        rawYt && isYoutubeUrl(rawYt)
+          ? rawYt
+          : matchedGroundedYt && isYoutubeUrl(matchedGroundedYt)
+            ? matchedGroundedYt
+            : `https://www.youtube.com/results?search_query=${encodeURIComponent(`${projectTitle} ${stepTitle} build tutorial`)}`;
+
+      const ytTitle =
+        (st.youtubeTitle || youtubeCitations[idx]?.title || `${stepTitle} — Related YouTube Video`).trim().slice(0, 160);
+
+      return {
+        id: `aiphys-step-${Date.now()}-${idx + 1}`,
+        stepNumber: idx + 1,
+        title: stepTitle,
+        instructions: (st.instructions || '').trim(),
+        estimatedCostUsd: costUsd,
+        estimatedCostKaram: costKaram,
+        measurements: (st.measurements || '').trim(),
+        tools: (st.tools || '').trim(),
+        materials: (st.materials || '').trim(),
+        warnings: (st.warnings || '').trim(),
+        shoppingLinks: finalShoppingLinks,
+        youtubeUrl: validYt,
+        youtubeTitle: ytTitle,
+      };
+    });
+
+    const totalEstimatedCostUsd = Number(normalizedSteps.reduce((s, x) => s + x.estimatedCostUsd, 0).toFixed(2));
+    const totalEstimatedCostKaram = Number(normalizedSteps.reduce((s, x) => s + x.estimatedCostKaram, 0).toFixed(2));
+
+    const rawPatent = parsed.patentInfo || {};
+    const isPatented = Boolean(rawPatent.isPatented);
+    const matchedPlatform = safePlatformPatents.find(
+      (p) =>
+        (rawPatent.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === rawPatent.patentNumberOrRef.toLowerCase()) ||
+        (rawPatent.patentOwnerName && p.patentOwnerName && rawPatent.patentOwnerName.toLowerCase().includes(p.patentOwnerName.toLowerCase()))
+    );
+
+    const patentInfo = {
+      isPatented,
+      patentStatusLabel:
+        (rawPatent.patentStatusLabel || (isPatented ? 'Existing Patent Identified' : 'Unpatented — Eligible as Your Patent')).trim().slice(0, 120),
+      patentOwnerName:
+        (rawPatent.patentOwnerName || (isPatented ? 'Registered Patent Holder' : 'Your Patent (Assigned Upon 4 K Save & Publish)')).trim().slice(0, 140),
+      patentOwnerUid: isPatented ? matchedPlatform?.patentOwnerUid : undefined,
+      patentOwnerUin: isPatented ? matchedPlatform?.patentOwnerUin : undefined,
+      patentNumberOrRef:
+        (rawPatent.patentNumberOrRef || (isPatented ? 'VERIFIED-PATENT-REF' : 'AKRMNA-NEW-PATENT')).trim().slice(0, 80),
+      patentSummary: (
+        rawPatent.patentSummary ||
+        (isPatented
+          ? 'Active patent detected. The patent owner receives a mandatory 20% share of project net profit from any commercialization.'
+          : 'No blocking active patent detected. Saving and publishing this build guide registers it as your patent, earning you 20% of net profit from anyone who commercializes it.')
+      ).trim(),
+      royaltySharePct: 20,
+      patentSource: isPatented ? (matchedPlatform ? 'creator_claimed' : 'external') : 'unpatented',
+      checkedAt: new Date().toISOString(),
+    };
+
+    res.json({
+      guide: {
+        projectName: projectTitle,
+        category: (parsed.category || safeCat).trim(),
+        summary: (parsed.summary || '').trim(),
+        totalEstimatedCostUsd,
+        totalEstimatedCostKaram,
+        patentInfo,
+        steps: normalizedSteps,
+        groundedSourcesCount: groundedCitations.length,
+      },
+    });
+  } catch (err) {
+    console.error('AI physical build guide error:', err);
+    res.status(500).json({
+      error: getSafePublicError(err, 'Failed to generate AI Physical Engineering build guide.'),
+    });
+  }
+});
+
+// Server-side Marketplace & Commercialization Patent Checker (20% Net Profit Royalty Enforcement)
+app.post('/api/marketplace/patent-check', requireFirebaseAuth, aiRateLimiter, async (req, res) => {
+  try {
+    const {
+      title = '',
+      description = '',
+      category = '',
+      listingType = 'ProductSupply',
+      sellerName = '',
+      platformPatents = [],
+    } = req.body as {
+      title?: string;
+      description?: string;
+      category?: string;
+      listingType?: string;
+      sellerName?: string;
+      platformPatents?: Array<{
+        title?: string;
+        description?: string;
+        patentOwnerName?: string;
+        patentOwnerUid?: string;
+        patentOwnerUin?: string;
+        patentNumberOrRef?: string;
+        patentSummary?: string;
+      }>;
+    };
+
+    if (typeof title !== 'string' || title.trim().length < 2) {
+      res.status(400).json({ error: 'Provide a product or service title to check for patents.' });
+      return;
+    }
+
+    const safeTitle = title.trim().slice(0, 180);
+    const safeDesc = typeof description === 'string' ? description.trim().slice(0, 1200) : '';
+    const safeCat = typeof category === 'string' ? category.trim().slice(0, 100) : 'General';
+    const safeType = typeof listingType === 'string' ? listingType.trim().slice(0, 60) : 'ProductSupply';
+    const safePlatformPatents = Array.isArray(platformPatents)
+      ? platformPatents.slice(0, 40).map((p) => ({
+          title: String(p?.title || '').slice(0, 140),
+          description: String(p?.description || '').slice(0, 260),
+          patentOwnerName: String(p?.patentOwnerName || '').slice(0, 120),
+          patentOwnerUid: p?.patentOwnerUid ? String(p.patentOwnerUid).slice(0, 128) : undefined,
+          patentOwnerUin: p?.patentOwnerUin ? String(p.patentOwnerUin).slice(0, 32) : undefined,
+          patentNumberOrRef: p?.patentNumberOrRef ? String(p.patentNumberOrRef).slice(0, 80) : undefined,
+          patentSummary: p?.patentSummary ? String(p.patentSummary).slice(0, 300) : undefined,
+        }))
+      : [];
+
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured in Settings > Secrets. Please configure GEMINI_API_KEY.',
+      });
+      return;
+    }
+
+    let searchSummary = '';
+    try {
+      const searchInteraction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: `Perform an intellectual property and patent search for this product or service in the marketplace:
+Title: "${safeTitle}"
+Category: "${safeCat}" (${safeType})
+Description: "${safeDesc || safeTitle}"
+
+Determine whether there is an active, enforceable patent (or proprietary patented technology/method) covering this specific commercial product or service (check USPTO, WIPO, EPO, Google Patents), or whether it is generic/public-domain/unpatented.`,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+      searchSummary = (searchInteraction.output_text || '').slice(0, 6000);
+    } catch (searchErr) {
+      console.warn('Marketplace patent Google Search fallback:', searchErr instanceof Error ? searchErr.message : searchErr);
+    }
+
+    const analysisInteraction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      input: `Evaluate patent status for marketplace commercialization:
+Title: "${safeTitle}"
+Category: "${safeCat}"
+Listing Type: "${safeType}"
+Seller: "${String(sellerName || '').slice(0, 120)}"
+Description: "${safeDesc}"
+
+${safePlatformPatents.length > 0 ? `Akrmna Platform Claimed Patents (check carefully for commercialization overlap):\n${JSON.stringify(safePlatformPatents)}\n` : ''}
+${searchSummary ? `Patent Search Findings:\n${searchSummary}\n` : ''}
+
+Rules:
+- First check if this marketplace item commercializes or closely matches one of the Akrmna Platform Claimed Patents above. If yes, set isPatented=true and use that exact patentOwnerName and patentNumberOrRef.
+- Otherwise, use the patent search findings to determine if an active specific patent covers this product/service. Note that everyday commodity items (e.g., generic vegetables, simple tutoring, generic delivery) are typically unpatented (isPatented=false) unless a specific patented formulation/brand/device mechanism is named.
+- Whenever isPatented=true, royaltySharePct is 20 (20% of net profit goes to the patent owner).`,
+      system_instruction:
+        'You are the Akrmna Patent Clearing & Commercialization Auditor. Return concise, accurate patent checks so 20% of net profit can be routed to patent owners whenever patented goods or services are sold.',
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            isPatented: { type: 'boolean' },
+            patentStatusLabel: { type: 'string' },
+            patentOwnerName: { type: 'string' },
+            patentNumberOrRef: { type: 'string' },
+            patentSummary: { type: 'string' },
+            royaltySharePct: { type: 'number' },
+          },
+          required: ['isPatented', 'patentStatusLabel', 'patentOwnerName', 'patentNumberOrRef', 'patentSummary', 'royaltySharePct'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((analysisInteraction.output_text ?? '{}').trim()) as {
+      isPatented?: boolean;
+      patentStatusLabel?: string;
+      patentOwnerName?: string;
+      patentNumberOrRef?: string;
+      patentSummary?: string;
+      royaltySharePct?: number;
+    };
+
+    const isPatented = Boolean(parsed.isPatented);
+    const matchedPlatform = safePlatformPatents.find(
+      (p) =>
+        (parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()) ||
+        (parsed.patentOwnerName && p.patentOwnerName && parsed.patentOwnerName.toLowerCase().includes(p.patentOwnerName.toLowerCase()))
+    );
+
+    res.json({
+      patentInfo: {
+        isPatented,
+        patentStatusLabel: (
+          parsed.patentStatusLabel || (isPatented ? 'Patented — 20% Net Profit Royalty' : 'Patent-Free / Generic Market Item')
+        ).trim().slice(0, 120),
+        patentOwnerName: (
+          parsed.patentOwnerName || (isPatented ? 'Verified Patent Owner' : 'Public Domain / Unpatented')
+        ).trim().slice(0, 140),
+        patentOwnerUid: isPatented ? matchedPlatform?.patentOwnerUid : undefined,
+        patentOwnerUin: isPatented ? matchedPlatform?.patentOwnerUin : undefined,
+        patentNumberOrRef: (parsed.patentNumberOrRef || (isPatented ? 'PATENT-VERIFIED' : 'NONE')).trim().slice(0, 80),
+        patentSummary: (
+          parsed.patentSummary ||
+          (isPatented
+            ? 'Active patent confirmed. 20% of net profit from sales routes automatically to the patent owner.'
+            : 'No blocking active patent detected for this listing (0% patent royalty).')
+        ).trim(),
+        royaltySharePct: 20,
+        patentSource: isPatented ? (matchedPlatform ? 'creator_claimed' : 'external') : 'unpatented',
+        checkedAt: new Date().toISOString(),
+      },
+    });
+  } catch (err) {
+    console.error('Marketplace patent check error:', err);
+    res.status(500).json({
+      error: getSafePublicError(err, 'Failed to complete patent check for this marketplace listing.'),
+    });
+  }
+});
+
 // Akrmna Bank Cross-Platform Widget JS SDK endpoint
 app.get('/api/widget/sdk.js', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');

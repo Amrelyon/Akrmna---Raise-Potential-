@@ -121,7 +121,7 @@
     },
     "KaramClaim": {
       "title": "KaramClaim",
-      "description": "Immutable one-time receipt proving a user's balanceKaram increase corresponds to an authenticated recognition, P2P release/refund, engineering release, Peace Force reward, or incoming ledger transfer.",
+      "description": "Immutable one-time receipt proving a user's balanceKaram increase corresponds to an authenticated recognition, P2P release/refund, engineering release, Peace Force reward, or incoming ledger transfer (including 20% PatentRoyalty payouts).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -148,7 +148,7 @@
     },
     "PlatformRecord": {
       "title": "PlatformRecord",
-      "description": "Structured domain record for Rooms, Peace Governance, Interests, Education Nodes, Tech Guides/Functions, Health Guides, Associations, and Marketplace.",
+      "description": "Structured domain record for Rooms, Peace Governance & Candidacies, Interests, Education Nodes, Tech Guides/Functions/Patents, Health Guides, Associations, and Marketplace.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },

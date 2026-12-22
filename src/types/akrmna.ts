@@ -51,6 +51,8 @@ export interface StepGuideItem extends MediaAttachment {
   stepNumber: number;
   title: string;
   estimatedCost?: number;
+  estimatedCostUsd?: number;
+  youtubeTitle?: string;
   shoppingLinks?: (string | { label: string; url: string })[];
   measurement?: string;
   tools?: string;
@@ -151,7 +153,23 @@ export interface PeaceCandidate {
   district?: string;
   familyGroup?: string;
   votes: string[];
+  candidacyVideoUrl?: string;
+  pitchStatement?: string;
+  updatedAt?: string;
   isMock?: boolean;
+}
+
+export interface PatentAnalysis {
+  isPatented: boolean;
+  patentStatusLabel: string;
+  patentOwnerName: string;
+  patentOwnerUid?: string;
+  patentOwnerUin?: string;
+  patentNumberOrRef?: string;
+  patentSummary: string;
+  royaltySharePct: number;
+  patentSource?: 'external' | 'creator_claimed' | 'unpatented';
+  checkedAt?: string;
 }
 
 export interface ResumeTargetedJobEntry {
@@ -450,12 +468,14 @@ export interface LedgerTransaction {
     | 'EngineeringPurchase'
     | 'EngineeringEscrow'
     | 'EngineeringRelease'
+    | 'EngineeringGuideSave'
     | 'PeaceCandidacy'
     | 'ForcesFund'
     | 'ForcesReward'
     | 'NewsDonation'
     | 'DoctorConsult'
     | 'MonthlyServiceFee'
+    | 'PatentRoyalty'
     | 'P2PEscrow'
     | 'P2PRelease'
     | 'P2PRefund'
@@ -856,6 +876,7 @@ export interface PhysicalEngineeringProduct {
       }[];
     }[];
   };
+  patentInfo?: PatentAnalysis;
   unlockedByUins: string[];
   unlockedByUids?: string[];
   deliveredToUins: string[];
@@ -1025,7 +1046,7 @@ export interface AssociationProfitDistributionEntry {
   recipientUid: string;
   recipientUin: string;
   recipientName: string;
-  bucket: 'ProjectCost' | 'Investor' | 'Development' | 'StaffLeader' | 'StaffEmployee';
+  bucket: 'ProjectCost' | 'PatentRoyalty' | 'Investor' | 'Development' | 'StaffLeader' | 'StaffEmployee';
   shareLabel: string;
   amountKaram: number;
 }
@@ -1036,6 +1057,9 @@ export interface AssociationProfitDistribution {
   projectTitle?: string;
   totalIncomeAllocatedKaram: number;
   projectCostKaram: number;
+  patentRoyaltyKaram?: number;
+  patentOwnerName?: string;
+  patentOwnerUin?: string;
   investorsAllocationPct: number;
   investorsPoolKaram: number;
   developmentSustainabilityPct: number;
@@ -1139,10 +1163,12 @@ export interface MarketplaceListing {
   city: string;
   district: string;
   priceKaram: number;
+  unitCostKaram?: number;
   paymentModel: 'OneTime' | 'Installments' | 'Subscription';
   installmentCount?: number;
   choices?: MarketplaceListingChoice[];
   media?: MediaAttachment;
+  patentInfo?: PatentAnalysis;
   actingAccountType?: 'UIN' | 'BIN';
   associationId?: string;
   associationBin?: string;
@@ -1196,6 +1222,10 @@ export interface DeliveryOrder {
   providerName?: string;
   deliveryPriceKaram?: number;
   itemPriceKaram: number;
+  netProfitKaram?: number;
+  patentRoyaltyKaram?: number;
+  patentOwnerName?: string;
+  patentOwnerUin?: string;
   status: 'Ordered' | 'InTransit' | 'DeliveredConfirmed';
   createdAt: string;
   isMock?: boolean;

@@ -520,7 +520,7 @@ service cloud.firestore {
             claimId == 'claim_ledger_' + incoming().sourceId + '_' + request.auth.uid &&
             get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.fromUid != request.auth.uid &&
             get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.toUid == request.auth.uid &&
-            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription'] &&
+            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription', 'PatentRoyalty'] &&
             incoming().amountKaram >= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram - 0.02 &&
             incoming().amountKaram <= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram + 0.02
           ) ||
@@ -820,9 +820,9 @@ service cloud.firestore {
             (
               existing().domain in [
                 'news_post', 'group_room', 'interest_post', 'interest_response', 'peace_record',
-                'education_lesson', 'ai_function', 'physical_product', 'aol_device', 'aol_workflow',
-                'health_guide', 'association', 'marketplace_listing', 'logistics_provider',
-                'delivery_order', 'user_schedule', 'saved_batch'
+                'peace_candidate', 'education_lesson', 'ai_function', 'physical_product', 'aol_device',
+                'aol_workflow', 'health_guide', 'association', 'marketplace_listing',
+                'logistics_provider', 'delivery_order', 'user_schedule', 'saved_batch'
               ] && (
                 existing().ownerUid == request.auth.uid ||
                 (
@@ -890,8 +890,19 @@ service cloud.firestore {
                   )
                 ) ||
                 (
+                  existing().domain == 'peace_candidate' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
+                  incoming().payload.uid == existing().payload.uid &&
+                  incoming().payload.level == existing().payload.level &&
+                  (
+                    existing().payload.uid == request.auth.uid ||
+                    incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['votes', 'updatedAt'])
+                  )
+                ) ||
+                (
                   existing().domain != 'association' &&
                   existing().domain != 'group_room' &&
+                  existing().domain != 'peace_candidate' &&
                   existing().domain != 'user_schedule' &&
                   existing().domain != 'saved_batch' &&
                   (!('ownerUid' in existing().payload) || incoming().payload.ownerUid == existing().payload.ownerUid) &&

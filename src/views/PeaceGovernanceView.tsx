@@ -22,6 +22,7 @@ import {
   ThumbsDown,
   ThumbsUp,
   Users,
+  Video,
   XCircle,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
@@ -33,6 +34,7 @@ import type {
   AreaScope,
   MediaAttachment,
   NewsJudicialRuling,
+  PeaceCandidate,
   PeaceForceMember,
   PeaceForceRole,
   PeaceForceTask,
@@ -42,6 +44,44 @@ import type {
 } from '../types/akrmna';
 
 const PEACE_LEVELS: PeaceLevel[] = ['Global', 'National', 'City', 'District', 'Family'];
+
+const formatPeaceLevel = (lv: PeaceLevel): string => (lv === 'Family' ? 'Family (House)' : lv);
+
+const getCandidateDocId = (c: PeaceCandidate): string => {
+  const scopeRaw =
+    c.level === 'Global'
+      ? 'global'
+      : c.level === 'National'
+        ? c.country || 'national'
+        : c.level === 'City'
+          ? `${c.country || 'country'}-${c.city || 'city'}`
+          : c.level === 'District'
+            ? `${c.city || 'city'}-${c.district || 'district'}`
+            : c.familyGroup || c.district || 'house';
+  const scopeSlug = scopeRaw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || 'scope';
+  const uidSlug = c.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || 'user';
+  return `pc-${uidSlug}-${c.level}-${scopeSlug}`;
+};
+
+const matchesScopeCandidate = (
+  c: PeaceCandidate,
+  lv: PeaceLevel,
+  country: string,
+  city: string,
+  district: string,
+  familyGroup: string
+): boolean => {
+  if (c.level !== lv) return false;
+  if (lv === 'Global') return true;
+  const sameCountry = !c.country || c.country.toLowerCase() === country.toLowerCase();
+  if (lv === 'National') return sameCountry;
+  const sameCity = !c.city || c.city.toLowerCase() === city.toLowerCase();
+  if (lv === 'City') return sameCountry && sameCity;
+  const sameDistrict = !c.district || c.district.toLowerCase() === district.toLowerCase();
+  if (lv === 'District') return sameCountry && sameCity && sameDistrict;
+  const sameFamily = !c.familyGroup || c.familyGroup.toLowerCase() === familyGroup.toLowerCase();
+  return sameCountry && sameCity && sameDistrict && sameFamily;
+};
 
 const PEACE_SECTIONS: { id: 'All' | PeaceSectionType; label: string }[] = [
   { id: 'All', label: 'All Sections' },
@@ -161,6 +201,14 @@ export const PeaceGovernanceView: React.FC = () => {
   // Blocked message to admin
   const [blockedAdminMsg, setBlockedAdminMsg] = useState('');
 
+  // Candidacy registration & candidacy video update states
+  const [showCandidacyForm, setShowCandidacyForm] = useState(false);
+  const [candidacyVideoInput, setCandidacyVideoInput] = useState('');
+  const [candidacyPitchInput, setCandidacyPitchInput] = useState('');
+  const [editingVideoCandKey, setEditingVideoCandKey] = useState<string | null>(null);
+  const [editVideoUrlDraft, setEditVideoUrlDraft] = useState('');
+  const [editPitchDraft, setEditPitchDraft] = useState('');
+
   // Deep-link from News Feed (Law Reference or Peace Court escalation)
   useEffect(() => {
     if (!peaceFocusTarget) return;
@@ -199,7 +247,9 @@ export const PeaceGovernanceView: React.FC = () => {
       if (sectionFilter === 'Department' && deptFilter !== 'All' && rec.departmentCategory !== deptFilter) return false;
       if (level !== 'Global') {
         if (rec.country.toLowerCase() !== viewCountry.toLowerCase()) return false;
-        if ((level === 'City' || level === 'District') && rec.city.toLowerCase() !== viewCity.toLowerCase()) return false;
+        if ((level === 'City' || level === 'District' || level === 'Family') && rec.city.toLowerCase() !== viewCity.toLowerCase()) return false;
+        if ((level === 'District' || level === 'Family') && rec.district && rec.district.toLowerCase() !== viewDistrict.toLowerCase()) return false;
+        if (level === 'Family' && rec.familyGroup && rec.familyGroup.toLowerCase() !== viewFamily.toLowerCase()) return false;
       }
       if (globalSearch.trim()) {
         const hay = `${rec.title} ${rec.ownerName} ${rec.steps.map((s) => `${s.title} ${s.text}`).join(' ')}`.toLowerCase();
@@ -207,7 +257,7 @@ export const PeaceGovernanceView: React.FC = () => {
       }
       return true;
     });
-  }, [peaceRecords, level, sectionFilter, deptFilter, viewCountry, viewCity, globalSearch]);
+  }, [peaceRecords, level, sectionFilter, deptFilter, viewCountry, viewCity, viewDistrict, viewFamily, globalSearch]);
 
   const handleVerifyGps = () => {
     if (!navigator.geolocation) {
@@ -255,79 +305,223 @@ export const PeaceGovernanceView: React.FC = () => {
 
   const isMutedUser = Boolean(adminConfig.mutedUins?.includes(currentUser.uin));
 
-  const scopedCandidates = useMemo(() => levelCandidates.filter((c) => c.level === level), [levelCandidates, level]);
+  const scopedCandidates = useMemo(
+    () => levelCandidates.filter((c) => matchesScopeCandidate(c, level, viewCountry, viewCity, viewDistrict, viewFamily)),
+    [levelCandidates, level, viewCountry, viewCity, viewDistrict, viewFamily]
+  );
+
+  const getLeaderForScope = (
+    lv: PeaceLevel,
+    country = viewCountry,
+    city = viewCity,
+    district = viewDistrict,
+    familyGroup = viewFamily
+  ) =>
+    [...levelCandidates.filter((c) => matchesScopeCandidate(c, lv, country, city, district, familyGroup))].sort(
+      (a, b) => b.votes.length - a.votes.length
+    )[0];
+
+  const getLeaderForLevel = (lv: PeaceLevel) => getLeaderForScope(lv, viewCountry, viewCity, viewDistrict, viewFamily);
+
   const electedLeader = useMemo(
     () => [...scopedCandidates].sort((a, b) => b.votes.length - a.votes.length)[0],
     [scopedCandidates]
   );
-  const getLeaderForLevel = (lv: PeaceLevel) =>
-    [...levelCandidates.filter((c) => c.level === lv)].sort((a, b) => b.votes.length - a.votes.length)[0];
-  const isCurrentScopeLeader =
-    electedLeader?.uid === currentUser.uid || (isAdminUser && !electedLeader);
+
+  const getAuthorizedPosterInfo = (
+    targetLevel: PeaceLevel,
+    country = viewCountry,
+    city = viewCity,
+    district = viewDistrict,
+    familyGroup = viewFamily
+  ) => {
+    const coveringLevels: PeaceLevel[] =
+      targetLevel === 'Global'
+        ? ['Global']
+        : targetLevel === 'National'
+          ? ['Global', 'National']
+          : targetLevel === 'City'
+            ? ['Global', 'National', 'City']
+            : targetLevel === 'District'
+              ? ['Global', 'National', 'City', 'District']
+              : ['Global', 'National', 'City', 'District', 'Family'];
+
+    const leadersInCascade = coveringLevels
+      .map((lv) => ({
+        level: lv,
+        leader: getLeaderForScope(lv, country, city, district, familyGroup),
+      }))
+      .filter((entry): entry is { level: PeaceLevel; leader: PeaceCandidate } => Boolean(entry.leader));
+
+    const matchedEntry = leadersInCascade.find((entry) => entry.leader.uid === currentUser.uid) || null;
+
+    return {
+      canPost: Boolean(matchedEntry),
+      matchedLevel: matchedEntry?.level || null,
+      matchedRoleLabel: matchedEntry ? `${formatPeaceLevel(matchedEntry.level)} Leader` : null,
+      leadersInCascade,
+    };
+  };
+
+  const authorizedPoster = getAuthorizedPosterInfo(level, viewCountry, viewCity, viewDistrict, viewFamily);
+  const isCurrentScopeLeader = authorizedPoster.canPost;
   const isCandidate = scopedCandidates.some((c) => c.uid === currentUser.uid);
+
+  useEffect(() => {
+    if (!authorizedPoster.canPost && showCreate) {
+      setShowCreate(false);
+    }
+  }, [authorizedPoster.canPost, showCreate]);
 
   const expectedNationality = users.find((u) => u.country.toLowerCase() === viewCountry.toLowerCase())?.nationality || currentUser.nationality;
   const isSameNationality = currentUser.nationality.toLowerCase() === expectedNationality.toLowerCase();
 
-  const handleRegisterCandidacy = async () => {
+  const handleRegisterCandidacy = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!requireAuth('register leadership candidacy & video')) return;
     if (!isLocalResident) {
       showToast('You can only run for leadership inside your verified location.', 'error');
       return;
     }
     if (level !== 'Global' && level !== 'Family' && !isSameNationality) {
-      showToast(`Only ${expectedNationality} nationals can run for ${level} leadership.`, 'error');
+      showToast(`Only ${expectedNationality} nationals can run for ${formatPeaceLevel(level)} leadership.`, 'error');
       return;
     }
     if (isCandidate) {
-      showToast(`Already registered as ${level} candidate.`, 'info');
+      showToast(`Already registered as ${formatPeaceLevel(level)} candidate. You can update your candidacy video below.`, 'info');
+      setShowCandidacyForm(false);
       return;
     }
+
+    const cleanVideo = candidacyVideoInput.trim() ? sanitizeHttpUrl(candidacyVideoInput.trim()) : undefined;
+    if (candidacyVideoInput.trim() && !cleanVideo) {
+      showToast('Please enter a valid http/https URL for your candidacy video.', 'error');
+      return;
+    }
+
     const ok = await payKaram({
       toUin: 'AKRMNA-PEACE-TREASURY',
-      toName: `${level} Peace Candidacy Registry`,
+      toName: `${formatPeaceLevel(level)} Peace Candidacy Registry`,
       amountKaram: 120,
       type: 'PeaceCandidacy',
-      description: `Annual ${level} Leadership Candidacy (${currentUser.nationality})`,
-      scope: level === 'Global' ? 'Global' : level === 'National' ? 'Country' : level === 'City' ? 'City' : 'District',
+      description: `Annual ${formatPeaceLevel(level)} Leadership Candidacy (${currentUser.nationality})`,
+      scope: peaceLevelToAreaScope(level),
     });
     if (ok) {
-      setLevelCandidates((prev) => [
-        ...prev,
-        {
-          uid: currentUser.uid,
-          uin: currentUser.uin,
-          name: currentUser.displayName,
-          nationality: currentUser.nationality,
-          level,
-          country: viewCountry,
-          city: viewCity,
-          district: viewDistrict,
-          familyGroup: level === 'Family' ? viewFamily : undefined,
-          votes: [currentUser.uid],
-        },
-      ]);
+      const nowIso = new Date().toISOString();
+      const newCandidate: PeaceCandidate = {
+        uid: currentUser.uid,
+        uin: currentUser.uin,
+        name: currentUser.displayName,
+        nationality: currentUser.nationality,
+        level,
+        country: level === 'Global' ? undefined : viewCountry,
+        city: level === 'Global' || level === 'National' ? undefined : viewCity,
+        district: level === 'District' || level === 'Family' ? viewDistrict : undefined,
+        familyGroup: level === 'Family' ? viewFamily : undefined,
+        votes: [currentUser.uid],
+        candidacyVideoUrl: cleanVideo || undefined,
+        pitchStatement: candidacyPitchInput.trim() || undefined,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      setLevelCandidates((prev) => [...prev, newCandidate]);
+      await syncRecordToFirestore(
+        'peace_candidate',
+        getCandidateDocId(newCandidate),
+        `${newCandidate.name} (${formatPeaceLevel(level)})`,
+        newCandidate,
+        false,
+        currentUser.uid
+      );
+      setCandidacyVideoInput('');
+      setCandidacyPitchInput('');
+      setShowCandidacyForm(false);
+      showToast(`Registered ${formatPeaceLevel(level)} leadership candidacy${cleanVideo ? ' with candidacy video' : ''}.`, 'success');
     }
   };
 
-  const handleVoteScopeCandidate = (candUid: string) => {
+  const handleSaveCandidacyVideo = async (cand: PeaceCandidate) => {
+    if (!requireAuth('update your candidacy video')) return;
+    if (cand.uid !== currentUser.uid) {
+      showToast('Only the candidate can update their own candidacy video.', 'error');
+      return;
+    }
+    const rawUrl = editVideoUrlDraft.trim();
+    const cleanUrl = rawUrl ? sanitizeHttpUrl(rawUrl) : undefined;
+    if (rawUrl && !cleanUrl) {
+      showToast('Enter a valid http/https candidacy video link (YouTube, Vimeo, or MP4).', 'error');
+      return;
+    }
+    const updatedCand: PeaceCandidate = {
+      ...cand,
+      candidacyVideoUrl: cleanUrl || undefined,
+      pitchStatement: editPitchDraft.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    setLevelCandidates((prev) =>
+      prev.map((item) =>
+        item.uid === cand.uid &&
+        matchesScopeCandidate(item, cand.level, cand.country || viewCountry, cand.city || viewCity, cand.district || viewDistrict, cand.familyGroup || viewFamily)
+          ? updatedCand
+          : item
+      )
+    );
+    if (!updatedCand.isMock) {
+      await syncRecordToFirestore(
+        'peace_candidate',
+        getCandidateDocId(updatedCand),
+        `${updatedCand.name} (${formatPeaceLevel(updatedCand.level)})`,
+        updatedCand,
+        false,
+        updatedCand.uid
+      );
+    }
+    setEditingVideoCandKey(null);
+    showToast(cleanUrl ? 'Updated your candidacy video.' : 'Cleared candidacy video.', 'success');
+  };
+
+  const handleVoteScopeCandidate = async (candUid: string) => {
+    if (!requireAuth('vote for a group leader')) return;
     if (!isLocalResident) {
       showToast('Leadership voting requires verified residency in this level.', 'error');
       return;
     }
+    const changedRealCandidates: PeaceCandidate[] = [];
     setLevelCandidates((prev) =>
       prev.map((c) => {
-        if (c.level !== level) return c;
+        if (!matchesScopeCandidate(c, level, viewCountry, viewCity, viewDistrict, viewFamily)) return c;
         const clean = c.votes.filter((v) => v !== currentUser.uid);
-        return c.uid === candUid ? { ...c, votes: [...clean, currentUser.uid] } : { ...c, votes: clean };
+        const nextVotes = c.uid === candUid ? [...clean, currentUser.uid] : clean;
+        if (nextVotes.length === c.votes.length && nextVotes.every((v, i) => v === c.votes[i])) {
+          return c;
+        }
+        const updated = { ...c, votes: nextVotes };
+        if (!updated.isMock) changedRealCandidates.push(updated);
+        return updated;
       })
     );
-    showToast(`Recorded your 1 changeable vote for ${level} leadership.`, 'success');
+    for (const updated of changedRealCandidates) {
+      await syncRecordToFirestore(
+        'peace_candidate',
+        getCandidateDocId(updated),
+        `${updated.name} (${formatPeaceLevel(updated.level)})`,
+        updated,
+        false,
+        updated.uid
+      );
+    }
+    showToast(`Recorded your 1 changeable vote for ${formatPeaceLevel(level)} leadership.`, 'success');
   };
 
   const handleCreateRecord = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canParticipateInSection(newSection)) {
-      showToast('Participation is locked to your resident location (except Advice Book).', 'error');
+    if (!requireAuth('publish a leader post')) return;
+    if (!authorizedPoster.canPost) {
+      showToast(
+        `Only an elected leader of this ${formatPeaceLevel(level)} group (or a higher covering leader: Global / National / City / District) can post here.`,
+        'error'
+      );
       return;
     }
     if (!newTitle.trim()) return;
@@ -380,10 +574,10 @@ export const PeaceGovernanceView: React.FC = () => {
         kind: newSection === 'Court' ? 'court' : 'entity',
         category: 'Government',
         title: rec.title,
-        description: rec.steps[0]?.text || `${level} ${newSection}`,
+        description: rec.steps[0]?.text || `${formatPeaceLevel(level)} ${newSection}`,
         lat: 21.55 + (Math.random() - 0.5) * 0.05,
         lng: 39.18 + (Math.random() - 0.5) * 0.05,
-        scope: level === 'Global' ? 'Global' : level === 'National' ? 'Country' : level === 'City' ? 'City' : 'District',
+        scope: peaceLevelToAreaScope(level),
         country: viewCountry,
         city: viewCity,
         district: viewDistrict,
@@ -398,10 +592,11 @@ export const PeaceGovernanceView: React.FC = () => {
     setNewRecordMedia({});
     setTaggedUinList([]);
     setShowCreate(false);
-    showToast(`Published "${rec.title}" in The Peace (${level}).`, 'success');
+    showToast(`Published "${rec.title}" as ${authorizedPoster.matchedRoleLabel || 'Group Leader'} in ${formatPeaceLevel(level)}.`, 'success');
   };
 
   const handleVote = (rec: PeaceRecord, agree: boolean) => {
+    if (!requireAuth('vote on a leader post')) return;
     if (!canParticipateInSection(rec.sectionType)) {
       showToast('Voting is restricted to verified residents of this scope (except Advice Book).', 'error');
       return;
@@ -674,12 +869,17 @@ export const PeaceGovernanceView: React.FC = () => {
   };
 
   const handleAddComment = (recId: string) => {
+    if (!requireAuth('comment on a leader post')) return;
     const text = (commentInputs[recId] || '').trim();
     const media = commentMediaInputs[recId];
     const hasMedia = media && (media.videoUrl || media.imageUrl || media.documentUrl || media.linkUrl);
     if (!text && !hasMedia) return;
     const target = peaceRecords.find((p) => p.id === recId);
     if (!target) return;
+    if (!canParticipateInSection(target.sectionType)) {
+      showToast('Commenting on group leader posts is limited to members of this jurisdiction.', 'error');
+      return;
+    }
     const updatedRec: PeaceRecord = {
       ...target,
       comments: [
@@ -706,12 +906,17 @@ export const PeaceGovernanceView: React.FC = () => {
   };
 
   const handleAddReply = (recId: string, commentId: string) => {
+    if (!requireAuth('reply on a leader post')) return;
     const text = (replyInputs[commentId] || '').trim();
     const media = replyMediaInputs[commentId];
     const hasMedia = media && (media.videoUrl || media.imageUrl || media.documentUrl || media.linkUrl);
     if (!text && !hasMedia) return;
     const target = peaceRecords.find((p) => p.id === recId);
     if (!target) return;
+    if (!canParticipateInSection(target.sectionType)) {
+      showToast('Replying in this group is limited to members of this jurisdiction.', 'error');
+      return;
+    }
     const updatedRec: PeaceRecord = {
       ...target,
       comments: target.comments.map((cm) =>
@@ -768,19 +973,36 @@ export const PeaceGovernanceView: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => void handleRegisterCandidacy()}
+            onClick={() => {
+              if (isCandidate) {
+                const mine = scopedCandidates.find((c) => c.uid === currentUser.uid);
+                if (mine) {
+                  setEditingVideoCandKey(`${mine.uid}-${mine.level}-${mine.familyGroup || 'scope'}`);
+                  setEditVideoUrlDraft(mine.candidacyVideoUrl || '');
+                  setEditPitchDraft(mine.pitchStatement || '');
+                }
+              } else {
+                setShowCandidacyForm((s) => !s);
+              }
+            }}
             className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs font-medium flex items-center gap-1.5 cursor-pointer"
           >
-            <Award className="w-3.5 h-3.5 text-[#C5A059]" />
-            {isCandidate ? 'Candidate Active' : 'Run for Leader (120 K/yr)'}
+            <Video className="w-3.5 h-3.5 text-[#C5A059]" />
+            {isCandidate ? 'Add / Update Candidacy Video' : 'Run for Leader & Video (120 K/yr)'}
           </button>
-          <button
-            type="button"
-            onClick={() => setShowCreate((s) => !s)}
-            className="ak-gold-btn px-4 py-2 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> Submit Proposal / Advice
-          </button>
+          {authorizedPoster.canPost ? (
+            <button
+              type="button"
+              onClick={() => setShowCreate((s) => !s)}
+              className="ak-gold-btn px-4 py-2 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Submit Leader Post ({authorizedPoster.matchedRoleLabel})
+            </button>
+          ) : (
+            <span className="px-3 py-2 rounded-lg border border-[var(--ak-border)] text-xs opacity-80 inline-flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-[#C5A059]" /> Leader-Only Posting · Members Vote, Video &amp; Comment
+            </span>
+          )}
         </div>
       </div>
 
@@ -797,7 +1019,7 @@ export const PeaceGovernanceView: React.FC = () => {
                   level === lv ? 'ak-gold-btn' : 'bg-white/75 text-[#1A1610] border border-[#C5A059]/60'
                 }`}
               >
-                {lv}
+                {formatPeaceLevel(lv)}
               </button>
             ))}
           </div>
@@ -948,18 +1170,18 @@ export const PeaceGovernanceView: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* Level Leadership Election & Court Pinning */}
+          {/* Level Leadership Election, Leader Hierarchy Posting Authority & Candidacy Videos */}
           <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-bold text-sm flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#C5A059]" /> {level} Leadership Election (1 Changeable Vote)
+                  <Award className="w-4 h-4 text-[#C5A059]" /> {formatPeaceLevel(level)} Leadership Election (1 Changeable Vote)
                 </h2>
                 <p className="text-xs opacity-70">
                   {level === 'Global'
                     ? 'Open to all verified global citizens'
                     : level === 'Family'
-                      ? 'Restricted to active family members'
+                      ? 'Restricted to active family / house members'
                       : `Nationality Lock: ${expectedNationality} nationals eligible to run (${isSameNationality ? 'National' : 'Foreigner — View Only'})`}
                 </p>
               </div>
@@ -974,17 +1196,17 @@ export const PeaceGovernanceView: React.FC = () => {
                       ownerName: currentUser.displayName,
                       kind: 'court',
                       category: 'Justice',
-                      title: `${level} Peace Court (${level === 'Global' ? 'Global' : viewCity})`,
+                      title: `${formatPeaceLevel(level)} Peace Court (${level === 'Global' ? 'Global' : viewCity})`,
                       description: `Elected Peace Leader Court supervised by ${currentUser.displayName}`,
                       lat: 21.56 + (Math.random() - 0.5) * 0.04,
                       lng: 39.18 + (Math.random() - 0.5) * 0.04,
-                      scope: level === 'Global' ? 'Global' : level === 'National' ? 'Country' : level === 'City' ? 'City' : 'District',
+                      scope: peaceLevelToAreaScope(level),
                       country: viewCountry,
                       city: viewCity,
                       district: viewDistrict,
                       expiresAt: new Date(Date.now() + 365 * 86400000).toISOString(),
                       createdAt: new Date().toISOString(),
-                    }).then(() => showToast(`Pinned ${level} Peace Court to Front Map.`, 'success'))
+                    }).then(() => showToast(`Pinned ${formatPeaceLevel(level)} Peace Court to Front Map.`, 'success'))
                   }
                   className="ak-gold-btn px-3 py-1.5 rounded-lg text-xs cursor-pointer"
                 >
@@ -992,27 +1214,166 @@ export const PeaceGovernanceView: React.FC = () => {
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
+
+            {/* Posting Hierarchy Notice */}
+            <div className="p-3 rounded-xl border border-[#C5A059]/45 bg-[#C5A059]/5 text-xs space-y-1">
+              <div className="font-semibold flex flex-wrap items-center gap-2">
+                <Shield className="w-3.5 h-3.5 text-[#C5A059]" />
+                <span>
+                  Leader-Only Posting Hierarchy in {formatPeaceLevel(level)}:
+                </span>
+                {authorizedPoster.canPost ? (
+                  <span className="text-emerald-600 font-bold">
+                    Authorized ({authorizedPoster.matchedRoleLabel})
+                  </span>
+                ) : (
+                  <span className="text-amber-600 font-bold">
+                    View, Vote, Candidacy Video &amp; Comment Mode (Members cannot create group posts)
+                  </span>
+                )}
+              </div>
+              <p className="opacity-80">
+                Authorized posters for this group:{' '}
+                {authorizedPoster.leadersInCascade.length > 0
+                  ? authorizedPoster.leadersInCascade
+                      .map((entry) => `${formatPeaceLevel(entry.level)} Leader (${entry.leader.name} · ${entry.leader.uin})`)
+                      .join(' · ')
+                  : 'No leaders elected yet in this cascade.'}
+              </p>
+            </div>
+
+            {/* New Candidacy & Video Form */}
+            {showCandidacyForm && !isCandidate && (
+              <form onSubmit={handleRegisterCandidacy} className="ak-gold-container-soft rounded-xl p-3.5 space-y-2.5 text-xs">
+                <div className="font-bold flex items-center justify-between gap-2">
+                  <span>Run for {formatPeaceLevel(level)} Leader (120 Karam/yr) &amp; Attach Candidacy Video</span>
+                  <button type="button" onClick={() => setShowCandidacyForm(false)} className="underline cursor-pointer">
+                    Close
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="url"
+                    value={candidacyVideoInput}
+                    onChange={(e) => setCandidacyVideoInput(e.target.value)}
+                    placeholder="Candidacy Video URL (YouTube, Vimeo, or MP4)..."
+                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                  />
+                  <input
+                    type="text"
+                    value={candidacyPitchInput}
+                    onChange={(e) => setCandidacyPitchInput(e.target.value)}
+                    placeholder="Short leadership statement / platform (optional)..."
+                    className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setShowCandidacyForm(false)} className="px-3 py-1.5 rounded-lg border border-[#C5A059] cursor-pointer">
+                    Cancel
+                  </button>
+                  <button type="submit" className="ak-gold-btn px-3.5 py-1.5 rounded-lg font-bold cursor-pointer">
+                    Pay 120 K &amp; Register Candidacy
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-xs">
               {scopedCandidates.map((c) => {
                 const voted = c.votes.includes(currentUser.uid);
+                const isSelf = c.uid === currentUser.uid;
+                const candKey = `${c.uid}-${c.level}-${c.familyGroup || 'scope'}`;
+                const isEditingVideo = editingVideoCandKey === candKey;
+                const isGroupLeader = electedLeader?.uid === c.uid;
                 return (
-                  <div key={c.uid} className="p-2.5 rounded-xl border border-[var(--ak-border)] flex items-center justify-between gap-2">
-                    <div>
-                      <p className="font-bold">{c.name} ({c.uin})</p>
-                      <p className="opacity-70">{c.nationality} · <span className="font-mono-num">{c.votes.length} vote(s)</span></p>
+                  <div key={candKey} className="p-3 rounded-xl border border-[var(--ak-border)] space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold flex items-center gap-1.5 flex-wrap">
+                          <span>{c.name} ({c.uin})</span>
+                          {isGroupLeader && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#C5A059]/20 text-[#C5A059] text-[10px] font-bold">
+                              Elected Leader
+                            </span>
+                          )}
+                        </p>
+                        <p className="opacity-70">{c.nationality} · <span className="font-mono-num">{c.votes.length} vote(s)</span></p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleVoteScopeCandidate(c.uid)}
+                        className={`px-2.5 py-1 rounded cursor-pointer shrink-0 ${voted ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'}`}
+                      >
+                        {voted ? 'Voted' : 'Vote'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleVoteScopeCandidate(c.uid)}
-                      className={`px-2.5 py-1 rounded cursor-pointer ${voted ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'}`}
-                    >
-                      {voted ? 'Voted' : 'Vote'}
-                    </button>
+
+                    {c.pitchStatement && (
+                      <p className="text-[11px] opacity-85 italic">&ldquo;{c.pitchStatement}&rdquo;</p>
+                    )}
+
+                    {c.candidacyVideoUrl && (
+                      <MediaBlock media={{ videoUrl: c.candidacyVideoUrl }} compact />
+                    )}
+
+                    {isSelf && (
+                      <div className="pt-1 border-t border-[var(--ak-border)] space-y-2">
+                        {!isEditingVideo ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingVideoCandKey(candKey);
+                              setEditVideoUrlDraft(c.candidacyVideoUrl || '');
+                              setEditPitchDraft(c.pitchStatement || '');
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#C5A059]/10"
+                          >
+                            <Video className="w-3.5 h-3.5 text-[#C5A059]" />
+                            {c.candidacyVideoUrl ? 'Update Candidacy Video' : 'Add Candidacy Video'}
+                          </button>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <input
+                              type="url"
+                              value={editVideoUrlDraft}
+                              onChange={(e) => setEditVideoUrlDraft(e.target.value)}
+                              placeholder="Candidacy Video URL (YouTube/MP4)..."
+                              className="w-full px-2.5 py-1.5 rounded border border-[#C5A059] bg-transparent"
+                            />
+                            <input
+                              type="text"
+                              value={editPitchDraft}
+                              onChange={(e) => setEditPitchDraft(e.target.value)}
+                              placeholder="Update campaign statement (optional)..."
+                              className="w-full px-2.5 py-1.5 rounded border border-[var(--ak-border)] bg-transparent"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingVideoCandKey(null)}
+                                className="px-2 py-1 rounded border border-[var(--ak-border)] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveCandidacyVideo(c)}
+                                className="ak-gold-btn px-2.5 py-1 rounded font-bold cursor-pointer"
+                              >
+                                Save Video
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
               {scopedCandidates.length === 0 && (
-                <p className="text-xs opacity-65">No candidates registered for {level} yet. Click "Run for Leader (120 K/yr)" above.</p>
+                <p className="text-xs opacity-65 sm:col-span-2 md:col-span-3">
+                  No candidates registered for {formatPeaceLevel(level)} yet. Click &ldquo;Run for Leader &amp; Video (120 K/yr)&rdquo; above.
+                </p>
               )}
             </div>
           </div>
@@ -1146,10 +1507,17 @@ export const PeaceGovernanceView: React.FC = () => {
             </div>
           )}
 
-      {/* Create Form */}
-      {showCreate && (
+      {/* Leader-Only Create Form */}
+      {showCreate && authorizedPoster.canPost && (
         <form onSubmit={handleCreateRecord} className="ak-gold-container rounded-2xl p-5 space-y-4">
-          <h2 className="font-bold text-lg">Create Step-by-Step Proposal in {level} Peace</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold text-lg">
+              Publish Leader Post in {formatPeaceLevel(level)} Peace
+            </h2>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded bg-white/80 text-[#1A1610]">
+              Posting as {authorizedPoster.matchedRoleLabel}
+            </span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div>
               <label className="font-semibold block mb-1">Peace Section</label>
@@ -1961,7 +2329,7 @@ export const PeaceGovernanceView: React.FC = () => {
                     className="px-3 py-1.5 rounded-lg border border-[var(--ak-border)] text-xs flex items-center gap-1 cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>{rec.comments.length}</span>
+                    <span>{rec.comments.length} Comments</span>
                     {commentsOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
                 </div>
@@ -2136,33 +2504,36 @@ export const PeaceGovernanceView: React.FC = () => {
                         type="text"
                         value={commentInputs[rec.id] || ''}
                         onChange={(e) => setCommentInputs((prev) => ({ ...prev, [rec.id]: e.target.value }))}
-                        placeholder="Add constructive civic comment..."
-                        className="flex-1 px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowCommentMedia((s) => ({ ...s, [rec.id]: !s[rec.id] }))}
-                        className="px-2.5 py-2 rounded-lg border border-[var(--ak-border)] text-xs cursor-pointer"
-                      >
-                        + Media
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAddComment(rec.id)}
-                        className="ak-gold-btn px-3 py-2 rounded-lg text-xs cursor-pointer"
-                      >
-                        Post
-                      </button>
-                    </div>
-                  </div>
+                    placeholder="Add constructive member comment on this leader post..."
+                    className="flex-1 px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCommentMedia((s) => ({ ...s, [rec.id]: !s[rec.id] }))}
+                    className="px-2.5 py-2 rounded-lg border border-[var(--ak-border)] text-xs cursor-pointer"
+                  >
+                    + Media
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddComment(rec.id)}
+                    className="ak-gold-btn px-3 py-2 rounded-lg text-xs cursor-pointer"
+                  >
+                    Post
+                  </button>
                 </div>
+              </div>
+            </div>
               )}
             </div>
           );
         })}
         {filteredRecords.length === 0 && (
           <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-8 text-center text-sm opacity-70">
-            No governance records match the selected level & filter yet. Use "Submit Proposal / Advice" to initiate one.
+            No leader posts in {formatPeaceLevel(level)} match this filter yet.
+            {authorizedPoster.canPost
+              ? ' Use "Submit Leader Post" above to publish.'
+              : ' Only authorized group or higher-tier leaders can create posts here.'}
           </div>
         )}
       </div>

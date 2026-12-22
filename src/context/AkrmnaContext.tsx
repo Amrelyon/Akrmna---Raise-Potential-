@@ -346,6 +346,7 @@ const TREASURY_FEE_TYPES = new Set<LedgerTransaction['type']>([
   'CertificateUnlock',
   'RoomAdUnlock',
   'ScheduleExport',
+  'EngineeringGuideSave',
 ]);
 
 const CLAIMABLE_LEDGER_TYPES = new Set<LedgerTransaction['type']>([
@@ -357,6 +358,7 @@ const CLAIMABLE_LEDGER_TYPES = new Set<LedgerTransaction['type']>([
   'DoctorConsult',
   'NewsDonation',
   'TechSubscription',
+  'PatentRoyalty',
 ]);
 
 function toIsoDate(val: unknown): string | undefined {

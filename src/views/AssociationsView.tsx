@@ -10,6 +10,7 @@ import {
   Plus,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
+import { authFetch } from '../lib/firebase';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -31,6 +33,7 @@ import type {
   AssociationProfitDistribution,
   AssociationProfitDistributionEntry,
   MediaAttachment,
+  PatentAnalysis,
   StepGuideItem,
 } from '../types/akrmna';
 
@@ -88,6 +91,7 @@ export const AssociationsView: React.FC = () => {
     users,
     associations,
     setAssociations,
+    physicalProducts,
     payKaram,
     addOrUpdateMapPin,
     submitReport,
@@ -120,6 +124,9 @@ export const AssociationsView: React.FC = () => {
   const [distProjectCostKaram, setDistProjectCostKaram] = useState<number>(0);
   const [distInvestorsPct, setDistInvestorsPct] = useState<number>(30);
   const [distSustainabilityPct, setDistSustainabilityPct] = useState<number>(10);
+  const [distLinkedProductId, setDistLinkedProductId] = useState<string>('');
+  const [distPatentInfo, setDistPatentInfo] = useState<PatentAnalysis | null>(null);
+  const [distCheckingPatent, setDistCheckingPatent] = useState(false);
 
   // Investment & chat inputs
   const [investAmount, setInvestAmount] = useState(100);
@@ -350,6 +357,47 @@ export const AssociationsView: React.FC = () => {
     showToast(`Assigned ${role} role (${role === 'Leader' ? '2x' : '1x'} profit share weight).`, 'success');
   };
 
+  const runAssociationPatentCheck = async (targetTitle: string, targetDescription: string) => {
+    if (!selected) return;
+    setDistCheckingPatent(true);
+    try {
+      const platformPatents = physicalProducts
+        .filter((p) => p.patentInfo)
+        .map((p) => ({
+          title: p.title,
+          description: p.description,
+          patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
+          patentOwnerUid: p.patentInfo?.patentOwnerUid || p.engineerUid,
+          patentOwnerUin: p.patentInfo?.patentOwnerUin || p.engineerUin,
+          patentNumberOrRef: p.patentInfo?.patentNumberOrRef || p.id,
+          isPatented: Boolean(p.patentInfo?.isPatented),
+        }));
+      const res = await authFetch('/api/marketplace/patent-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: targetTitle,
+          description: targetDescription,
+          category: selected.entityCategory,
+          listingType: 'AssociationProject',
+          sellerUid: selected.leaderUid,
+          sellerName: selected.name,
+          platformPatents,
+        }),
+      });
+      const data = (await res.json()) as { patentInfo?: PatentAnalysis; error?: string };
+      if (!res.ok || !data.patentInfo) {
+        throw new Error(data.error || 'Patent check failed.');
+      }
+      setDistPatentInfo(data.patentInfo);
+      showToast(`Patent check complete: ${data.patentInfo.patentStatusLabel}`, 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to check patents right now.', 'error');
+    } finally {
+      setDistCheckingPatent(false);
+    }
+  };
+
   const openProfitAllocationModal = () => {
     if (!selected) return;
     const totalBinCost = selected.projects.reduce((s, p) => s + Number(p.binSpentCostKaram || 0), 0);
@@ -358,6 +406,8 @@ export const AssociationsView: React.FC = () => {
     setDistProjectCostKaram(Number(totalBinCost.toFixed(2)));
     setDistInvestorsPct(selected.projects.find((p) => p.investmentRequest)?.investmentRequest?.investorsSharePct ?? 30);
     setDistSustainabilityPct(10);
+    setDistLinkedProductId('');
+    setDistPatentInfo(null);
     setShowProfitDialog(true);
   };
 
@@ -367,6 +417,12 @@ export const AssociationsView: React.FC = () => {
         grossIncome: 0,
         projectCostRecovered: 0,
         distributableAfterCost: 0,
+        patentRoyaltyKaram: 0,
+        patentOwnerName: '',
+        patentOwnerUin: '',
+        patentOwnerUid: '',
+        isSelfOwnedPatent: false,
+        netProfitAfterPatent: 0,
         investorsPct: 0,
         investorsPool: 0,
         sustainabilityPct: 0,
@@ -382,13 +438,27 @@ export const AssociationsView: React.FC = () => {
     const projectCostRecovered = Math.min(grossIncome, Math.max(0, Number(distProjectCostKaram || 0)));
     const distributableAfterCost = Math.max(0, Number((grossIncome - projectCostRecovered).toFixed(2)));
 
+    const isSelfOwnedPatent = Boolean(
+      distPatentInfo?.isPatented &&
+        (distPatentInfo.patentOwnerUid === currentUser.uid ||
+          distPatentInfo.patentOwnerUid === selected.leaderUid ||
+          distPatentInfo.patentOwnerUid === selectedCreatorUid ||
+          (distPatentInfo.patentOwnerUin && distPatentInfo.patentOwnerUin === selected.leaderUin))
+    );
+    const hasExternalPatentRoyalty = Boolean(distPatentInfo?.isPatented && !isSelfOwnedPatent);
+    const royaltyPct = hasExternalPatentRoyalty ? Math.max(0, Math.min(100, distPatentInfo?.royaltySharePct ?? 20)) : 0;
+    const patentRoyaltyKaram = hasExternalPatentRoyalty
+      ? Number(((distributableAfterCost * royaltyPct) / 100).toFixed(2))
+      : 0;
+    const netProfitAfterPatent = Math.max(0, Number((distributableAfterCost - patentRoyaltyKaram).toFixed(2)));
+
     const investorsPct = Math.max(0, Math.min(100, Number(distInvestorsPct || 0)));
     const sustainabilityPct = Math.max(0, Math.min(100 - investorsPct, Number(distSustainabilityPct || 0)));
     const pctSumValid = Number(distInvestorsPct || 0) + Number(distSustainabilityPct || 0) <= 100;
 
-    const investorsPool = Number(((distributableAfterCost * investorsPct) / 100).toFixed(2));
-    const sustainabilityPool = Number(((distributableAfterCost * sustainabilityPct) / 100).toFixed(2));
-    const staffPool = Math.max(0, Number((distributableAfterCost - investorsPool - sustainabilityPool).toFixed(2)));
+    const investorsPool = Number(((netProfitAfterPatent * investorsPct) / 100).toFixed(2));
+    const sustainabilityPool = Number(((netProfitAfterPatent * sustainabilityPct) / 100).toFixed(2));
+    const staffPool = Math.max(0, Number((netProfitAfterPatent - investorsPool - sustainabilityPool).toFixed(2)));
 
     // 2. Investors Pool auto-calculated from recorded investments proportional to investment pool share
     const relevantProjects =
@@ -451,6 +521,12 @@ export const AssociationsView: React.FC = () => {
       grossIncome,
       projectCostRecovered,
       distributableAfterCost,
+      patentRoyaltyKaram,
+      patentOwnerName: distPatentInfo?.patentOwnerName || '',
+      patentOwnerUin: distPatentInfo?.patentOwnerUin || '',
+      patentOwnerUid: distPatentInfo?.patentOwnerUid || '',
+      isSelfOwnedPatent,
+      netProfitAfterPatent,
       investorsPct,
       investorsPool,
       sustainabilityPct,
@@ -463,12 +539,15 @@ export const AssociationsView: React.FC = () => {
     };
   }, [
     selected,
+    selectedCreatorUid,
+    currentUser.uid,
     users,
     distProjectId,
     allocatedIncomeKaram,
     distProjectCostKaram,
     distInvestorsPct,
     distSustainabilityPct,
+    distPatentInfo,
   ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDistributeProfits = async () => {
@@ -480,16 +559,39 @@ export const AssociationsView: React.FC = () => {
       showToast('Investor % + Sustainability % cannot exceed 100%.', 'error');
       return;
     }
-    const allRecipients = [
-      ...profitAllocationPreview.investorEntries,
-      ...profitAllocationPreview.staffEntries,
-    ].filter((e) => e.amountKaram > 0);
 
     const binCode = getAssociationBin(selected);
     const projTitle =
       distProjectId === 'all'
         ? undefined
         : selected.projects.find((p) => p.id === distProjectId)?.title;
+
+    const patentEntries: AssociationProfitDistributionEntry[] = [];
+    if (profitAllocationPreview.patentRoyaltyKaram > 0 && profitAllocationPreview.patentOwnerName) {
+      const royaltyUin = profitAllocationPreview.patentOwnerUin || 'AKRMNA-PATENT-ESCROW';
+      const royaltyOk = await payKaram({
+        toUin: royaltyUin,
+        toName: profitAllocationPreview.patentOwnerName,
+        amountKaram: profitAllocationPreview.patentRoyaltyKaram,
+        type: 'PatentRoyalty',
+        description: `${selected.name} (${binCode}) Patent Royalty (20% Net Profit): ${projTitle || selected.name} (${distPatentInfo?.patentNumberOrRef || 'Patent'})`,
+        scope: 'City',
+      });
+      if (!royaltyOk) return;
+      patentEntries.push({
+        recipientUid: profitAllocationPreview.patentOwnerUid || royaltyUin,
+        recipientUin: royaltyUin,
+        recipientName: profitAllocationPreview.patentOwnerName,
+        bucket: 'PatentRoyalty',
+        shareLabel: `20% Net Profit Patent Royalty (${distPatentInfo?.patentNumberOrRef || 'Verified Patent'})`,
+        amountKaram: profitAllocationPreview.patentRoyaltyKaram,
+      });
+    }
+
+    const allRecipients = [
+      ...profitAllocationPreview.investorEntries,
+      ...profitAllocationPreview.staffEntries,
+    ].filter((e) => e.amountKaram > 0);
 
     for (const entry of allRecipients) {
       if (entry.recipientUin === currentUser.uin) continue;
@@ -510,12 +612,15 @@ export const AssociationsView: React.FC = () => {
       projectTitle: projTitle,
       totalIncomeAllocatedKaram: profitAllocationPreview.grossIncome,
       projectCostKaram: profitAllocationPreview.projectCostRecovered,
+      patentRoyaltyKaram: profitAllocationPreview.patentRoyaltyKaram > 0 ? profitAllocationPreview.patentRoyaltyKaram : undefined,
+      patentOwnerName: profitAllocationPreview.patentRoyaltyKaram > 0 ? profitAllocationPreview.patentOwnerName : undefined,
+      patentOwnerUin: profitAllocationPreview.patentRoyaltyKaram > 0 ? (profitAllocationPreview.patentOwnerUin || 'AKRMNA-PATENT-ESCROW') : undefined,
       investorsAllocationPct: profitAllocationPreview.investorsPct,
       investorsPoolKaram: profitAllocationPreview.investorsPool,
       developmentSustainabilityPct: profitAllocationPreview.sustainabilityPct,
       developmentSustainabilityKaram: profitAllocationPreview.sustainabilityPool,
       staffRemainderKaram: profitAllocationPreview.staffPool,
-      entries: allRecipients,
+      entries: [...patentEntries, ...allRecipients],
       executedByUid: currentUser.uid,
       executedByName: currentUser.displayName,
       executedAt: new Date().toISOString(),
@@ -528,7 +633,9 @@ export const AssociationsView: React.FC = () => {
 
     setShowProfitDialog(false);
     showToast(
-      `Executed ${binCode} Profit Distribution (Cost ${profitAllocationPreview.projectCostRecovered} K, Investors ${profitAllocationPreview.investorsPool} K, Dev ${profitAllocationPreview.sustainabilityPool} K, Staff ${profitAllocationPreview.staffPool} K).`,
+      `Executed ${binCode} Profit Distribution (Cost ${profitAllocationPreview.projectCostRecovered} K${
+        profitAllocationPreview.patentRoyaltyKaram > 0 ? `, Patent 20% ${profitAllocationPreview.patentRoyaltyKaram} K` : ''
+      }, Investors ${profitAllocationPreview.investorsPool} K, Dev ${profitAllocationPreview.sustainabilityPool} K, Staff ${profitAllocationPreview.staffPool} K).`,
       'success'
     );
   };
@@ -2636,6 +2743,9 @@ export const AssociationsView: React.FC = () => {
                     </div>
                     <p className="opacity-85 font-mono-num">
                       1. Project BIN Cost: <strong>{dist.projectCostKaram} K</strong> ·
+                      {typeof dist.patentRoyaltyKaram === 'number' && dist.patentRoyaltyKaram > 0 && (
+                        <> Patent Royalty (20% → {dist.patentOwnerName || 'Patent Owner'}): <strong>{dist.patentRoyaltyKaram} K</strong> ·</>
+                      )}{' '}
                       2. Investors ({dist.investorsAllocationPct}%): <strong>{dist.investorsPoolKaram} K</strong> ·
                       3. Dev &amp; Sustainability ({dist.developmentSustainabilityPct}%): <strong>{dist.developmentSustainabilityKaram} K</strong> ·
                       4. Staff Remainder (2x Leaders / 1x Employees): <strong>{dist.staffRemainderKaram} K</strong>
@@ -2883,8 +2993,18 @@ export const AssociationsView: React.FC = () => {
 
               <div className="bg-white/80 text-[#1A1610] rounded-xl p-2.5 border border-[#C5A059] font-mono-num space-y-0.5">
                 <div className="flex justify-between">
-                  <span>After Project Cost:</span>
+                  <span>Net Profit (After Cost):</span>
                   <strong>{profitAllocationPreview.distributableAfterCost} K</strong>
+                </div>
+                {profitAllocationPreview.patentRoyaltyKaram > 0 && (
+                  <div className="flex justify-between text-amber-800">
+                    <span>Patent Royalty (20% → {profitAllocationPreview.patentOwnerName}):</span>
+                    <strong>-{profitAllocationPreview.patentRoyaltyKaram} K</strong>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span>Distributable After Patent:</span>
+                  <strong>{profitAllocationPreview.netProfitAfterPatent} K</strong>
                 </div>
                 <div className="flex justify-between">
                   <span>Investors ({profitAllocationPreview.investorsPct}%):</span>
@@ -2899,6 +3019,76 @@ export const AssociationsView: React.FC = () => {
                   <strong>{profitAllocationPreview.staffPool} K</strong>
                 </div>
               </div>
+            </div>
+
+            {/* Patent Commercialization Check & 20% Royalty */}
+            <div className="rounded-xl p-3 border border-[#C5A059]/60 bg-white/75 text-[#1A1610] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#9C7A35]" /> Commercialization Patent Check (20% of Net Profit)
+                </div>
+                <button
+                  type="button"
+                  disabled={distCheckingPatent}
+                  onClick={() => {
+                    const p = selected.projects.find((x) => x.id === distProjectId);
+                    void runAssociationPatentCheck(p?.title || selected.name, p?.description || selected.entityCategory);
+                  }}
+                  className="ak-gold-btn px-3 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {distCheckingPatent ? 'Checking Patents...' : 'Run Patent Check'}
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value={distLinkedProductId}
+                  onChange={(e) => {
+                    const prodId = e.target.value;
+                    setDistLinkedProductId(prodId);
+                    const found = physicalProducts.find((x) => x.id === prodId);
+                    if (found?.patentInfo) {
+                      setDistPatentInfo(found.patentInfo);
+                    } else if (found) {
+                      setDistPatentInfo({
+                        isPatented: true,
+                        patentStatusLabel: `Creator Patent (${found.engineerName})`,
+                        patentOwnerName: found.engineerName,
+                        patentOwnerUid: found.engineerUid,
+                        patentOwnerUin: found.engineerUin,
+                        patentNumberOrRef: found.id,
+                        patentSummary: `Engineering blueprint "${found.title}" commercialized through ${selected.name}.`,
+                        royaltySharePct: 20,
+                        patentSource: 'creator_claimed',
+                        checkedAt: new Date().toISOString(),
+                      });
+                    } else {
+                      setDistPatentInfo(null);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059] text-[11px]"
+                >
+                  <option value="">Link Engineering Blueprint Patent (Optional)...</option>
+                  {physicalProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} — {p.patentInfo?.patentOwnerName || p.engineerName} ({p.patentInfo?.patentOwnerUin || p.engineerUin})
+                    </option>
+                  ))}
+                </select>
+                {distPatentInfo && (
+                  <div className="px-2.5 py-1.5 rounded-lg border border-[#C5A059]/60 bg-amber-50/70 text-[11px]">
+                    <strong>{distPatentInfo.patentStatusLabel}</strong> · Owner: {distPatentInfo.patentOwnerName}
+                    {profitAllocationPreview.isSelfOwnedPatent
+                      ? ' (Owned by Association — 0% external deduction)'
+                      : distPatentInfo.isPatented
+                        ? ` (20% = ${profitAllocationPreview.patentRoyaltyKaram} K)`
+                        : ' (Unpatented — 0% deduction)'}
+                  </div>
+                )}
+              </div>
+              {distPatentInfo?.patentSummary && (
+                <p className="text-[11px] opacity-80">{distPatentInfo.patentSummary}</p>
+              )}
             </div>
 
             {!profitAllocationPreview.pctSumValid && (

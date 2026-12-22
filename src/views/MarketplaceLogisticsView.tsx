@@ -9,6 +9,8 @@ import {
   MapPin,
   Package,
   Plus,
+  ShieldAlert,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
   Trash2,
@@ -17,11 +19,12 @@ import {
   Wrench,
 } from 'lucide-react';
 import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
+import { authFetch } from '../lib/firebase';
 import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
-import type { AreaScope, Association, DeliveryOrder, LogisticsProvider, MarketplaceListing, MarketplaceListingChoice, MediaAttachment } from '../types/akrmna';
+import type { AreaScope, Association, DeliveryOrder, LogisticsProvider, MarketplaceListing, MarketplaceListingChoice, MediaAttachment, PatentAnalysis } from '../types/akrmna';
 
 type MarketTab = 'marketplace' | 'applicants' | 'logistics' | 'orders';
 
@@ -41,6 +44,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
     setDeliveryOrders,
     associations,
     setAssociations,
+    physicalProducts,
     payKaram,
     addOrUpdateMapPin,
     submitReport,
@@ -57,7 +61,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
   const [applicantsScope, setApplicantsScope] = useState<'mine' | 'all'>('all');
   const [focusedJobId, setFocusedJobId] = useState<string>('all');
 
-  // Create listing form
+  // Create listing form + patent check
   const [showCreate, setShowCreate] = useState(false);
   const [newForm, setNewForm] = useState({
     listingType: 'ServiceSupply' as MarketplaceListing['listingType'],
@@ -66,6 +70,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
     description: '',
     scope: 'City' as AreaScope,
     priceKaram: 15,
+    unitCostKaram: 5,
     paymentModel: 'OneTime' as MarketplaceListing['paymentModel'],
     actingAccountType: 'UIN' as 'UIN' | 'BIN',
     associationId: '',
@@ -76,6 +81,9 @@ export const MarketplaceLogisticsView: React.FC = () => {
   });
   const [newChoices, setNewChoices] = useState<{ id: string; label: string; quantityAvailable: number; priceDeltaKaram: number }[]>([]);
   const [newMedia, setNewMedia] = useState<MediaAttachment>({});
+  const [draftPatentInfo, setDraftPatentInfo] = useState<PatentAnalysis | null>(null);
+  const [checkingDraftPatent, setCheckingDraftPatent] = useState(false);
+  const [checkingListingId, setCheckingListingId] = useState<string | null>(null);
 
   // Unfolding Delivery Service & UIN/BIN Payment for Product/Service Purchase
   const [buyingListing, setBuyingListing] = useState<MarketplaceListing | null>(null);
@@ -139,6 +147,93 @@ export const MarketplaceLogisticsView: React.FC = () => {
     [jobListings]
   );
 
+  const getPlatformPatentsSnapshot = () => {
+    const engPatents = physicalProducts
+      .filter((p) => p.patentInfo?.isPatented)
+      .map((p) => ({
+        title: p.title,
+        description: p.description,
+        patentOwnerName: p.patentInfo!.patentOwnerName,
+        patentOwnerUid: p.patentInfo!.patentOwnerUid,
+        patentOwnerUin: p.patentInfo!.patentOwnerUin,
+        patentNumberOrRef: p.patentInfo!.patentNumberOrRef,
+        patentSummary: p.patentInfo!.patentSummary,
+      }));
+    const marketPatents = marketplaceListings
+      .filter((m) => m.patentInfo?.isPatented && m.patentInfo?.patentSource === 'creator_claimed')
+      .map((m) => ({
+        title: m.title,
+        description: m.description,
+        patentOwnerName: m.patentInfo!.patentOwnerName,
+        patentOwnerUid: m.patentInfo!.patentOwnerUid,
+        patentOwnerUin: m.patentInfo!.patentOwnerUin,
+        patentNumberOrRef: m.patentInfo!.patentNumberOrRef,
+        patentSummary: m.patentInfo!.patentSummary,
+      }));
+    return [...engPatents, ...marketPatents];
+  };
+
+  const runPatentCheckRequest = async (params: {
+    title: string;
+    description: string;
+    category: string;
+    listingType: string;
+    sellerName: string;
+  }): Promise<PatentAnalysis | null> => {
+    try {
+      const res = await authFetch('/api/marketplace/patent-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...params,
+          platformPatents: getPlatformPatentsSnapshot(),
+        }),
+      });
+      const data = (await res.json()) as { patentInfo?: PatentAnalysis; error?: string };
+      if (!res.ok || !data.patentInfo) return null;
+      return data.patentInfo;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleCheckListingPatent = async (item: MarketplaceListing) => {
+    if (!requireAuth('check patent status for a marketplace item')) return;
+    setCheckingListingId(item.id);
+    try {
+      const checked = await runPatentCheckRequest({
+        title: item.title,
+        description: item.description,
+        category: item.category,
+        listingType: item.listingType,
+        sellerName: item.ownerName,
+      });
+      if (!checked) {
+        showToast('Could not complete patent check right now.', 'error');
+        return;
+      }
+      const updated: MarketplaceListing = { ...item, patentInfo: checked };
+      setMarketplaceListings((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
+      setBuyingListing((curr) => (curr && curr.id === item.id ? updated : curr));
+      void syncRecordToFirestore(
+        'marketplace_listing',
+        updated.id,
+        updated.title,
+        updated,
+        Boolean(updated.isMock),
+        updated.ownerUid
+      );
+      showToast(
+        checked.isPatented
+          ? `Patent detected (${checked.patentOwnerName}) — 20% of net profit routes to the patent owner.`
+          : `Patent check clear: no active patent covers "${item.title}".`,
+        checked.isPatented ? 'info' : 'success'
+      );
+    } finally {
+      setCheckingListingId(null);
+    }
+  };
+
   const openBuyModal = (item: MarketplaceListing) => {
     const firstInStock = item.choices?.find((c) => c.quantityAvailable > 0) || item.choices?.[0];
     setSelectedChoiceId(firstInStock?.id || '');
@@ -146,6 +241,9 @@ export const MarketplaceLogisticsView: React.FC = () => {
     setBuyerAssociationId(purchasableAssocs[0]?.id || '');
     setBuyerProjectId('');
     setBuyingListing(item);
+    if (!item.listingType.includes('Job') && !item.patentInfo?.checkedAt) {
+      void handleCheckListingPatent(item);
+    }
   };
 
   const handleCreateListing = async (e: React.FormEvent) => {
@@ -168,6 +266,19 @@ export const MarketplaceLogisticsView: React.FC = () => {
         );
         return;
       }
+    }
+
+    let resolvedPatent = draftPatentInfo;
+    if (!isJobType && !resolvedPatent) {
+      setCheckingDraftPatent(true);
+      resolvedPatent = await runPatentCheckRequest({
+        title: newForm.title.trim(),
+        description: newForm.description.trim(),
+        category: newForm.category,
+        listingType: newForm.listingType,
+        sellerName: currentUser.displayName,
+      });
+      setCheckingDraftPatent(false);
     }
 
     const id = `mkt-${Date.now()}`;
@@ -197,9 +308,11 @@ export const MarketplaceLogisticsView: React.FC = () => {
       city: currentUser.city,
       district: currentUser.district,
       priceKaram: Number(newForm.priceKaram),
+      unitCostKaram: isJobType ? undefined : Math.max(0, Number(newForm.unitCostKaram || 0)),
       paymentModel: newForm.paymentModel,
       choices: cleanedChoices.length > 0 ? cleanedChoices : undefined,
       media: hasM ? newMedia : undefined,
+      patentInfo: !isJobType && resolvedPatent ? resolvedPatent : undefined,
       actingAccountType: newForm.actingAccountType,
       associationId: pickedAssoc?.id || undefined,
       associationBin: pickedAssoc && newForm.actingAccountType === 'BIN' ? getAssociationBin(pickedAssoc) : undefined,
@@ -252,8 +365,14 @@ export const MarketplaceLogisticsView: React.FC = () => {
     setShowCreate(false);
     setNewChoices([]);
     setNewMedia({});
+    setDraftPatentInfo(null);
     setNewForm((f) => ({ ...f, title: '', description: '' }));
-    showToast(`Published "${item.title}" to Marketplace.`, 'success');
+    showToast(
+      resolvedPatent?.isPatented
+        ? `Published "${item.title}" with Patent Check (${resolvedPatent.patentOwnerName} · 20% net profit royalty).`
+        : `Published "${item.title}" to Marketplace & verified patent status.`,
+      'success'
+    );
   };
 
   const handleConfirmOrder = async () => {
@@ -287,9 +406,23 @@ export const MarketplaceLogisticsView: React.FC = () => {
     }
 
     const itemUnitPrice = Math.max(0, buyingListing.priceKaram + (chosen?.priceDeltaKaram || 0));
+    const unitCostBasis = Math.max(0, Math.min(itemUnitPrice, Number(buyingListing.unitCostKaram || 0)));
+    const netProfitKaram = Math.max(0, Number((itemUnitPrice - unitCostBasis).toFixed(2)));
+    const patent = buyingListing.patentInfo;
+    const sellerOwnsPatent = Boolean(
+      patent?.isPatented &&
+        ((patent.patentOwnerUid && patent.patentOwnerUid === buyingListing.ownerUid) ||
+          (patent.patentOwnerUin && patent.patentOwnerUin === buyingListing.ownerUin))
+    );
+    const patentRoyaltyKaram =
+      patent?.isPatented && !sellerOwnsPatent && netProfitKaram > 0
+        ? Number((netProfitKaram * 0.2).toFixed(2))
+        : 0;
+    const sellerNetProceeds = Math.max(0, Number((itemUnitPrice - patentRoyaltyKaram).toFixed(2)));
+
     const carrier = logisticsProviders.find((l) => l.id === selectedCarrierId);
     const deliveryFee = buyingListing.listingType.includes('Product') && carrier ? carrier.priceKaram : 0;
-    const total = itemUnitPrice + deliveryFee;
+    const total = Number((itemUnitPrice + deliveryFee).toFixed(2));
 
     const sellerAssoc = buyingListing.associationId
       ? associations.find((a) => a.id === buyingListing.associationId)
@@ -300,16 +433,35 @@ export const MarketplaceLogisticsView: React.FC = () => {
         : '';
     const buyerBinLabel = buyerAssoc ? ` via ${getAssociationBin(buyerAssoc)}` : ` via ${currentUser.uin}`;
 
-    const ok = await payKaram({
-      toUin: buyingListing.ownerUin,
-      toName: buyingListing.ownerName,
-      amountKaram: itemUnitPrice,
-      type: 'MarketplaceOrder',
-      description: `Order${buyerBinLabel}: ${buyingListing.title}${sellerBinLabel}${chosen ? ` (${chosen.label})` : ''}`,
-      scope: buyingListing.scope,
-      monthlyObligationAdd: buyingListing.paymentModel === 'Subscription' ? itemUnitPrice : 0,
-    });
-    if (!ok) return;
+    if (sellerNetProceeds > 0) {
+      const ok = await payKaram({
+        toUin: buyingListing.ownerUin,
+        toName: buyingListing.ownerName,
+        amountKaram: sellerNetProceeds,
+        type: 'MarketplaceOrder',
+        description: `Order${buyerBinLabel}: ${buyingListing.title}${sellerBinLabel}${chosen ? ` (${chosen.label})` : ''}${patentRoyaltyKaram > 0 ? ` (after ${patentRoyaltyKaram} K 20% patent royalty)` : ''}`,
+        scope: buyingListing.scope,
+        monthlyObligationAdd: buyingListing.paymentModel === 'Subscription' ? itemUnitPrice : 0,
+      });
+      if (!ok) return;
+    }
+
+    if (patentRoyaltyKaram > 0 && patent) {
+      const buyerIsPatentOwner =
+        (patent.patentOwnerUid && patent.patentOwnerUid === currentUser.uid) ||
+        (patent.patentOwnerUin && patent.patentOwnerUin === currentUser.uin);
+      if (!buyerIsPatentOwner) {
+        const royaltyTargetUin = patent.patentOwnerUin || 'AKRMNA-PATENT-ESCROW';
+        await payKaram({
+          toUin: royaltyTargetUin,
+          toName: patent.patentOwnerName,
+          amountKaram: patentRoyaltyKaram,
+          type: 'PatentRoyalty',
+          description: `20% Net Profit Patent Royalty for "${buyingListing.title}" (${patent.patentNumberOrRef || 'Verified Patent'})`,
+          scope: buyingListing.scope,
+        });
+      }
+    }
 
     if (deliveryFee > 0 && carrier) {
       await payKaram({
@@ -352,7 +504,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
           let next = a;
           let changed = false;
           if (sellerAssocId && a.id === sellerAssocId) {
-            next = { ...next, totalIncomeKaram: Number((next.totalIncomeKaram + itemUnitPrice).toFixed(2)) };
+            next = { ...next, totalIncomeKaram: Number((next.totalIncomeKaram + sellerNetProceeds).toFixed(2)) };
             changed = true;
           }
           if (buyerAssocId && a.id === buyerAssocId) {
@@ -400,6 +552,10 @@ export const MarketplaceLogisticsView: React.FC = () => {
       providerName: carrier?.providerName,
       deliveryPriceKaram: deliveryFee,
       itemPriceKaram: itemUnitPrice,
+      netProfitKaram,
+      patentRoyaltyKaram: patentRoyaltyKaram > 0 ? patentRoyaltyKaram : undefined,
+      patentOwnerName: patent?.isPatented ? patent.patentOwnerName : undefined,
+      patentOwnerUin: patent?.isPatented ? (patent.patentOwnerUin || 'AKRMNA-PATENT-ESCROW') : undefined,
       status: carrier ? 'InTransit' : 'Ordered',
       createdAt: new Date().toISOString(),
     };
@@ -416,7 +572,9 @@ export const MarketplaceLogisticsView: React.FC = () => {
     setSelectedChoiceId('');
     setBuyerProjectId('');
     showToast(
-      `Order placed (${total} K${buyerAssoc ? ` under ${getAssociationBin(buyerAssoc)}` : ''}). Confirm delivery once received.`,
+      patentRoyaltyKaram > 0
+        ? `Order placed (${total} K). Routed 20% net profit royalty (${patentRoyaltyKaram} K) to patent owner ${patent?.patentOwnerName}.`
+        : `Order placed (${total} K${buyerAssoc ? ` under ${getAssociationBin(buyerAssoc)}` : ''}). Confirm delivery once received.`,
       'success'
     );
   };
@@ -612,36 +770,109 @@ export const MarketplaceLogisticsView: React.FC = () => {
                     <option value="Global">Global</option>
                   </select>
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label className="font-semibold block mb-1">Title</label>
                   <input
                     type="text"
                     required
                     value={newForm.title}
-                    onChange={(e) => setNewForm((f) => ({ ...f, title: e.target.value }))}
+                    onChange={(e) => {
+                      setNewForm((f) => ({ ...f, title: e.target.value }));
+                      setDraftPatentInfo(null);
+                    }}
                     className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
                   />
                 </div>
-                <div>
-                  <label className="font-semibold block mb-1">Price / Compensation (Karam)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step={0.5}
-                    value={newForm.priceKaram}
-                    onChange={(e) => setNewForm((f) => ({ ...f, priceKaram: Number(e.target.value) }))}
-                    className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                  />
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="font-semibold block mb-1">Price (Karam)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={newForm.priceKaram}
+                      onChange={(e) => setNewForm((f) => ({ ...f, priceKaram: Number(e.target.value) }))}
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                    />
+                  </div>
+                  {!newForm.listingType.includes('Job') && (
+                    <div>
+                      <label className="font-semibold block mb-1">Est. Unit Cost (K)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        value={newForm.unitCostKaram}
+                        onChange={(e) => setNewForm((f) => ({ ...f, unitCostKaram: Number(e.target.value) }))}
+                        className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                      />
+                    </div>
+                  )}
                 </div>
                 <div className="sm:col-span-3">
                   <label className="font-semibold block mb-1">Description</label>
                   <textarea
                     rows={2}
                     value={newForm.description}
-                    onChange={(e) => setNewForm((f) => ({ ...f, description: e.target.value }))}
+                    onChange={(e) => {
+                      setNewForm((f) => ({ ...f, description: e.target.value }));
+                      setDraftPatentInfo(null);
+                    }}
                     className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
                   />
                 </div>
+
+                {!newForm.listingType.includes('Job') && (
+                  <div className="sm:col-span-3 rounded-xl border border-[#C5A059] bg-white/85 text-[#1A1610] p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold flex items-center gap-1.5">
+                          <ShieldCheck className="w-4 h-4 text-[#9C7A35]" /> Mandatory Market Patent Check (20% Net Profit Royalty)
+                        </span>
+                        <p className="opacity-75 mt-0.5">
+                          Every product or service is checked against USPTO/WIPO &amp; Akrmna Patents. Est. Net Profit:{' '}
+                          <strong className="font-mono-num">
+                            {Math.max(0, Number(newForm.priceKaram || 0) - Number(newForm.unitCostKaram || 0)).toFixed(2)} K
+                          </strong>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={checkingDraftPatent || !newForm.title.trim()}
+                        onClick={async () => {
+                          if (!requireAuth('check patent status')) return;
+                          setCheckingDraftPatent(true);
+                          const res = await runPatentCheckRequest({
+                            title: newForm.title.trim(),
+                            description: newForm.description.trim(),
+                            category: newForm.category,
+                            listingType: newForm.listingType,
+                            sellerName: currentUser.displayName,
+                          });
+                          setCheckingDraftPatent(false);
+                          if (res) setDraftPatentInfo(res);
+                          else showToast('Could not check patent status right now.', 'error');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {checkingDraftPatent ? 'Checking Patent...' : 'Run Patent Check Now'}
+                      </button>
+                    </div>
+                    {draftPatentInfo && (
+                      <div
+                        className={`p-2.5 rounded-lg border text-[11px] space-y-1 ${
+                          draftPatentInfo.isPatented ? 'bg-amber-50 border-amber-400' : 'bg-emerald-50 border-emerald-400'
+                        }`}
+                      >
+                        <p className="font-bold">
+                          {draftPatentInfo.patentStatusLabel} — Owner: {draftPatentInfo.patentOwnerName}
+                          {draftPatentInfo.patentNumberOrRef ? ` (${draftPatentInfo.patentNumberOrRef})` : ''}
+                        </p>
+                        <p>{draftPatentInfo.patentSummary}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {/* Acting Account Linking: Personal UIN vs Authorized Association BIN */}
                 <div className="sm:col-span-3 rounded-xl border border-[#C5A059] bg-white/80 text-[#1A1610] p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -843,8 +1074,12 @@ export const MarketplaceLogisticsView: React.FC = () => {
                   <button type="button" onClick={() => setShowCreate(false)} className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer">
                     Cancel
                   </button>
-                  <button type="submit" className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">
-                    Publish Listing
+                  <button
+                    type="submit"
+                    disabled={checkingDraftPatent}
+                    className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer disabled:opacity-60"
+                  >
+                    {checkingDraftPatent ? 'Checking Patent & Publishing...' : 'Publish Listing'}
                   </button>
                 </div>
               </div>
@@ -922,8 +1157,57 @@ export const MarketplaceLogisticsView: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <p className="text-xs opacity-65">{item.category} · {item.city}, {item.country} · {item.dealsCount} deals</p>
+                    <p className="text-xs opacity-65">
+                      {item.category} · {item.city}, {item.country} · {item.dealsCount} deals
+                      {typeof item.unitCostKaram === 'number' && !isJob
+                        ? ` · Est. Net Profit: ${Math.max(0, item.priceKaram - item.unitCostKaram).toFixed(2)} K`
+                        : ''}
+                    </p>
                     <p className="text-sm opacity-90 leading-relaxed">{item.description}</p>
+
+                    {!isJob && (
+                      <div className="rounded-xl border border-[#C5A059]/50 bg-[#C5A059]/10 p-2.5 text-[11px] space-y-1">
+                        {item.patentInfo ? (
+                          <>
+                            <div className="flex items-center justify-between gap-2 font-bold">
+                              <span className="inline-flex items-center gap-1 text-[#9C7A35]">
+                                {item.patentInfo.isPatented ? (
+                                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                                ) : (
+                                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                                )}
+                                {item.patentInfo.patentStatusLabel}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={checkingListingId === item.id}
+                                onClick={() => void handleCheckListingPatent(item)}
+                                className="underline text-[10px] opacity-80 cursor-pointer"
+                              >
+                                {checkingListingId === item.id ? 'Checking...' : 'Re-check'}
+                              </button>
+                            </div>
+                            <p className="opacity-85">
+                              <strong>Owner:</strong> {item.patentInfo.patentOwnerName}
+                              {item.patentInfo.isPatented ? ' · 20% of net profit routes to patent owner' : ''}
+                            </p>
+                          </>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="opacity-80">Patent check pending (20% net profit rule applies if patented).</span>
+                            <button
+                              type="button"
+                              disabled={checkingListingId === item.id}
+                              onClick={() => void handleCheckListingPatent(item)}
+                              className="px-2 py-0.5 rounded border border-[#C5A059] font-semibold cursor-pointer"
+                            >
+                              {checkingListingId === item.id ? 'Checking...' : 'Check Patent'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <MediaBlock media={item.media} />
 
                     {item.choices && item.choices.length > 0 && (
@@ -1504,6 +1788,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
                     Seller: {ord.sellerAssociationBin ? `${ord.sellerAssociationBin} (${ord.sellerUin})` : ord.sellerUin}
                     {ord.choiceLabel ? ` · Choice: ${ord.choiceLabel}` : ''}
                     {` · Item: ${ord.itemPriceKaram} K`}
+                    {ord.patentRoyaltyKaram ? ` · Patent Royalty (20% Net Profit): ${ord.patentRoyaltyKaram} K → ${ord.patentOwnerName || ord.patentOwnerUin}` : ''}
                     {ord.providerName ? ` · Carrier: ${ord.providerName} (+${ord.deliveryPriceKaram} K)` : ''}
                   </p>
                 </div>
@@ -1587,6 +1872,57 @@ export const MarketplaceLogisticsView: React.FC = () => {
                 <span> · Credited to Seller BIN: <strong className="font-mono-num">{buyingListing.associationBin}</strong></span>
               )}
             </p>
+
+            {/* Patent Verification & 20% Net Profit Royalty Breakdown */}
+            {(() => {
+              const costBasis = Math.max(0, Math.min(unitPrice, Number(buyingListing.unitCostKaram || 0)));
+              const estNetProfit = Math.max(0, Number((unitPrice - costBasis).toFixed(2)));
+              const pInfo = buyingListing.patentInfo;
+              const sellerOwns = Boolean(
+                pInfo?.isPatented &&
+                  ((pInfo.patentOwnerUid && pInfo.patentOwnerUid === buyingListing.ownerUid) ||
+                    (pInfo.patentOwnerUin && pInfo.patentOwnerUin === buyingListing.ownerUin))
+              );
+              const royaltyAmount =
+                pInfo?.isPatented && !sellerOwns && estNetProfit > 0 ? Number((estNetProfit * 0.2).toFixed(2)) : 0;
+              return (
+                <div className="bg-white/85 p-3 rounded-xl border border-[#C5A059] space-y-1.5 text-[#1A1610] text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold uppercase tracking-wider text-[11px] text-[#9C7A35] flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5" /> Market Patent &amp; 20% Net Profit Check
+                    </span>
+                    <button
+                      type="button"
+                      disabled={checkingListingId === buyingListing.id}
+                      onClick={() => void handleCheckListingPatent(buyingListing)}
+                      className="underline font-semibold text-[#9C7A35] cursor-pointer"
+                    >
+                      {checkingListingId === buyingListing.id ? 'Checking...' : pInfo ? 'Re-verify' : 'Verify Now'}
+                    </button>
+                  </div>
+                  {pInfo ? (
+                    <>
+                      <p>
+                        <strong>Status:</strong> {pInfo.patentStatusLabel} · <strong>Owner:</strong> {pInfo.patentOwnerName}
+                        {pInfo.patentNumberOrRef ? ` (${pInfo.patentNumberOrRef})` : ''}
+                      </p>
+                      <p className="font-mono-num">
+                        Est. Net Profit: <strong>{estNetProfit} K</strong> (Price {unitPrice} K − Cost {costBasis} K)
+                        {royaltyAmount > 0 ? (
+                          <> · <strong>20% Patent Royalty: {royaltyAmount} K → {pInfo.patentOwnerName}</strong></>
+                        ) : pInfo.isPatented && sellerOwns ? (
+                          <> · Seller is Patent Owner (retains 20% share)</>
+                        ) : (
+                          <> · 0 K Patent Royalty</>
+                        )}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="opacity-75">Checking patent registry...</p>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Buyer UIN vs Authorized Association BIN Account Selector */}
             <div className="bg-white/80 p-3 rounded-xl border border-[#C5A059] space-y-2 text-[#1A1610] text-xs">
