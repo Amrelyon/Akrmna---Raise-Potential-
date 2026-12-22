@@ -605,62 +605,78 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
   bank: {
     id: 'bank',
     tabLabel: 'Bank & Pay',
-    sectionTitle: 'Akrmna Bank, 22-Category Economy & Akrmna Pay',
-    subtitle: 'Balance & 50% safety ceiling, P2P Karam ⇄ Fiat Escrow, Printed Karam vouchers, UIN/PID/PN/TID checkout, subscriptions, and embeddable widgets.',
+    sectionTitle: 'Akrmna Bank, Karam Generation & Akrmna Pay',
+    subtitle: 'How Karam is generated (Proof-of-Service equation, 1–10 scales, 24h anti-cheat escrow & claim), 22-category basket, P2P Escrow, Printed Karam, and UIN/PID/PN/TID checkout.',
     overview:
-      'Akrmna Bank anchors the entire Karam currency system. By default, 1 Karam equals $16 USD and the monthly living basket spans 22 essential categories totaling 88 Karam/month. Beyond personal balances, P2P Karam ⇄ Fiat trading, and Wealth Successor inheritance rules, Akrmna Bank hosts the full Akrmna Pay ecosystem (Options 1–6) and both embeddable widgets.',
+      'Akrmna Bank anchors the entire Karam currency system. Unlike fiat money printed by central banks, new Karam is only generated through verified human service using the Proof-of-Service Equation: Karam = Work Hours (capped at 12h/day) × Appreciation Score (1–10) ÷ Matched Availability Score (1–10). By default, 1 Karam equals $16 USD and the monthly living basket spans 22 essential categories totaling 88 Karam/month (matching 4h × 5 ÷ 5 = 4 K/day across 22 workdays). Beyond minting and claiming earned Karam, Akrmna Bank hosts P2P Karam ⇄ Fiat trading, Wealth Successors, Akrmna Pay (Options 1–6), and both embeddable widgets.',
     audienceAndAccess:
-      'Guests can inspect the 22-Category Living Basket, exchange rates, and widget integration guides. Signed-in members manage spendable vs. unverified balances, trade on the P2P Escrow market, register PIDs/PNs, pay via Options 1–5, issue/redeem Option 6 Printed Karam, and configure Wealth Successors.',
-    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+      'Guests can inspect the Proof-of-Service equation, 22-Category Living Basket, exchange rates, and widget integration guides. Signed-in members submit service logs, confirm tagged verifications, claim cleared Karam after 24h escrow, trade on P2P Escrow, register PIDs/PNs, pay via Options 1–5, issue/redeem Option 6 Printed Karam, and configure Wealth Successors.',
+    defaultGuideUpdatedAt: '2026-12-22T03:22:00.000Z',
     keyHighlights: [
       {
-        label: 'UIN · PID · PN · TID Architecture',
-        detail: 'UIN identifies your user account; PID identifies an external platform under an owner UIN; PN identifies each product under a PID + Receiver UIN; TID uniquely identifies every transaction.',
+        label: 'How Karam Is Generated (Proof-of-Service Equation)',
+        detail: 'Karam = Verified Work Hours (≤12h/day) × Appreciation (1–10) ÷ Matched Availability (1–10). Scarcity rewards higher output when fewer providers exist locally (Availability 1–4) and lowers output when widely supplied (Availability 5–10).',
       },
       {
-        label: 'Akrmna Pay Options 1–5',
-        detail: 'Option 1: Product & Inventory Checkout · Option 2: Multi-Receiver Split Checkout · Option 3: Recurring Subscriptions (cancel anytime before next cycle) · Option 4: Direct P2P with purpose · Option 5: Community Service open PID with Receiver Delivery Submission, Sender Confirmation, and post-confirmation-only Refund Examination.',
+        label: '4-Stage Minting Lifecycle (Unverified → Authenticated → 24h Escrow → Claimed)',
+        detail: 'Submitted service logs enter Unverified Karam (non-spendable). Independent tagged verifiers must confirm (self-confirmation is blocked), followed by a 24-hour anti-cheat escrow hold before you click Claim Verified Karam to credit your Spendable Balance.',
       },
       {
-        label: 'Option 6: Self-Printing Karam',
-        detail: 'Convert part of your spendable Karam balance into a cryptographic single-use reference voucher (stored strictly as a SHA-256 hash in Firestore) redeemable once by any verified UIN—including yourself.',
+        label: 'Peace Force Rewards & 100 K Locked Trial Credit',
+        detail: 'Verified Peace Force civic missions issue task Karam rewards directly via claim receipts. New Google sign-ins also start with 100 non-transferable Trial Karam (usable only for platform fees like saving AI Build Guides) until an Admin graduates your account.',
       },
       {
-        label: 'Dual Embeddable Widgets & 50% Safety Ceiling',
-        detail: 'Embed both the main PID Checkout Widget and per-product PN Widgets on external sites; monthly obligations stay guided under the 50% basket safety ceiling.',
+        label: 'UIN · PID · PN · TID Architecture & Options 1–6',
+        detail: 'UIN identifies each account; PID identifies a platform under an owner UIN; PN identifies a product under PID + Receiver UIN; TID tracks every transaction across Options 1–5 and Option 6 SHA-256 Printed Karam vouchers.',
+      },
+      {
+        label: 'Zero-Sum Circulation vs. Minting',
+        detail: 'Only Proof-of-Service logs and verified Peace Force rewards mint new Karam. P2P Fiat Escrow, Marketplace orders, Association profit splits, Akrmna Pay (Options 1–5), and Printed Karam (Option 6) circulate existing Verified Spendable Karam.',
       },
     ],
     chapters: [
       {
-        heading: '01. Understanding Karam, the 22-Category Basket & P2P Escrow',
-        summary: 'Convert, safeguard, and trade Karam transparently.',
+        heading: '01. How Karam Is Generated (Equation, 1–10 Scales & 24h Claim Lifecycle)',
+        summary: 'Understand the exact math, verifier requirements, and anti-cheat escrow that mint new Karam.',
         steps: [
-          'Check "Balance & Equation" to review your verified spendable balance, unverified/escrowed Karam, and 50% monthly obligation safety gauge.',
-          'Use "P2P Exchange" to buy or sell Karam for fiat currency: seller Karam locks in escrow until the buyer attaches a payment invoice and the seller confirms release (or Admin resolves any dispute).',
-          'Set up "Wealth Successors" with percentage shares and inactivity threshold days so funds transfer safely if you are inactive.',
+          'Build a 3-Word Service Description (<Scope> <Industry> <Action>, e.g., "City Medical Nursing") in Bank → "Service Log Equation & Authentication" (or from the Map / Networking log panels). Akrmna expands meaning synonyms against real local providers to compute Availability (1–10): 1–4 when only one person/entity serves that scope (Global, Country, City, District), 5–8 when many serve it regionally, 9 for single-provider household work, and 10 when everyone serves it.',
+          'Select Verified Work Hours (capped at 12 hours per day) and your Appreciation Score (1–10), which automatically sets the required independent verifier: 10 Saved Many Lives (Area Leader) · 9 Saved a Person/Family Life (Tagged Person) · 8 Helped Person/Family Life for Best (Tagged Person) · 7 Helped an Entity (Entity Leader) · 6 Helped a Person Work (Tagged Person) · 5 Saved My Family Life (Family Majority) · 4 Improved My Family Life (Family Majority) · 3 Worked for My Family (Family Majority) · 2 Sick/Unable to Work (Certified Doctor) · 1 No Work Available (Tags City Entities in help-request mode and mints 0 Karam).',
+          'Submit the log (Target UIN is optional; even logging your own work requires the tagged verifier). Newly minted Karam lands in Unverified Karam—you cannot spend, trade, or transfer it yet.',
+          'Once the tagged verifier(s) confirm ("Authenticated") and the 24-hour anti-cheat escrow window clears, click "Claim Verified Karam" in your Authentication Logs to write a permanent claim receipt and move the funds into your Verified Spendable Balance. Peace Force task rewards follow the same claim receipt path, whereas new accounts start with 100 Locked Trial Karam (fee-only credit) until Admin verification.',
         ],
       },
       {
-        heading: '02. Operating Akrmna Pay (Options 1–5 & Dual Widgets)',
-        summary: 'Accept or pay Karam across external platforms and communities.',
+        heading: '02. 22-Category Living Basket, 50% Ceiling & P2P Escrow',
+        summary: 'Measure purchasing power, safeguard obligations, and trade Karam transparently.',
+        steps: [
+          'Check "Balance & Equation" to compare your Verified Spendable Karam, Unverified/Escrowed Karam, and Locked Trial credit against the 88 K/Month 22-Category Living Basket and the 50% monthly obligation safety ceiling.',
+          'Use "P2P Exchange" to trade existing Verified Karam for fiat currency: seller Karam locks in escrow until the buyer attaches a payment invoice and the seller confirms release (or Admin resolves any dispute)—no new Karam is created in P2P trades.',
+          'Set up "Wealth Successors" with percentage shares and inactivity threshold days so verified funds transfer safely if you are inactive.',
+        ],
+      },
+      {
+        heading: '03. Operating Akrmna Pay (Options 1–5 & Dual Widgets)',
+        summary: 'Accept or pay existing Verified Karam across external platforms and communities.',
         steps: [
           'Register a unique PID under your UIN in "Akrmna Pay (PID · PN · Print)", then add PNs with unit price and limited or unlimited stock (Option 1), or authorize extra receiver UINs to register their own PNs (Option 2).',
           'Launch Subscription plans (Option 3) where subscribers see price, frequency, and next billing date and can cancel anytime before the next charge.',
-          'Run Community Service open PIDs (Option 5) where Payment Status stays separate from Service Status: Receiver submits delivery → Sender examines & confirms → Refund examination unlocks only after confirmation.',
+          'Send direct P2P transfers with purpose notes (Option 4) or run Community Service open PIDs (Option 5) where Payment Status stays separate from Service Status: Receiver submits delivery → Sender examines & confirms → Refund examination unlocks only after confirmation.',
           'Copy the Widget 1 (PID Checkout) and Widget 2 (PN Product) SDK snippets from "Embeddable Widgets" to integrate external sites safely.',
         ],
       },
       {
-        heading: '03. Self-Printing & Redeeming Printed Karam (Option 6)',
-        summary: 'Issue transferable offline/reference-number Karam vouchers.',
+        heading: '04. Self-Printing & Redeeming Printed Karam (Option 6)',
+        summary: 'Convert spendable Karam into transferable single-use reference vouchers.',
         steps: [
-          'Open "Option 6: Printed Karam", enter an amount within your verified balance, and click Print Karam Voucher.',
+          'Open "Option 6: Printed Karam", enter an amount within your Verified Spendable balance, and click Print Karam Voucher.',
           'Akrmna atomically deducts the amount and generates a single-use code (AKP-XXXX-XXXX-XXXX-XXXX); only its SHA-256 hash is stored on servers.',
-          'Share or print the voucher slip. Any verified UIN (including the issuer) can paste the reference code to credit their balance and permanently deactivate the code.',
+          'Share or print the voucher slip. Any verified UIN (including the issuer) can paste the reference code to credit their spendable balance and permanently deactivate the code.',
         ],
       },
     ],
     tipsAndSafeguards: [
+      'Self-confirmation is strictly blocked by server rules—only independent tagged persons, family majority, entity leaders, doctors, or area leaders can verify a service log.',
+      'Unverified Karam and the 100 K Locked Trial credit cannot be transferred, traded on P2P Escrow, or printed as vouchers until verified/graduated and claimed after the 24h anti-cheat window.',
       'Save or print your Printed Karam voucher code immediately—plaintext codes are never stored in Firestore.',
       'External websites cannot forge PN prices or receiver splits; Akrmna Pay always re-verifies canonical Firestore records before executing a TID.',
     ],
