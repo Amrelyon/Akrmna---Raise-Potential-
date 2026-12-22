@@ -479,7 +479,15 @@ export interface LedgerTransaction {
     | 'P2PEscrow'
     | 'P2PRelease'
     | 'P2PRefund'
-    | 'P2PDisputeSettle';
+    | 'P2PDisputeSettle'
+    | 'PidCheckout'
+    | 'PaySubscription'
+    | 'CommunityService'
+    | 'PrintedKaramIssue'
+    | 'PrintedKaramRedeem';
+  tid?: string;
+  pid?: string;
+  pn?: string;
   description: string;
   scope: AreaScope;
   country: string;
@@ -1614,4 +1622,199 @@ export interface PlatformPreviewDraft {
   checkResults?: PlatformPreviewCheckResult[];
   approvedByAdmin?: boolean;
 }
+
+export type AkrmnaPayOptionType =
+  | 'Option1'
+  | 'Option2'
+  | 'Option3'
+  | 'Option4'
+  | 'Option5'
+  | 'Option6';
+
+export type AkrmnaPayPaymentStatus = 'Pending' | 'Successful' | 'Failed' | 'Reversed';
+export type AkrmnaPayServiceStatus =
+  | 'NotApplicable'
+  | 'Awaiting Delivery'
+  | 'Delivery Submitted'
+  | 'Completed'
+  | 'Disputed';
+export type AkrmnaPaySubscriptionStatus = 'None' | 'Active' | 'Cancelled' | 'PaymentFailed';
+export type AkrmnaPayRefundStatus =
+  | 'None'
+  | 'NotEligibleBeforeConfirmation'
+  | 'Eligible'
+  | 'Examining'
+  | 'RefundApproved'
+  | 'RefundDenied';
+
+export interface AkrmnaPayReceiverEntry {
+  uid: string;
+  uin: string;
+  name: string;
+  authorizedAt: string;
+}
+
+export interface AkrmnaPayPlatform {
+  id: string;
+  pid: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  platformName: string;
+  description?: string;
+  defaultOptionMode: 'Option1' | 'Option2' | 'Option3' | 'Option5';
+  authorizedReceivers: AkrmnaPayReceiverEntry[];
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface AkrmnaPayProduct {
+  id: string;
+  pn: string;
+  pid: string;
+  platformRecordId: string;
+  platformOwnerUid: string;
+  platformOwnerUin: string;
+  receiverUid: string;
+  receiverUin: string;
+  receiverName: string;
+  name: string;
+  description?: string;
+  unitPriceKaram: number;
+  isUnlimited: boolean;
+  inventoryQty: number;
+  optionMode: 'Option1' | 'Option2';
+  priceVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface AkrmnaPaySubscriptionPlan {
+  id: string;
+  pid: string;
+  platformRecordId: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  planName: string;
+  description?: string;
+  priceKaram: number;
+  previousPriceKaram?: number;
+  priceChangedAt?: string;
+  billingPeriod: 'Weekly' | 'Monthly' | 'Yearly';
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface AkrmnaPaySubscription {
+  id: string;
+  planId: string;
+  pid: string;
+  platformRecordId: string;
+  ownerUid: string;
+  ownerUin: string;
+  ownerName: string;
+  subscriberUid: string;
+  subscriberUin: string;
+  subscriberName: string;
+  planName: string;
+  priceKaram: number;
+  pendingNewPriceKaram?: number;
+  priceChangeNotice?: string;
+  billingPeriod: 'Weekly' | 'Monthly' | 'Yearly';
+  status: 'Active' | 'Cancelled' | 'PaymentFailed';
+  nextPaymentDate: string;
+  paidThroughDate: string;
+  cancelledAt?: string;
+  lastError?: string;
+  history: {
+    tid: string;
+    chargedAt: string;
+    amountKaram: number;
+    feeKaram: number;
+    status: 'Successful' | 'Failed' | 'Cancelled';
+    note: string;
+  }[];
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface AkrmnaPayLineItem {
+  productId?: string;
+  pn: string;
+  productName: string;
+  receiverUid: string;
+  receiverUin: string;
+  receiverName: string;
+  quantity: number;
+  unitPriceKaram: number;
+  lineTotalKaram: number;
+}
+
+export interface AkrmnaPayReceiverAllocation {
+  receiverUid: string;
+  receiverUin: string;
+  receiverName: string;
+  subtotalKaram: number;
+  feeKaram: number;
+  refundedKaram?: number;
+  ledgerTxId?: string;
+}
+
+export interface AkrmnaPayTransaction {
+  id: string;
+  tid: string;
+  optionType: AkrmnaPayOptionType;
+  pid?: string;
+  platformRecordId?: string;
+  senderUid: string;
+  senderUin: string;
+  senderName: string;
+  receiverUid?: string;
+  receiverUin: string;
+  receiverName: string;
+  receiverAllocations: AkrmnaPayReceiverAllocation[];
+  items: AkrmnaPayLineItem[];
+  purpose: string;
+  subtotalKaram: number;
+  feeKaram: number;
+  totalAmountKaram: number;
+  paymentStatus: AkrmnaPayPaymentStatus;
+  serviceStatus: AkrmnaPayServiceStatus;
+  serviceConfirmation?: 'Pending' | 'Confirmed' | 'Disputed';
+  deliveryNote?: string;
+  deliverySubmittedAt?: string;
+  serviceConfirmedAt?: string;
+  subscriptionId?: string;
+  subscriptionStatus: AkrmnaPaySubscriptionStatus;
+  refundStatus: AkrmnaPayRefundStatus;
+  refundReason?: string;
+  idempotencyKey?: string;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface PrintedKaramVoucher {
+  id: string;
+  voucherHash: string;
+  maskedHint: string;
+  issuerUid: string;
+  issuerUin: string;
+  issuerName: string;
+  amountKaram: number;
+  status: 'Issued' | 'Redeemed';
+  issuedAt: string;
+  redeemedByUid?: string;
+  redeemedByUin?: string;
+  redeemedByName?: string;
+  redeemedAt?: string;
+  localReferenceCode?: string;
+}
+
 

@@ -67,14 +67,38 @@ const AkrmnaWorkspace: React.FC = () => {
     receiverUin: string;
     amountKaram: number;
     reference: string;
+    pid?: string;
+    pn?: string;
+    optionType?: 'Option1' | 'Option2' | 'Option3' | 'Option4' | 'Option5';
+    subscriptionPlanId?: string;
+    initialItems?: { pn: string; receiverUin: string; productName?: string; unitPriceKaram?: number; quantity: number }[];
     parentOrigin?: string;
   } | null>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('widgetCheckout') !== '1') return null;
+    let parsedItems: { pn: string; receiverUin: string; productName?: string; unitPriceKaram?: number; quantity: number }[] | undefined;
+    const rawItems = params.get('items');
+    if (rawItems) {
+      try {
+        const arr = JSON.parse(rawItems);
+        if (Array.isArray(arr)) parsedItems = arr;
+      } catch {
+        // ignore invalid items param
+      }
+    }
+    const rawOpt = params.get('optionType') || '';
+    const validOpt = /^Option[1-5]$/.test(rawOpt)
+      ? (rawOpt as 'Option1' | 'Option2' | 'Option3' | 'Option4' | 'Option5')
+      : undefined;
     return {
       receiverUin: (params.get('receiverUin') || '').trim(),
       amountKaram: Number(params.get('amountKaram') || 0),
       reference: (params.get('reference') || 'External Integration').slice(0, 200),
+      pid: (params.get('pid') || '').trim() || undefined,
+      pn: (params.get('pn') || '').trim() || undefined,
+      optionType: validOpt,
+      subscriptionPlanId: (params.get('subscriptionPlanId') || '').trim() || undefined,
+      initialItems: parsedItems,
       parentOrigin: params.get('origin') || undefined,
     };
   });
@@ -89,6 +113,11 @@ const AkrmnaWorkspace: React.FC = () => {
           receiverUin={widgetCheckoutParams.receiverUin}
           amountKaram={widgetCheckoutParams.amountKaram}
           reference={widgetCheckoutParams.reference}
+          pid={widgetCheckoutParams.pid}
+          pn={widgetCheckoutParams.pn}
+          optionType={widgetCheckoutParams.optionType}
+          subscriptionPlanId={widgetCheckoutParams.subscriptionPlanId}
+          initialItems={widgetCheckoutParams.initialItems}
           feePct={adminConfig.monthlyServiceFeePct || 1}
           parentOrigin={widgetCheckoutParams.parentOrigin}
           onClose={() => {

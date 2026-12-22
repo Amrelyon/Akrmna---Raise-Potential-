@@ -9,6 +9,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -52,6 +53,14 @@ import type {
   AdminConfig,
   AdminReport,
   AIFunctionItem,
+  AkrmnaPayLineItem,
+  AkrmnaPayOptionType,
+  AkrmnaPayPlatform,
+  AkrmnaPayProduct,
+  AkrmnaPayReceiverAllocation,
+  AkrmnaPaySubscription,
+  AkrmnaPaySubscriptionPlan,
+  AkrmnaPayTransaction,
   AkrmnaUser,
   AOLDevice,
   AOLWorkflowRun,
@@ -88,6 +97,7 @@ import type {
   PlatformVersionSnapshotData,
   PostBookmark,
   PreviousVersionBackup,
+  PrintedKaramVoucher,
   RecognitionRecord,
   SavedBatchPayment,
   ScheduleMeta,
@@ -340,6 +350,59 @@ interface AkrmnaContextValue {
     selectiveKeys?: Record<string, string[]>;
     overwriteNewer?: boolean;
   }) => Promise<{ restoredCount: number; preservedNewerCount: number }>;
+
+  // Akrmna Pay Unified UIN/PID/PN/TID, Subscriptions, Community Service & Printed Karam
+  payPlatforms: AkrmnaPayPlatform[];
+  payProducts: AkrmnaPayProduct[];
+  paySubscriptionPlans: AkrmnaPaySubscriptionPlan[];
+  paySubscriptions: AkrmnaPaySubscription[];
+  payTransactions: AkrmnaPayTransaction[];
+  printedKaramVouchers: PrintedKaramVoucher[];
+  registerPayPlatform: (input: {
+    pid: string;
+    platformName: string;
+    description?: string;
+    defaultOptionMode?: 'Option1' | 'Option2' | 'Option3' | 'Option5';
+  }) => Promise<AkrmnaPayPlatform | null>;
+  authorizePidReceiver: (platformId: string, receiverUin: string) => Promise<boolean>;
+  removePidReceiver: (platformId: string, receiverUin: string) => Promise<boolean>;
+  upsertPayProduct: (input: {
+    id?: string;
+    platformId: string;
+    pn: string;
+    name: string;
+    description?: string;
+    unitPriceKaram: number;
+    isUnlimited: boolean;
+    inventoryQty: number;
+    optionMode: 'Option1' | 'Option2';
+  }) => Promise<AkrmnaPayProduct | null>;
+  executePidCheckout: (input: {
+    pid?: string;
+    optionType: AkrmnaPayOptionType;
+    directReceiverUin?: string;
+    items?: { productId?: string; pn: string; receiverUin: string; quantity: number }[];
+    amountKaram?: number;
+    purpose?: string;
+    idempotencyKey?: string;
+  }) => Promise<AkrmnaPayTransaction | null>;
+  createSubscriptionPlan: (input: {
+    platformId: string;
+    planName: string;
+    description?: string;
+    priceKaram: number;
+    billingPeriod: 'Weekly' | 'Monthly' | 'Yearly';
+  }) => Promise<AkrmnaPaySubscriptionPlan | null>;
+  updateSubscriptionPlanPrice: (planId: string, newPriceKaram: number) => Promise<boolean>;
+  subscribeToPlan: (planId: string, idempotencyKey?: string) => Promise<AkrmnaPaySubscription | null>;
+  renewSubscriptionCycle: (subscriptionId: string, acknowledgePriceChange?: boolean) => Promise<boolean>;
+  cancelSubscription: (subscriptionId: string) => Promise<boolean>;
+  submitCommunityServiceDelivery: (tid: string, deliveryNote: string) => Promise<boolean>;
+  confirmCommunityServiceDelivery: (tid: string, decision: 'confirm' | 'dispute') => Promise<boolean>;
+  requestCommunityRefundExamination: (tid: string, reason: string) => Promise<boolean>;
+  resolveCommunityRefundExamination: (tid: string, approve: boolean, note: string) => Promise<boolean>;
+  issuePrintedKaram: (amountKaram: number) => Promise<PrintedKaramVoucher | null>;
+  redeemPrintedKaram: (referenceCode: string) => Promise<{ ok: boolean; amountKaram?: number; message: string }>;
 }
 
 const TREASURY_FEE_TYPES = new Set<LedgerTransaction['type']>([
@@ -359,6 +422,9 @@ const CLAIMABLE_LEDGER_TYPES = new Set<LedgerTransaction['type']>([
   'NewsDonation',
   'TechSubscription',
   'PatentRoyalty',
+  'PidCheckout',
+  'PaySubscription',
+  'CommunityService',
 ]);
 
 function toIsoDate(val: unknown): string | undefined {
@@ -554,6 +620,26 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [newsPosts, _setNewsPosts] = useState<NewsPost[]>(() => (isMockDataDisabledLocally() ? [] : SEED_NEWS_POSTS));
   const [newsFocusId, setNewsFocusId] = useState<string | null>(null);
   const [p2pOrders, _setP2pOrders] = useState<P2PExchangeOrder[]>([]);
+  const [payPlatforms, _setPayPlatforms] = useState<AkrmnaPayPlatform[]>([]);
+  const [payProducts, _setPayProducts] = useState<AkrmnaPayProduct[]>([]);
+  const [paySubscriptionPlans, _setPaySubscriptionPlans] = useState<AkrmnaPaySubscriptionPlan[]>([]);
+  const [paySubscriptions, _setPaySubscriptions] = useState<AkrmnaPaySubscription[]>([]);
+  const [payTransactions, _setPayTransactions] = useState<AkrmnaPayTransaction[]>([]);
+  const [printedKaramVouchers, _setPrintedKaramVouchers] = useState<PrintedKaramVoucher[]>([]);
+  const payPlatformsRef = useRef<AkrmnaPayPlatform[]>(payPlatforms);
+  payPlatformsRef.current = payPlatforms;
+  const payProductsRef = useRef<AkrmnaPayProduct[]>(payProducts);
+  payProductsRef.current = payProducts;
+  const paySubscriptionPlansRef = useRef<AkrmnaPaySubscriptionPlan[]>(paySubscriptionPlans);
+  paySubscriptionPlansRef.current = paySubscriptionPlans;
+  const paySubscriptionsRef = useRef<AkrmnaPaySubscription[]>(paySubscriptions);
+  paySubscriptionsRef.current = paySubscriptions;
+  const payTransactionsRef = useRef<AkrmnaPayTransaction[]>(payTransactions);
+  payTransactionsRef.current = payTransactions;
+  const printedKaramVouchersRef = useRef<PrintedKaramVoucher[]>(printedKaramVouchers);
+  printedKaramVouchersRef.current = printedKaramVouchers;
+  const idempotencyResultsRef = useRef<Map<string, AkrmnaPayTransaction>>(new Map());
+  const inFlightKeysRef = useRef<Set<string>>(new Set());
   const [schedule, _setSchedule] = useState<DaySchedule[]>(DEFAULT_WEEK_SCHEDULE);
   const [scheduleMeta, _setScheduleMeta] = useState<ScheduleMeta>(DEFAULT_SCHEDULE_META);
   const [scheduleVersionCount, _setScheduleVersionCount] = useState(1);
@@ -1282,6 +1368,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const peaceCandLoaded: PeaceCandidate[] = [];
           const announcementsLoaded: PlatformAnnouncement[] = [];
           const decisionsLoaded: DecisionEntry[] = [];
+          const payPlatLoaded: AkrmnaPayPlatform[] = [];
+          const payProdLoaded: AkrmnaPayProduct[] = [];
+          const payPlanLoaded: AkrmnaPaySubscriptionPlan[] = [];
+          const paySubLoaded: AkrmnaPaySubscription[] = [];
+          const payTxLoaded: AkrmnaPayTransaction[] = [];
           const nextNewsIds = new Set<string>();
 
           recordsSnap.docs.forEach((d) => {
@@ -1347,6 +1438,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             else if (rec.domain === 'saved_batch') batchesLoaded.push(rec.payload as unknown as SavedBatchPayment);
             else if (rec.domain === 'platform_announcement') announcementsLoaded.push(rec.payload as unknown as PlatformAnnouncement);
             else if (rec.domain === 'decision_entry') decisionsLoaded.push(rec.payload as unknown as DecisionEntry);
+            else if (rec.domain === 'pay_platform') payPlatLoaded.push(rec.payload as unknown as AkrmnaPayPlatform);
+            else if (rec.domain === 'pay_product') payProdLoaded.push(rec.payload as unknown as AkrmnaPayProduct);
+            else if (rec.domain === 'pay_subscription_plan') payPlanLoaded.push(rec.payload as unknown as AkrmnaPaySubscriptionPlan);
+            else if (rec.domain === 'pay_subscription') paySubLoaded.push(rec.payload as unknown as AkrmnaPaySubscription);
+            else if (rec.domain === 'pay_tx_record') payTxLoaded.push(rec.payload as unknown as AkrmnaPayTransaction);
           });
 
           latestRecordNewsIds = nextNewsIds;
@@ -1387,6 +1483,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           mergeDomain('saved_batch', _setSavedBatches, batchesLoaded);
           mergeDomain('platform_announcement', _setAnnouncements, announcementsLoaded);
           mergeDomain('decision_entry', _setDecisionEntries, decisionsLoaded);
+          mergeDomain('pay_platform', _setPayPlatforms, payPlatLoaded);
+          mergeDomain('pay_product', _setPayProducts, payProdLoaded);
+          mergeDomain('pay_subscription_plan', _setPaySubscriptionPlans, payPlanLoaded);
+          mergeDomain('pay_subscription', _setPaySubscriptions, paySubLoaded);
+          mergeDomain('pay_tx_record', _setPayTransactions, payTxLoaded);
 
           syncDirectAndOrphanedNews();
         },
@@ -1578,6 +1679,31 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   }
             )
           );
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'printed_karam'), where('issuerUid', '==', uid), limit(100)),
+        (pkSnap) => {
+          let localCodes: Record<string, string> = {};
+          try {
+            localCodes = JSON.parse(localStorage.getItem(`akrmna_pk_plain_${uid}`) || '{}') as Record<string, string>;
+          } catch {
+            localCodes = {};
+          }
+          const loaded = pkSnap.docs
+            .map((d) => {
+              const v = d.data() as PrintedKaramVoucher;
+              return {
+                ...v,
+                localReferenceCode: v.status === 'Issued' ? localCodes[v.id] : undefined,
+              };
+            })
+            .sort((a, b) => new Date(b.issuedAt).getTime() - new Date(a.issuedAt).getTime());
+          _setPrintedKaramVouchers(loaded);
         },
         () => {}
       )
@@ -5750,6 +5876,1504 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ]
   );
 
+  // ==================== AKRMNA PAY BIG UPDATE ACTIONS ====================
+  const hashVoucherReferenceHex = async (rawCode: string): Promise<string> => {
+    const cleaned = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const enc = new TextEncoder().encode(cleaned);
+    const digest = await crypto.subtle.digest('SHA-256', enc);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  };
+
+  const generatePrintedKaramCode = (): { plain: string; masked: string } => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const chars = Array.from(bytes, (b) => alphabet[b % alphabet.length]);
+    const g1 = chars.slice(0, 4).join('');
+    const g2 = chars.slice(4, 8).join('');
+    const g3 = chars.slice(8, 12).join('');
+    const g4 = chars.slice(12, 16).join('');
+    return {
+      plain: `AKP-${g1}-${g2}-${g3}-${g4}`,
+      masked: `AKP-${g1}-••••-••••-${g4}`,
+    };
+  };
+
+  const nextBillingDateIso = (fromIso: string, period: 'Weekly' | 'Monthly' | 'Yearly'): string => {
+    const d = new Date(fromIso);
+    if (period === 'Weekly') d.setDate(d.getDate() + 7);
+    else if (period === 'Monthly') d.setMonth(d.getMonth() + 1);
+    else d.setFullYear(d.getFullYear() + 1);
+    return d.toISOString();
+  };
+
+  const registerPayPlatform = useCallback(
+    async (input: {
+      pid: string;
+      platformName: string;
+      description?: string;
+      defaultOptionMode?: 'Option1' | 'Option2' | 'Option3' | 'Option5';
+    }): Promise<AkrmnaPayPlatform | null> => {
+      if (!requireAuth('register an Akrmna Pay Platform ID (PID)')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const cleanPid = input.pid.trim();
+      if (!/^[a-zA-Z0-9_-]{2,48}$/.test(cleanPid)) {
+        showToast('PID must be 2–48 letters, numbers, hyphens, or underscores.', 'error');
+        return null;
+      }
+      const dup = payPlatformsRef.current.find(
+        (p) => p.ownerUid === actor.uid && p.pid.toUpperCase() === cleanPid.toUpperCase()
+      );
+      if (dup) {
+        showToast(`PID "${cleanPid}" already exists under your UIN (${actor.uin}). Pick a unique PID.`, 'error');
+        return null;
+      }
+      const nowIso = new Date().toISOString();
+      const id = `payplat-${actor.uid}-${cleanPid.toLowerCase()}`;
+      const plat: AkrmnaPayPlatform = {
+        id,
+        pid: cleanPid,
+        ownerUid: actor.uid,
+        ownerUin: actor.uin,
+        ownerName: actor.displayName,
+        platformName: input.platformName.trim().slice(0, 120) || cleanPid,
+        description: input.description?.trim().slice(0, 400),
+        defaultOptionMode: input.defaultOptionMode || 'Option1',
+        authorizedReceivers: [
+          { uid: actor.uid, uin: actor.uin, name: actor.displayName, authorizedAt: nowIso },
+        ],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      _setPayPlatforms((prev) => [plat, ...prev.filter((p) => p.id !== plat.id)]);
+      await syncRecordToFirestore('pay_platform', plat.id, `${plat.pid} · ${plat.platformName}`, plat, false, actor.uid);
+      showToast(`Registered Platform ID ${plat.pid} under ${actor.uin}.`, 'success');
+      return plat;
+    },
+    [currentUser, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const authorizePidReceiver = useCallback(
+    async (platformId: string, receiverUin: string): Promise<boolean> => {
+      if (!requireAuth('authorize a receiving UIN under this PID')) return false;
+      const fb = firebaseUserRef.current!;
+      const plat = payPlatformsRef.current.find((p) => p.id === platformId);
+      if (!plat || plat.ownerUid !== fb.uid) {
+        showToast('Only the PID owner can authorize receiving UINs.', 'error');
+        return false;
+      }
+      const target = usersRef.current.find((u) => u.uin.toUpperCase() === receiverUin.trim().toUpperCase() && !u.isMock);
+      if (!target) {
+        showToast(`Verified user ${receiverUin} not found.`, 'error');
+        return false;
+      }
+      if (plat.authorizedReceivers.some((r) => r.uid === target.uid)) {
+        showToast(`${target.uin} is already an authorized receiver under ${plat.pid}.`, 'info');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      const updated: AkrmnaPayPlatform = {
+        ...plat,
+        authorizedReceivers: [
+          ...plat.authorizedReceivers,
+          { uid: target.uid, uin: target.uin, name: target.displayName, authorizedAt: nowIso },
+        ],
+        updatedAt: nowIso,
+      };
+      _setPayPlatforms((prev) => prev.map((p) => (p.id === plat.id ? updated : p)));
+      await syncRecordToFirestore('pay_platform', plat.id, `${plat.pid} · ${plat.platformName}`, updated, false, plat.ownerUid);
+      showToast(`Authorized ${target.displayName} (${target.uin}) as receiver under ${plat.pid}.`, 'success');
+      return true;
+    },
+    [requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const removePidReceiver = useCallback(
+    async (platformId: string, receiverUin: string): Promise<boolean> => {
+      if (!requireAuth('remove an authorized receiver')) return false;
+      const fb = firebaseUserRef.current!;
+      const plat = payPlatformsRef.current.find((p) => p.id === platformId);
+      if (!plat || plat.ownerUid !== fb.uid) return false;
+      if (plat.ownerUin.toUpperCase() === receiverUin.trim().toUpperCase()) {
+        showToast('Cannot remove the primary PID owner receiver.', 'error');
+        return false;
+      }
+      const updated: AkrmnaPayPlatform = {
+        ...plat,
+        authorizedReceivers: plat.authorizedReceivers.filter((r) => r.uin.toUpperCase() !== receiverUin.trim().toUpperCase()),
+        updatedAt: new Date().toISOString(),
+      };
+      _setPayPlatforms((prev) => prev.map((p) => (p.id === plat.id ? updated : p)));
+      await syncRecordToFirestore('pay_platform', plat.id, `${plat.pid} · ${plat.platformName}`, updated, false, plat.ownerUid);
+      showToast(`Removed ${receiverUin} from authorized receivers for ${plat.pid}.`, 'info');
+      return true;
+    },
+    [requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const upsertPayProduct = useCallback(
+    async (input: {
+      id?: string;
+      platformId: string;
+      pn: string;
+      name: string;
+      description?: string;
+      unitPriceKaram: number;
+      isUnlimited: boolean;
+      inventoryQty: number;
+      optionMode: 'Option1' | 'Option2';
+    }): Promise<AkrmnaPayProduct | null> => {
+      if (!requireAuth('register or update an Akrmna Pay product')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const plat = payPlatformsRef.current.find((p) => p.id === input.platformId || p.pid.toUpperCase() === input.platformId.toUpperCase());
+      if (!plat) {
+        showToast('Target Platform ID (PID) not found.', 'error');
+        return null;
+      }
+      const isAuthorizedReceiver =
+        plat.ownerUid === actor.uid || plat.authorizedReceivers.some((r) => r.uid === actor.uid);
+      if (!isAuthorizedReceiver) {
+        showToast(`Your UIN (${actor.uin}) is not authorized under PID "${plat.pid}".`, 'error');
+        return null;
+      }
+      const cleanPn = input.pn.trim();
+      if (!/^[a-zA-Z0-9_-]{1,48}$/.test(cleanPn)) {
+        showToast('PN (Product Number) must be 1–48 letters, numbers, hyphens, or underscores.', 'error');
+        return null;
+      }
+      const cleanPrice = Number(Number(input.unitPriceKaram).toFixed(2));
+      const cleanQty = input.isUnlimited ? 0 : Math.max(0, Math.floor(Number(input.inventoryQty)));
+      if (!Number.isFinite(cleanPrice) || cleanPrice <= 0) {
+        showToast('Unit price must be greater than zero Karam.', 'error');
+        return null;
+      }
+      const existing = input.id ? payProductsRef.current.find((x) => x.id === input.id) : undefined;
+      if (existing && existing.receiverUid !== actor.uid) {
+        showToast('You can only edit PN products belonging to your own receiving UIN.', 'error');
+        return null;
+      }
+      const duplicatePn = payProductsRef.current.find(
+        (x) =>
+          x.platformRecordId === plat.id &&
+          x.receiverUid === actor.uid &&
+          x.pn.toUpperCase() === cleanPn.toUpperCase() &&
+          x.id !== existing?.id
+      );
+      if (duplicatePn) {
+        showToast(`PN "${cleanPn}" already exists under ${plat.pid} for ${actor.uin}.`, 'error');
+        return null;
+      }
+      const nowIso = new Date().toISOString();
+      const prodId = existing?.id || `paypn-${plat.id}-${actor.uid.slice(0, 8)}-${cleanPn.toLowerCase()}`;
+      const product: AkrmnaPayProduct = {
+        id: prodId,
+        pn: cleanPn,
+        pid: plat.pid,
+        platformRecordId: plat.id,
+        platformOwnerUid: plat.ownerUid,
+        platformOwnerUin: plat.ownerUin,
+        receiverUid: actor.uid,
+        receiverUin: actor.uin,
+        receiverName: actor.displayName,
+        name: input.name.trim().slice(0, 120) || cleanPn,
+        description: input.description?.trim().slice(0, 400),
+        unitPriceKaram: cleanPrice,
+        isUnlimited: Boolean(input.isUnlimited),
+        inventoryQty: cleanQty,
+        optionMode: input.optionMode,
+        priceVersion: (existing?.priceVersion || 0) + 1,
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      _setPayProducts((prev) => [product, ...prev.filter((p) => p.id !== product.id)]);
+      await syncRecordToFirestore(
+        'pay_product',
+        product.id,
+        `${product.pid} · ${product.pn} · ${product.name}`,
+        product,
+        false,
+        actor.uid
+      );
+      showToast(`Saved ${product.name} (${product.pn}) under ${product.pid} at ${product.unitPriceKaram} K.`, 'success');
+      return product;
+    },
+    [currentUser, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const executePidCheckout = useCallback(
+    async (input: {
+      pid?: string;
+      optionType: AkrmnaPayOptionType;
+      directReceiverUin?: string;
+      items?: { productId?: string; pn: string; receiverUin: string; quantity: number }[];
+      amountKaram?: number;
+      purpose?: string;
+      idempotencyKey?: string;
+    }): Promise<AkrmnaPayTransaction | null> => {
+      if (!requireAuth('authorize this Akrmna Pay transaction')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const idemKey = input.idempotencyKey?.trim();
+      if (idemKey) {
+        const cached = idempotencyResultsRef.current.get(idemKey);
+        if (cached) {
+          showToast(`Duplicate submit ignored — Transaction ${cached.tid} already completed.`, 'info');
+          return cached;
+        }
+        if (inFlightKeysRef.current.has(idemKey)) {
+          showToast('Transaction is already processing. Please wait.', 'info');
+          return null;
+        }
+        inFlightKeysRef.current.add(idemKey);
+      }
+
+      try {
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const randHex = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0'))
+          .join('')
+          .toUpperCase();
+        const tid = `TID-${nowMs}-${randHex}`;
+        const feePct = (adminConfig.monthlyServiceFeePct ?? 1) / 100;
+
+        if (input.items && input.items.length > 0 && (input.optionType === 'Option1' || input.optionType === 'Option2')) {
+          const matchedPlatform = input.pid
+            ? payPlatformsRef.current.find((p) => p.pid.toUpperCase() === input.pid!.trim().toUpperCase())
+            : undefined;
+
+          // Resolve product docs upfront
+          const resolvedRefs: { prodDocId: string; quantity: number }[] = [];
+          for (const item of input.items) {
+            const qty = Math.floor(Number(item.quantity || 0));
+            if (qty <= 0) {
+              showToast(`Quantity for ${item.pn} must be at least 1.`, 'error');
+              return null;
+            }
+            const candidate = payProductsRef.current.find(
+              (p) =>
+                (item.productId && p.id === item.productId) ||
+                ((!input.pid || p.pid.toUpperCase() === input.pid.trim().toUpperCase()) &&
+                  p.pn.toUpperCase() === item.pn.trim().toUpperCase() &&
+                  (!item.receiverUin || p.receiverUin.toUpperCase() === item.receiverUin.trim().toUpperCase()))
+            );
+            if (!candidate) {
+              showToast(`Product PN "${item.pn}" could not be verified for PID "${input.pid || ''}".`, 'error');
+              return null;
+            }
+            if (candidate.receiverUid === actor.uid) {
+              showToast(`Cannot purchase your own PN product (${candidate.pn}).`, 'error');
+              return null;
+            }
+            resolvedRefs.push({ prodDocId: candidate.id, quantity: qty });
+          }
+
+          let committedTx: AkrmnaPayTransaction | null = null;
+          const updatedProductsLocal: AkrmnaPayProduct[] = [];
+          const createdLedgersLocal: LedgerTransaction[] = [];
+          let nextSenderBal = actor.balanceKaram;
+
+          await runTransaction(db, async (trx) => {
+            const privRef = doc(db, 'users_private', fb.uid);
+            const privSnap = await trx.get(privRef);
+            const liveBal = privSnap.exists() ? Number(privSnap.data().balanceKaram || 0) : actor.balanceKaram;
+
+            const prodSnaps = await Promise.all(
+              resolvedRefs.map(async ({ prodDocId, quantity }) => ({
+                snap: await trx.get(doc(db, 'platform_records', prodDocId)),
+                prodDocId,
+                quantity,
+              }))
+            );
+
+            const lineItems: AkrmnaPayLineItem[] = [];
+            const allocMap = new Map<string, AkrmnaPayReceiverAllocation>();
+            let subtotal = 0;
+
+            for (const entry of prodSnaps) {
+              if (!entry.snap.exists()) {
+                throw new Error('One of the selected products no longer exists.');
+              }
+              const rec = entry.snap.data() as { payload?: AkrmnaPayProduct };
+              const prod = rec.payload;
+              if (!prod) throw new Error('Invalid product payload.');
+
+              if (!prod.isUnlimited && Number(prod.inventoryQty || 0) < entry.quantity) {
+                throw new Error(`Insufficient inventory for "${prod.name}" (${prod.pn}). Available: ${prod.inventoryQty}.`);
+              }
+
+              const lineTotal = Number((Number(prod.unitPriceKaram) * entry.quantity).toFixed(2));
+              subtotal = Number((subtotal + lineTotal).toFixed(2));
+              lineItems.push({
+                productId: prod.id,
+                pn: prod.pn,
+                productName: prod.name,
+                receiverUid: prod.receiverUid,
+                receiverUin: prod.receiverUin,
+                receiverName: prod.receiverName,
+                quantity: entry.quantity,
+                unitPriceKaram: Number(prod.unitPriceKaram),
+                lineTotalKaram: lineTotal,
+              });
+
+              const existingAlloc = allocMap.get(prod.receiverUid);
+              if (existingAlloc) {
+                existingAlloc.subtotalKaram = Number((existingAlloc.subtotalKaram + lineTotal).toFixed(2));
+                existingAlloc.feeKaram = Number((existingAlloc.subtotalKaram * feePct).toFixed(2));
+              } else {
+                allocMap.set(prod.receiverUid, {
+                  receiverUid: prod.receiverUid,
+                  receiverUin: prod.receiverUin,
+                  receiverName: prod.receiverName,
+                  subtotalKaram: lineTotal,
+                  feeKaram: Number((lineTotal * feePct).toFixed(2)),
+                });
+              }
+
+              if (!prod.isUnlimited) {
+                const nextQty = Number(prod.inventoryQty) - entry.quantity;
+                const nextProd: AkrmnaPayProduct = { ...prod, inventoryQty: nextQty, updatedAt: nowIso };
+                updatedProductsLocal.push(nextProd);
+                trx.update(doc(db, 'platform_records', prod.id), {
+                  payload: nextProd,
+                  updatedAt: nowIso,
+                });
+              }
+            }
+
+            const totalFee = Number((subtotal * feePct).toFixed(2));
+            const totalRequired = Number((subtotal + totalFee).toFixed(2));
+            if (liveBal < totalRequired) {
+              throw new Error(`Insufficient Spendable Karam balance (need ${totalRequired.toFixed(2)} K).`);
+            }
+            nextSenderBal = Number((liveBal - totalRequired).toFixed(2));
+
+            trx.set(
+              privRef,
+              {
+                uid: fb.uid,
+                uin: actor.uin,
+                email: (fb.email || actor.email).slice(0, 200),
+                balanceKaram: nextSenderBal,
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            );
+
+            const allocations = Array.from(allocMap.values());
+            allocations.forEach((alloc, idx) => {
+              const lId = `tx-${nowMs}-${idx}-${randHex.slice(0, 4)}`;
+              alloc.ledgerTxId = lId;
+              const lTx: LedgerTransaction = {
+                id: lId,
+                fromUid: fb.uid,
+                fromUin: actor.uin,
+                toUid: alloc.receiverUid,
+                toUin: alloc.receiverUin,
+                toName: alloc.receiverName,
+                amountKaram: alloc.subtotalKaram,
+                feeKaram: alloc.feeKaram,
+                type: 'PidCheckout',
+                tid,
+                pid: input.pid || matchedPlatform?.pid || lineItems[0]?.pn,
+                pn: lineItems.filter((li) => li.receiverUid === alloc.receiverUid).map((li) => li.pn).join(',').slice(0, 120),
+                description: `${input.optionType} Checkout (${tid}) · ${input.purpose || matchedPlatform?.platformName || input.pid || 'Products'}`.slice(0, 380),
+                scope: 'Global',
+                country: actor.country,
+                city: actor.city,
+                district: actor.district,
+                createdAt: nowIso,
+                isMock: false,
+              };
+              createdLedgersLocal.push(lTx);
+              trx.set(doc(db, 'ledger', lId), lTx);
+            });
+
+            committedTx = {
+              id: tid,
+              tid,
+              optionType: input.optionType,
+              pid: input.pid || matchedPlatform?.pid,
+              platformRecordId: matchedPlatform?.id,
+              senderUid: fb.uid,
+              senderUin: actor.uin,
+              senderName: actor.displayName,
+              receiverUid: allocations.length === 1 ? allocations[0].receiverUid : undefined,
+              receiverUin: allocations.map((a) => a.receiverUin).join(', '),
+              receiverName: allocations.map((a) => a.receiverName).join(', '),
+              receiverAllocations: allocations,
+              items: lineItems,
+              purpose: (input.purpose || `${input.optionType} PID Checkout`).slice(0, 240),
+              subtotalKaram: subtotal,
+              feeKaram: totalFee,
+              totalAmountKaram: totalRequired,
+              paymentStatus: 'Successful',
+              serviceStatus: 'NotApplicable',
+              subscriptionStatus: 'None',
+              refundStatus: 'None',
+              idempotencyKey: idemKey,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              isMock: false,
+            };
+
+            trx.set(doc(db, 'platform_records', tid), {
+              id: tid,
+              domain: 'pay_tx_record',
+              ownerUid: fb.uid,
+              title: `${tid} · ${committedTx.pid || 'Akrmna Pay'}`,
+              payload: stripUndefinedDeep(committedTx),
+              isMock: false,
+              updatedAt: nowIso,
+            });
+          });
+
+          if (!committedTx) return null;
+          usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextSenderBal } : u));
+          _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextSenderBal } : u)));
+          if (updatedProductsLocal.length > 0) {
+            const updMap = new Map(updatedProductsLocal.map((p) => [p.id, p]));
+            _setPayProducts((prev) => prev.map((p) => updMap.get(p.id) || p));
+          }
+          _setLedger((prev) => [...createdLedgersLocal, ...prev]);
+          _setPayTransactions((prev) => [committedTx!, ...prev]);
+          if (idemKey) idempotencyResultsRef.current.set(idemKey, committedTx);
+          showToast(`Checkout completed! TID: ${tid}`, 'success');
+          return committedTx;
+        }
+
+        // Option 4 (P2P) or Option 5 (Community Service)
+        const cleanReceiverUin = (input.directReceiverUin || '').trim();
+        const receiverUser = usersRef.current.find(
+          (u) => u.uin.toUpperCase() === cleanReceiverUin.toUpperCase() || u.uid === cleanReceiverUin
+        );
+        if (!receiverUser || receiverUser.uid === fb.uid) {
+          showToast('Please select a valid receiving UIN other than your own.', 'error');
+          return null;
+        }
+        const subtotal = Number(Number(input.amountKaram || 0).toFixed(2));
+        if (!Number.isFinite(subtotal) || subtotal <= 0) {
+          showToast('Please enter a valid positive Karam amount.', 'error');
+          return null;
+        }
+        const totalFee = Number((subtotal * feePct).toFixed(2));
+        const totalRequired = Number((subtotal + totalFee).toFixed(2));
+        const isCommunity = input.optionType === 'Option5';
+        const cleanPurpose = (input.purpose || (isCommunity ? 'Community service request' : 'P2P Karam transfer')).trim().slice(0, 240);
+
+        let committedDirectTx: AkrmnaPayTransaction | null = null;
+        let ledgerTxLocal: LedgerTransaction | null = null;
+        let nextSenderBal = actor.balanceKaram;
+
+        await runTransaction(db, async (trx) => {
+          const privRef = doc(db, 'users_private', fb.uid);
+          const privSnap = await trx.get(privRef);
+          const liveBal = privSnap.exists() ? Number(privSnap.data().balanceKaram || 0) : actor.balanceKaram;
+          if (liveBal < totalRequired) {
+            throw new Error(`Insufficient Spendable Karam balance (need ${totalRequired.toFixed(2)} K).`);
+          }
+          nextSenderBal = Number((liveBal - totalRequired).toFixed(2));
+          trx.set(
+            privRef,
+            {
+              uid: fb.uid,
+              uin: actor.uin,
+              email: (fb.email || actor.email).slice(0, 200),
+              balanceKaram: nextSenderBal,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+
+          const lId = `tx-${nowMs}-${randHex.slice(0, 6)}`;
+          ledgerTxLocal = {
+            id: lId,
+            fromUid: fb.uid,
+            fromUin: actor.uin,
+            ...(receiverUser.isMock ? {} : { toUid: receiverUser.uid }),
+            toUin: receiverUser.uin,
+            toName: receiverUser.displayName,
+            amountKaram: subtotal,
+            feeKaram: totalFee,
+            type: isCommunity ? 'CommunityService' : 'Transfer',
+            tid,
+            ...(input.pid ? { pid: input.pid } : {}),
+            description: `${isCommunity ? 'Community Service' : 'Akrmna Pay P2P'} (${tid}): ${cleanPurpose}`.slice(0, 380),
+            scope: 'Global',
+            country: actor.country,
+            city: actor.city,
+            district: actor.district,
+            createdAt: nowIso,
+            isMock: false,
+          };
+          trx.set(doc(db, 'ledger', lId), ledgerTxLocal);
+
+          committedDirectTx = {
+            id: tid,
+            tid,
+            optionType: input.optionType,
+            pid: input.pid,
+            senderUid: fb.uid,
+            senderUin: actor.uin,
+            senderName: actor.displayName,
+            receiverUid: receiverUser.uid,
+            receiverUin: receiverUser.uin,
+            receiverName: receiverUser.displayName,
+            receiverAllocations: [
+              {
+                receiverUid: receiverUser.uid,
+                receiverUin: receiverUser.uin,
+                receiverName: receiverUser.displayName,
+                subtotalKaram: subtotal,
+                feeKaram: totalFee,
+                ledgerTxId: lId,
+              },
+            ],
+            items: [],
+            purpose: cleanPurpose,
+            subtotalKaram: subtotal,
+            feeKaram: totalFee,
+            totalAmountKaram: totalRequired,
+            paymentStatus: 'Successful',
+            serviceStatus: isCommunity ? 'Awaiting Delivery' : 'NotApplicable',
+            serviceConfirmation: isCommunity ? 'Pending' : undefined,
+            subscriptionStatus: 'None',
+            refundStatus: isCommunity ? 'NotEligibleBeforeConfirmation' : 'None',
+            idempotencyKey: idemKey,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            isMock: false,
+          };
+
+          trx.set(doc(db, 'platform_records', tid), {
+            id: tid,
+            domain: 'pay_tx_record',
+            ownerUid: fb.uid,
+            title: `${tid} · ${isCommunity ? 'Community Service' : 'P2P Payment'}`,
+            payload: stripUndefinedDeep(committedDirectTx),
+            isMock: false,
+            updatedAt: nowIso,
+          });
+        });
+
+        if (!committedDirectTx) return null;
+        usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextSenderBal } : u));
+        _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextSenderBal } : u)));
+        if (ledgerTxLocal) _setLedger((prev) => [ledgerTxLocal!, ...prev]);
+        _setPayTransactions((prev) => [committedDirectTx!, ...prev]);
+        if (idemKey) idempotencyResultsRef.current.set(idemKey, committedDirectTx);
+        showToast(
+          isCommunity
+            ? `Community payment sent (${tid}). Awaiting service delivery from ${receiverUser.uin}.`
+            : `Sent ${subtotal} K to ${receiverUser.uin}. TID: ${tid}`,
+          'success'
+        );
+        return committedDirectTx;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Akrmna Pay transaction failed.';
+        showToast(msg, 'error');
+        return null;
+      } finally {
+        if (idemKey) inFlightKeysRef.current.delete(idemKey);
+      }
+    },
+    [adminConfig.monthlyServiceFeePct, currentUser, requireAuth, showToast]
+  );
+
+  const createSubscriptionPlan = useCallback(
+    async (input: {
+      platformId: string;
+      planName: string;
+      description?: string;
+      priceKaram: number;
+      billingPeriod: 'Weekly' | 'Monthly' | 'Yearly';
+    }): Promise<AkrmnaPaySubscriptionPlan | null> => {
+      if (!requireAuth('create a subscription plan under a PID')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const plat = payPlatformsRef.current.find((p) => p.id === input.platformId);
+      if (!plat || plat.ownerUid !== actor.uid) {
+        showToast('Only the PID owner can create subscription plans for this platform.', 'error');
+        return null;
+      }
+      const cleanPrice = Number(Number(input.priceKaram).toFixed(2));
+      if (!Number.isFinite(cleanPrice) || cleanPrice <= 0) {
+        showToast('Subscription price must be positive.', 'error');
+        return null;
+      }
+      const nowIso = new Date().toISOString();
+      const id = `paysubplan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const plan: AkrmnaPaySubscriptionPlan = {
+        id,
+        pid: plat.pid,
+        platformRecordId: plat.id,
+        ownerUid: actor.uid,
+        ownerUin: actor.uin,
+        ownerName: actor.displayName,
+        planName: input.planName.trim().slice(0, 120) || `${plat.pid} Plan`,
+        description: input.description?.trim().slice(0, 400),
+        priceKaram: cleanPrice,
+        billingPeriod: input.billingPeriod,
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      _setPaySubscriptionPlans((prev) => [plan, ...prev]);
+      await syncRecordToFirestore('pay_subscription_plan', plan.id, `${plan.pid} · ${plan.planName}`, plan, false, actor.uid);
+      showToast(`Created ${plan.billingPeriod} subscription "${plan.planName}" under ${plan.pid}.`, 'success');
+      return plan;
+    },
+    [currentUser, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const updateSubscriptionPlanPrice = useCallback(
+    async (planId: string, newPriceKaram: number): Promise<boolean> => {
+      if (!requireAuth('update subscription plan pricing')) return false;
+      const fb = firebaseUserRef.current!;
+      const plan = paySubscriptionPlansRef.current.find((p) => p.id === planId);
+      if (!plan || plan.ownerUid !== fb.uid) return false;
+      const cleanPrice = Number(Number(newPriceKaram).toFixed(2));
+      if (!Number.isFinite(cleanPrice) || cleanPrice <= 0) return false;
+      const nowIso = new Date().toISOString();
+      const updated: AkrmnaPaySubscriptionPlan = {
+        ...plan,
+        previousPriceKaram: plan.priceKaram,
+        priceKaram: cleanPrice,
+        priceChangedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      _setPaySubscriptionPlans((prev) => prev.map((p) => (p.id === planId ? updated : p)));
+      await syncRecordToFirestore('pay_subscription_plan', plan.id, `${plan.pid} · ${plan.planName}`, updated, false, plan.ownerUid);
+      showToast(`Updated plan price to ${cleanPrice} K. Existing subscribers will receive advance price-change disclosure before renewal.`, 'info');
+      return true;
+    },
+    [requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const subscribeToPlan = useCallback(
+    async (planId: string, idempotencyKey?: string): Promise<AkrmnaPaySubscription | null> => {
+      if (!requireAuth('authorize a recurring subscription')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const plan = paySubscriptionPlansRef.current.find((p) => p.id === planId);
+      if (!plan) {
+        showToast('Subscription plan not found.', 'error');
+        return null;
+      }
+      if (plan.ownerUid === actor.uid) {
+        showToast('You cannot subscribe to your own plan.', 'error');
+        return null;
+      }
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const randHex = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+      const tid = `TID-${nowMs}-${randHex}`;
+      const subId = `paysub-${nowMs}-${randHex.slice(0, 4)}`;
+      const feePct = (adminConfig.monthlyServiceFeePct ?? 1) / 100;
+      const feeKaram = Number((plan.priceKaram * feePct).toFixed(2));
+      const totalRequired = Number((plan.priceKaram + feeKaram).toFixed(2));
+      const nextDate = nextBillingDateIso(nowIso, plan.billingPeriod);
+
+      let nextBal = actor.balanceKaram;
+      let createdSub: AkrmnaPaySubscription | null = null;
+      let createdLedger: LedgerTransaction | null = null;
+      let createdTx: AkrmnaPayTransaction | null = null;
+
+      try {
+        await runTransaction(db, async (trx) => {
+          const privRef = doc(db, 'users_private', fb.uid);
+          const privSnap = await trx.get(privRef);
+          const liveBal = privSnap.exists() ? Number(privSnap.data().balanceKaram || 0) : actor.balanceKaram;
+          if (liveBal < totalRequired) {
+            throw new Error(`Insufficient Spendable Karam to start subscription (need ${totalRequired.toFixed(2)} K).`);
+          }
+          nextBal = Number((liveBal - totalRequired).toFixed(2));
+          trx.set(
+            privRef,
+            {
+              uid: fb.uid,
+              uin: actor.uin,
+              email: (fb.email || actor.email).slice(0, 200),
+              balanceKaram: nextBal,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+
+          const lId = `tx-${nowMs}-${randHex.slice(0, 6)}`;
+          createdLedger = {
+            id: lId,
+            fromUid: fb.uid,
+            fromUin: actor.uin,
+            toUid: plan.ownerUid,
+            toUin: plan.ownerUin,
+            toName: plan.ownerName,
+            amountKaram: plan.priceKaram,
+            feeKaram,
+            type: 'PaySubscription',
+            tid,
+            pid: plan.pid,
+            description: `Subscription "${plan.planName}" (${plan.billingPeriod}) · PID ${plan.pid} · ${tid}`,
+            scope: 'Global',
+            country: actor.country,
+            city: actor.city,
+            district: actor.district,
+            createdAt: nowIso,
+            isMock: false,
+          };
+          trx.set(doc(db, 'ledger', lId), createdLedger);
+
+          createdSub = {
+            id: subId,
+            planId: plan.id,
+            pid: plan.pid,
+            platformRecordId: plan.platformRecordId,
+            ownerUid: plan.ownerUid,
+            ownerUin: plan.ownerUin,
+            ownerName: plan.ownerName,
+            subscriberUid: fb.uid,
+            subscriberUin: actor.uin,
+            subscriberName: actor.displayName,
+            planName: plan.planName,
+            priceKaram: plan.priceKaram,
+            billingPeriod: plan.billingPeriod,
+            status: 'Active',
+            nextPaymentDate: nextDate,
+            paidThroughDate: nextDate,
+            history: [
+              {
+                tid,
+                chargedAt: nowIso,
+                amountKaram: plan.priceKaram,
+                feeKaram,
+                status: 'Successful',
+                note: `Initial authorization (${plan.billingPeriod})`,
+              },
+            ],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            isMock: false,
+          };
+          trx.set(doc(db, 'platform_records', subId), {
+            id: subId,
+            domain: 'pay_subscription',
+            ownerUid: fb.uid,
+            title: `${plan.pid} · ${plan.planName}`,
+            payload: stripUndefinedDeep(createdSub),
+            isMock: false,
+            updatedAt: nowIso,
+          });
+
+          createdTx = {
+            id: tid,
+            tid,
+            optionType: 'Option3',
+            pid: plan.pid,
+            platformRecordId: plan.platformRecordId,
+            senderUid: fb.uid,
+            senderUin: actor.uin,
+            senderName: actor.displayName,
+            receiverUid: plan.ownerUid,
+            receiverUin: plan.ownerUin,
+            receiverName: plan.ownerName,
+            receiverAllocations: [
+              {
+                receiverUid: plan.ownerUid,
+                receiverUin: plan.ownerUin,
+                receiverName: plan.ownerName,
+                subtotalKaram: plan.priceKaram,
+                feeKaram,
+                ledgerTxId: lId,
+              },
+            ],
+            items: [],
+            purpose: `Subscription: ${plan.planName} (${plan.billingPeriod})`,
+            subtotalKaram: plan.priceKaram,
+            feeKaram,
+            totalAmountKaram: totalRequired,
+            paymentStatus: 'Successful',
+            serviceStatus: 'NotApplicable',
+            subscriptionId: subId,
+            subscriptionStatus: 'Active',
+            refundStatus: 'None',
+            idempotencyKey,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            isMock: false,
+          };
+          trx.set(doc(db, 'platform_records', tid), {
+            id: tid,
+            domain: 'pay_tx_record',
+            ownerUid: fb.uid,
+            title: `${tid} · ${plan.planName}`,
+            payload: stripUndefinedDeep(createdTx),
+            isMock: false,
+            updatedAt: nowIso,
+          });
+        });
+
+        usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u));
+        _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u)));
+        if (createdLedger) _setLedger((prev) => [createdLedger!, ...prev]);
+        if (createdSub) _setPaySubscriptions((prev) => [createdSub!, ...prev]);
+        if (createdTx) _setPayTransactions((prev) => [createdTx!, ...prev]);
+        showToast(`Authorized ${plan.planName} (${plan.billingPeriod})! TID: ${tid}`, 'success');
+        return createdSub;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Subscription authorization failed.', 'error');
+        return null;
+      }
+    },
+    [adminConfig.monthlyServiceFeePct, currentUser, requireAuth, showToast]
+  );
+
+  const renewSubscriptionCycle = useCallback(
+    async (subscriptionId: string, acknowledgePriceChange = false): Promise<boolean> => {
+      if (!requireAuth('process subscription renewal')) return false;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const sub = paySubscriptionsRef.current.find((s) => s.id === subscriptionId);
+      if (!sub || sub.subscriberUid !== fb.uid) return false;
+      if (sub.status === 'Cancelled') {
+        showToast('Subscription is cancelled — no further payments can be collected.', 'error');
+        return false;
+      }
+      const plan = paySubscriptionPlansRef.current.find((p) => p.id === sub.planId);
+      const effectivePrice = plan ? plan.priceKaram : sub.priceKaram;
+      if (plan && plan.priceKaram !== sub.priceKaram && !acknowledgePriceChange) {
+        showToast(
+          `Price change disclosure: "${sub.planName}" changed from ${sub.priceKaram} K to ${plan.priceKaram} K. Please confirm the new price before renewal.`,
+          'info'
+        );
+        return false;
+      }
+
+      const feePct = (adminConfig.monthlyServiceFeePct ?? 1) / 100;
+      const feeKaram = Number((effectivePrice * feePct).toFixed(2));
+      const totalRequired = Number((effectivePrice + feeKaram).toFixed(2));
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const randHex = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+      const tid = `TID-${nowMs}-${randHex}`;
+
+      try {
+        let nextBal = actor.balanceKaram;
+        let updatedSub: AkrmnaPaySubscription | null = null;
+        let ledgerTxLocal: LedgerTransaction | null = null;
+        let payTxLocal: AkrmnaPayTransaction | null = null;
+
+        await runTransaction(db, async (trx) => {
+          const privRef = doc(db, 'users_private', fb.uid);
+          const privSnap = await trx.get(privRef);
+          const liveBal = privSnap.exists() ? Number(privSnap.data().balanceKaram || 0) : actor.balanceKaram;
+          if (liveBal < totalRequired) {
+            // Failed renewal must NEVER record Successful
+            const failedSub: AkrmnaPaySubscription = {
+              ...sub,
+              status: 'PaymentFailed',
+              lastError: `Insufficient Spendable Balance (needed ${totalRequired.toFixed(2)} K)`,
+              history: [
+                {
+                  tid,
+                  chargedAt: nowIso,
+                  amountKaram: effectivePrice,
+                  feeKaram,
+                  status: 'Failed',
+                  note: 'Failed renewal: insufficient balance',
+                },
+                ...sub.history,
+              ],
+              updatedAt: nowIso,
+            };
+            updatedSub = failedSub;
+            trx.update(doc(db, 'platform_records', sub.id), {
+              payload: stripUndefinedDeep(failedSub),
+              updatedAt: nowIso,
+            });
+            payTxLocal = {
+              id: tid,
+              tid,
+              optionType: 'Option3',
+              pid: sub.pid,
+              platformRecordId: sub.platformRecordId,
+              senderUid: fb.uid,
+              senderUin: actor.uin,
+              senderName: actor.displayName,
+              receiverUid: sub.ownerUid,
+              receiverUin: sub.ownerUin,
+              receiverName: sub.ownerName,
+              receiverAllocations: [],
+              items: [],
+              purpose: `Failed renewal: ${sub.planName}`,
+              subtotalKaram: effectivePrice,
+              feeKaram,
+              totalAmountKaram: totalRequired,
+              paymentStatus: 'Failed',
+              serviceStatus: 'NotApplicable',
+              subscriptionId: sub.id,
+              subscriptionStatus: 'PaymentFailed',
+              refundStatus: 'None',
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              isMock: false,
+            };
+            trx.set(doc(db, 'platform_records', tid), {
+              id: tid,
+              domain: 'pay_tx_record',
+              ownerUid: fb.uid,
+              title: `${tid} · Failed Renewal`,
+              payload: stripUndefinedDeep(payTxLocal),
+              isMock: false,
+              updatedAt: nowIso,
+            });
+            return;
+          }
+
+          nextBal = Number((liveBal - totalRequired).toFixed(2));
+          trx.set(
+            privRef,
+            {
+              uid: fb.uid,
+              uin: actor.uin,
+              email: (fb.email || actor.email).slice(0, 200),
+              balanceKaram: nextBal,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+
+          const lId = `tx-${nowMs}-${randHex.slice(0, 6)}`;
+          ledgerTxLocal = {
+            id: lId,
+            fromUid: fb.uid,
+            fromUin: actor.uin,
+            toUid: sub.ownerUid,
+            toUin: sub.ownerUin,
+            toName: sub.ownerName,
+            amountKaram: effectivePrice,
+            feeKaram,
+            type: 'PaySubscription',
+            tid,
+            pid: sub.pid,
+            description: `Renewal "${sub.planName}" · PID ${sub.pid} · ${tid}`,
+            scope: 'Global',
+            country: actor.country,
+            city: actor.city,
+            district: actor.district,
+            createdAt: nowIso,
+            isMock: false,
+          };
+          trx.set(doc(db, 'ledger', lId), ledgerTxLocal);
+
+          const nextDate = nextBillingDateIso(sub.paidThroughDate || nowIso, sub.billingPeriod);
+          updatedSub = {
+            ...sub,
+            priceKaram: effectivePrice,
+            pendingNewPriceKaram: undefined,
+            status: 'Active',
+            lastError: undefined,
+            nextPaymentDate: nextDate,
+            paidThroughDate: nextDate,
+            history: [
+              {
+                tid,
+                chargedAt: nowIso,
+                amountKaram: effectivePrice,
+                feeKaram,
+                status: 'Successful',
+                note: `Cycle renewed (${sub.billingPeriod})`,
+              },
+              ...sub.history,
+            ],
+            updatedAt: nowIso,
+          };
+          trx.update(doc(db, 'platform_records', sub.id), {
+            payload: stripUndefinedDeep(updatedSub),
+            updatedAt: nowIso,
+          });
+
+          payTxLocal = {
+            id: tid,
+            tid,
+            optionType: 'Option3',
+            pid: sub.pid,
+            platformRecordId: sub.platformRecordId,
+            senderUid: fb.uid,
+            senderUin: actor.uin,
+            senderName: actor.displayName,
+            receiverUid: sub.ownerUid,
+            receiverUin: sub.ownerUin,
+            receiverName: sub.ownerName,
+            receiverAllocations: [
+              {
+                receiverUid: sub.ownerUid,
+                receiverUin: sub.ownerUin,
+                receiverName: sub.ownerName,
+                subtotalKaram: effectivePrice,
+                feeKaram,
+                ledgerTxId: lId,
+              },
+            ],
+            items: [],
+            purpose: `Subscription Renewal: ${sub.planName}`,
+            subtotalKaram: effectivePrice,
+            feeKaram,
+            totalAmountKaram: totalRequired,
+            paymentStatus: 'Successful',
+            serviceStatus: 'NotApplicable',
+            subscriptionId: sub.id,
+            subscriptionStatus: 'Active',
+            refundStatus: 'None',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            isMock: false,
+          };
+          trx.set(doc(db, 'platform_records', tid), {
+            id: tid,
+            domain: 'pay_tx_record',
+            ownerUid: fb.uid,
+            title: `${tid} · ${sub.planName}`,
+            payload: stripUndefinedDeep(payTxLocal),
+            isMock: false,
+            updatedAt: nowIso,
+          });
+        });
+
+        if (updatedSub) {
+          const finalSub = updatedSub as AkrmnaPaySubscription;
+          _setPaySubscriptions((prev) => prev.map((s) => (s.id === sub.id ? finalSub : s)));
+          if (payTxLocal) _setPayTransactions((prev) => [payTxLocal!, ...prev]);
+          if (finalSub.status === 'PaymentFailed') {
+            showToast(`Renewal failed (${tid}): ${finalSub.lastError}`, 'error');
+            return false;
+          }
+          usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u));
+          _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u)));
+          if (ledgerTxLocal) _setLedger((prev) => [ledgerTxLocal!, ...prev]);
+          showToast(`Subscription renewed! TID: ${tid}`, 'success');
+          return true;
+        }
+        return false;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Subscription renewal failed.', 'error');
+        return false;
+      }
+    },
+    [adminConfig.monthlyServiceFeePct, currentUser, requireAuth, showToast]
+  );
+
+  const cancelSubscription = useCallback(
+    async (subscriptionId: string): Promise<boolean> => {
+      if (!requireAuth('cancel a subscription')) return false;
+      const fb = firebaseUserRef.current!;
+      const sub = paySubscriptionsRef.current.find((s) => s.id === subscriptionId);
+      if (!sub || sub.subscriberUid !== fb.uid) return false;
+      if (sub.status === 'Cancelled') return true;
+      const nowIso = new Date().toISOString();
+      const updated: AkrmnaPaySubscription = {
+        ...sub,
+        status: 'Cancelled',
+        cancelledAt: nowIso,
+        history: [
+          {
+            tid: `CANCEL-${Date.now()}`,
+            chargedAt: nowIso,
+            amountKaram: 0,
+            feeKaram: 0,
+            status: 'Cancelled',
+            note: `Cancelled by customer; access retained through ${new Date(sub.paidThroughDate).toLocaleDateString()}`,
+          },
+          ...sub.history,
+        ],
+        updatedAt: nowIso,
+      };
+      _setPaySubscriptions((prev) => prev.map((s) => (s.id === sub.id ? updated : s)));
+      await updateDoc(doc(db, 'platform_records', sub.id), {
+        payload: stripUndefinedDeep(updated),
+        updatedAt: nowIso,
+      });
+      showToast(`Subscription cancelled. Next scheduled payment stopped; access retained through ${new Date(sub.paidThroughDate).toLocaleDateString()}.`, 'info');
+      return true;
+    },
+    [requireAuth, showToast]
+  );
+
+  const submitCommunityServiceDelivery = useCallback(
+    async (tid: string, deliveryNote: string): Promise<boolean> => {
+      if (!requireAuth('submit community service delivery')) return false;
+      const fb = firebaseUserRef.current!;
+      const tx = payTransactionsRef.current.find((t) => t.tid === tid || t.id === tid);
+      if (!tx || tx.optionType !== 'Option5') return false;
+      if (tx.receiverUid !== fb.uid) {
+        showToast('Only the designated service receiver can submit delivery.', 'error');
+        return false;
+      }
+      if (tx.serviceStatus !== 'Awaiting Delivery') {
+        showToast(`Cannot submit delivery while service status is ${tx.serviceStatus}.`, 'error');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      const note = deliveryNote.trim().slice(0, 400) || 'Service delivered';
+      await updateDoc(doc(db, 'platform_records', tx.id), {
+        'payload.serviceStatus': 'Delivery Submitted',
+        'payload.deliveryNote': note,
+        'payload.deliverySubmittedAt': nowIso,
+        'payload.updatedAt': nowIso,
+        updatedAt: nowIso,
+      });
+      _setPayTransactions((prev) =>
+        prev.map((p) =>
+          p.id === tx.id
+            ? { ...p, serviceStatus: 'Delivery Submitted', deliveryNote: note, deliverySubmittedAt: nowIso, updatedAt: nowIso }
+            : p
+        )
+      );
+      showToast(`Service delivery submitted for ${tx.tid}. Waiting for sender examination & confirmation.`, 'success');
+      return true;
+    },
+    [requireAuth, showToast]
+  );
+
+  const confirmCommunityServiceDelivery = useCallback(
+    async (tid: string, decision: 'confirm' | 'dispute'): Promise<boolean> => {
+      if (!requireAuth('confirm or dispute community service delivery')) return false;
+      const fb = firebaseUserRef.current!;
+      const tx = payTransactionsRef.current.find((t) => t.tid === tid || t.id === tid);
+      if (!tx || tx.optionType !== 'Option5') return false;
+      if (tx.senderUid !== fb.uid) {
+        showToast('Only the sender can examine and confirm or dispute this service.', 'error');
+        return false;
+      }
+      if (tx.serviceStatus !== 'Awaiting Delivery' && tx.serviceStatus !== 'Delivery Submitted') {
+        showToast(`Service status is already ${tx.serviceStatus}.`, 'info');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      const isConfirm = decision === 'confirm';
+      const nextServiceStatus = isConfirm ? 'Completed' : 'Disputed';
+      const nextConfirmation = isConfirm ? 'Confirmed' : 'Disputed';
+      const nextRefundStatus = isConfirm ? 'Eligible' : 'NotEligibleBeforeConfirmation';
+
+      await updateDoc(doc(db, 'platform_records', tx.id), {
+        'payload.serviceStatus': nextServiceStatus,
+        'payload.serviceConfirmation': nextConfirmation,
+        'payload.serviceConfirmedAt': nowIso,
+        'payload.refundStatus': nextRefundStatus,
+        'payload.updatedAt': nowIso,
+        updatedAt: nowIso,
+      });
+      _setPayTransactions((prev) =>
+        prev.map((p) =>
+          p.id === tx.id
+            ? {
+                ...p,
+                serviceStatus: nextServiceStatus,
+                serviceConfirmation: nextConfirmation,
+                serviceConfirmedAt: nowIso,
+                refundStatus: nextRefundStatus,
+                updatedAt: nowIso,
+              }
+            : p
+        )
+      );
+      showToast(
+        isConfirm
+          ? `Service confirmed & Completed (${tx.tid}). Post-confirmation refund examination is now available if needed.`
+          : `Service marked Disputed (${tx.tid}). Refund examination remains blocked until service is confirmed.`,
+        isConfirm ? 'success' : 'info'
+      );
+      return true;
+    },
+    [requireAuth, showToast]
+  );
+
+  const requestCommunityRefundExamination = useCallback(
+    async (tid: string, reason: string): Promise<boolean> => {
+      if (!requireAuth('request post-confirmation refund examination')) return false;
+      const fb = firebaseUserRef.current!;
+      const tx = payTransactionsRef.current.find((t) => t.tid === tid || t.id === tid);
+      if (!tx || tx.optionType !== 'Option5') return false;
+      if (tx.senderUid !== fb.uid) {
+        showToast('Only the sender can request a refund examination.', 'error');
+        return false;
+      }
+      if (tx.serviceStatus !== 'Completed' || tx.serviceConfirmation !== 'Confirmed') {
+        showToast('Refund examination is NOT permitted before service delivery has been confirmed by the sender.', 'error');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      const cleanReason = reason.trim().slice(0, 300) || 'Post-confirmation quality/delivery review';
+      await updateDoc(doc(db, 'platform_records', tx.id), {
+        'payload.refundStatus': 'Examining',
+        'payload.refundReason': cleanReason,
+        'payload.updatedAt': nowIso,
+        updatedAt: nowIso,
+      });
+      _setPayTransactions((prev) =>
+        prev.map((p) =>
+          p.id === tx.id ? { ...p, refundStatus: 'Examining', refundReason: cleanReason, updatedAt: nowIso } : p
+        )
+      );
+      showToast(`Refund examination opened for ${tx.tid} (subject to review — does not guarantee refund).`, 'info');
+      return true;
+    },
+    [requireAuth, showToast]
+  );
+
+  const resolveCommunityRefundExamination = useCallback(
+    async (tid: string, approve: boolean, note: string): Promise<boolean> => {
+      if (!requireAuth('resolve refund examination')) return false;
+      const fb = firebaseUserRef.current!;
+      const tx = payTransactionsRef.current.find((t) => t.tid === tid || t.id === tid);
+      if (!tx || tx.optionType !== 'Option5' || tx.receiverUid !== fb.uid) return false;
+      if (tx.serviceStatus !== 'Completed' || tx.refundStatus !== 'Examining') return false;
+      const nowIso = new Date().toISOString();
+      const nextRefundStatus = approve ? 'RefundApproved' : 'RefundDenied';
+      const nextPayStatus = approve ? 'Reversed' : tx.paymentStatus;
+      const cleanReason = note.trim().slice(0, 300) || (approve ? 'Approved after review' : 'Denied after review');
+
+      await updateDoc(doc(db, 'platform_records', tx.id), {
+        'payload.refundStatus': nextRefundStatus,
+        'payload.paymentStatus': nextPayStatus,
+        'payload.refundReason': cleanReason,
+        'payload.updatedAt': nowIso,
+        updatedAt: nowIso,
+      });
+      _setPayTransactions((prev) =>
+        prev.map((p) =>
+          p.id === tx.id
+            ? { ...p, refundStatus: nextRefundStatus, paymentStatus: nextPayStatus, refundReason: cleanReason, updatedAt: nowIso }
+            : p
+        )
+      );
+      showToast(approve ? `Refund approved for ${tx.tid}.` : `Refund denied for ${tx.tid} after review.`, 'info');
+      return true;
+    },
+    [requireAuth, showToast]
+  );
+
+  const issuePrintedKaram = useCallback(
+    async (amountKaram: number): Promise<PrintedKaramVoucher | null> => {
+      if (!requireAuth('issue self-printed Karam from your balance')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const cleanAmt = Number(Number(amountKaram).toFixed(2));
+      if (!Number.isFinite(cleanAmt) || cleanAmt <= 0 || cleanAmt > 100_000) {
+        showToast('Printed Karam amount must be between 0.01 and 100,000 K.', 'error');
+        return null;
+      }
+
+      const { plain, masked } = generatePrintedKaramCode();
+      const voucherHash = await hashVoucherReferenceHex(plain);
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const ledgerId = `tx-pkissue-${nowMs}`;
+
+      try {
+        let nextBal = actor.balanceKaram;
+        await runTransaction(db, async (trx) => {
+          const privRef = doc(db, 'users_private', fb.uid);
+          const privSnap = await trx.get(privRef);
+          const liveBal = privSnap.exists() ? Number(privSnap.data().balanceKaram || 0) : actor.balanceKaram;
+          if (liveBal < cleanAmt) {
+            throw new Error(`Insufficient Spendable Karam balance (need ${cleanAmt.toFixed(2)} K).`);
+          }
+          nextBal = Number((liveBal - cleanAmt).toFixed(2));
+          trx.set(
+            privRef,
+            {
+              uid: fb.uid,
+              uin: actor.uin,
+              email: (fb.email || actor.email).slice(0, 200),
+              balanceKaram: nextBal,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+
+          trx.set(doc(db, 'printed_karam', voucherHash), {
+            id: voucherHash,
+            voucherHash,
+            maskedHint: masked,
+            issuerUid: fb.uid,
+            issuerUin: actor.uin,
+            issuerName: actor.displayName.slice(0, 120),
+            amountKaram: cleanAmt,
+            status: 'Issued',
+            issuedAt: nowIso,
+          });
+
+          const lTx: LedgerTransaction = {
+            id: ledgerId,
+            fromUid: fb.uid,
+            fromUin: actor.uin,
+            toUin: 'PRINTED-KARAM',
+            toName: 'Self-Printed Karam Voucher',
+            amountKaram: cleanAmt,
+            feeKaram: 0,
+            type: 'PrintedKaramIssue',
+            description: `Issued Printed Karam (${masked})`,
+            scope: 'Global',
+            country: actor.country,
+            city: actor.city,
+            district: actor.district,
+            createdAt: nowIso,
+            isMock: false,
+          };
+          trx.set(doc(db, 'ledger', ledgerId), lTx);
+        });
+
+        try {
+          const prevLocal = JSON.parse(localStorage.getItem(`akrmna_pk_plain_${fb.uid}`) || '{}') as Record<string, string>;
+          prevLocal[voucherHash] = plain;
+          localStorage.setItem(`akrmna_pk_plain_${fb.uid}`, JSON.stringify(prevLocal));
+        } catch {
+          // ignore quota error
+        }
+
+        const voucher: PrintedKaramVoucher = {
+          id: voucherHash,
+          voucherHash,
+          maskedHint: masked,
+          issuerUid: fb.uid,
+          issuerUin: actor.uin,
+          issuerName: actor.displayName,
+          amountKaram: cleanAmt,
+          status: 'Issued',
+          issuedAt: nowIso,
+          localReferenceCode: plain,
+        };
+
+        usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u));
+        _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u)));
+        _setPrintedKaramVouchers((prev) => [voucher, ...prev.filter((v) => v.id !== voucherHash)]);
+        showToast(`Printed ${cleanAmt} Karam! Copy or print your reference code safely.`, 'success');
+        return voucher;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to issue Printed Karam.', 'error');
+        return null;
+      }
+    },
+    [currentUser, requireAuth, showToast]
+  );
+
+  const redeemPrintedKaram = useCallback(
+    async (referenceCode: string): Promise<{ ok: boolean; amountKaram?: number; message: string }> => {
+      if (!requireAuth('redeem a Printed Karam reference number')) {
+        return { ok: false, message: 'Please sign in first.' };
+      }
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const cleanedInput = referenceCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      if (cleanedInput.length < 10) {
+        const msg = 'Enter a valid Printed Karam reference number (e.g. AKP-XXXX-XXXX-XXXX-XXXX).';
+        showToast(msg, 'error');
+        return { ok: false, message: msg };
+      }
+      const voucherHash = await hashVoucherReferenceHex(cleanedInput);
+      const claimId = `claim_pk_${voucherHash}_${fb.uid}`;
+      const nowIso = new Date().toISOString();
+
+      try {
+        let redeemedAmt = 0;
+        let nextBal = actor.balanceKaram;
+
+        await runTransaction(db, async (trx) => {
+          const vRef = doc(db, 'printed_karam', voucherHash);
+          const vSnap = await trx.get(vRef);
+          if (!vSnap.exists()) {
+            throw new Error('Invalid Printed Karam reference number.');
+          }
+          const vData = vSnap.data() as PrintedKaramVoucher;
+          if (vData.status !== 'Issued') {
+            throw new Error('This Printed Karam reference number has already been redeemed.');
+          }
+
+          const privRef = doc(db, 'users_private', fb.uid);
+          const privSnap = await trx.get(privRef);
+          const liveBal = privSnap.exists() ? Number(privSnap.data().balanceKaram || 0) : actor.balanceKaram;
+
+          redeemedAmt = Number(vData.amountKaram);
+          nextBal = Number((liveBal + redeemedAmt).toFixed(2));
+
+          trx.set(doc(db, 'karam_claims', claimId), {
+            id: claimId,
+            claimantUid: fb.uid,
+            sourceType: 'printed_karam_redeem',
+            sourceId: voucherHash,
+            amountKaram: redeemedAmt,
+            createdAt: nowIso,
+          });
+
+          trx.update(vRef, {
+            status: 'Redeemed',
+            redeemedByUid: fb.uid,
+            redeemedByUin: actor.uin,
+            redeemedByName: actor.displayName.slice(0, 120),
+            redeemedAt: nowIso,
+          });
+
+          trx.set(
+            privRef,
+            {
+              uid: fb.uid,
+              uin: actor.uin,
+              email: (fb.email || actor.email).slice(0, 200),
+              balanceKaram: nextBal,
+              lastCreditClaimId: claimId,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+        });
+
+        usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u));
+        _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextBal } : u)));
+        _setPrintedKaramVouchers((prev) =>
+          prev.map((v) =>
+            v.id === voucherHash
+              ? {
+                  ...v,
+                  status: 'Redeemed',
+                  redeemedByUid: fb.uid,
+                  redeemedByUin: actor.uin,
+                  redeemedByName: actor.displayName,
+                  redeemedAt: nowIso,
+                  localReferenceCode: undefined,
+                }
+              : v
+          )
+        );
+        try {
+          const prevLocal = JSON.parse(localStorage.getItem(`akrmna_pk_plain_${fb.uid}`) || '{}') as Record<string, string>;
+          delete prevLocal[voucherHash];
+          localStorage.setItem(`akrmna_pk_plain_${fb.uid}`, JSON.stringify(prevLocal));
+        } catch {
+          // ignore
+        }
+
+        const okMsg = `Redeemed +${redeemedAmt} Karam into ${actor.uin}! Reference number deactivated.`;
+        showToast(okMsg, 'success');
+        return { ok: true, amountKaram: redeemedAmt, message: okMsg };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to redeem Printed Karam.';
+        showToast(msg, 'error');
+        return { ok: false, message: msg };
+      }
+    },
+    [currentUser, requireAuth, showToast]
+  );
+
   return (
     <AkrmnaContext.Provider
       value={{
@@ -5905,6 +7529,28 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         previousVersionBackup,
         saveAndReplacePreviousBackup,
         restoreFromPreviousBackup,
+        payPlatforms,
+        payProducts,
+        paySubscriptionPlans,
+        paySubscriptions,
+        payTransactions,
+        printedKaramVouchers,
+        registerPayPlatform,
+        authorizePidReceiver,
+        removePidReceiver,
+        upsertPayProduct,
+        executePidCheckout,
+        createSubscriptionPlan,
+        updateSubscriptionPlanPrice,
+        subscribeToPlan,
+        renewSubscriptionCycle,
+        cancelSubscription,
+        submitCommunityServiceDelivery,
+        confirmCommunityServiceDelivery,
+        requestCommunityRefundExamination,
+        resolveCommunityRefundExamination,
+        issuePrintedKaram,
+        redeemPrintedKaram,
       }}
     >
       {children}

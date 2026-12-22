@@ -41,9 +41,10 @@ import {
   resolveAppreciationConfirmation,
 } from '../lib/serviceMatcher';
 import { AkrmnaPayWidgetModal } from '../components/AkrmnaPayWidgetModal';
+import { AkrmnaPayHub } from '../components/AkrmnaPayHub';
 import type { AreaScope, SavedBatchPayment, WealthSuccessor } from '../types/akrmna';
 
-type BankTab = 'overview' | 'p2p' | 'transfer' | 'basket' | 'widget' | 'ledger' | 'successors';
+type BankTab = 'overview' | 'akrmna_pay' | 'p2p' | 'transfer' | 'basket' | 'widget' | 'ledger' | 'successors';
 
 export const BankEconomyView: React.FC = () => {
   const {
@@ -475,17 +476,29 @@ export const BankEconomyView: React.FC = () => {
   const usdVal = (currentUser.balanceKaram * adminConfig.karamToUsd).toLocaleString();
   const sarVal = (currentUser.balanceKaram * adminConfig.karamToUsd * adminConfig.usdToSar).toLocaleString();
 
-  const sdkSnippet = `<div id="akrmna-pay-button"></div>
+  const sdkSnippet = `<!-- Widget 1: PID Checkout Widget + Widget 2: PN Product Widget -->
+<div id="akrmna-product-pn1"></div>
+<div id="akrmna-pay-button"></div>
 <script src="${window.location.origin}/api/widget/sdk.js"></script>
 <script>
   const akPay = new AkrmnaBankWidget({
-    ${widgetReceiver.trim() ? `receiverUin: '${widgetReceiver.trim().replace(/'/g, "\\'")}', // locked to this merchant UIN` : `// receiverUin: 'UIN-MERCHANT', // omit to leave receiver open for the payer`}
+    pid: 'YOUR-PLATFORM-PID', // unique PID registered under your UIN
+    ${widgetReceiver.trim() ? `receiverUin: '${widgetReceiver.trim().replace(/'/g, "\\'")}',` : `// receiverUin: 'UIN-MERCHANT',`}
     amountKaram: ${Number(widgetAmount) || 0},
     reference: '${widgetRef.replace(/'/g, "\\'")}',
-    onConfirmed: (res) => console.log('Confirmed Karam Tx:', res.confirmationId, res.senderUin, '->', res.receiverUin),
+    onConfirmed: (res) => console.log('Confirmed TID:', res.tid, res.senderUin, '->', res.receiverUin),
     onCancel: () => console.log('Checkout closed')
   });
-  akPay.renderButton('#akrmna-pay-button');
+  // Widget 1: Main PID Checkout Widget
+  akPay.renderCheckoutWidget('#akrmna-pay-button');
+  // Widget 2: Individual PN Product Widget linked to PID Checkout
+  akPay.renderProductWidget('#akrmna-product-pn1', {
+    pid: 'YOUR-PLATFORM-PID',
+    pn: 'PN-101',
+    receiverUin: '${widgetReceiver.trim() ? widgetReceiver.trim().replace(/'/g, "\\'") : 'UIN-1'}',
+    productName: 'Sample Product',
+    unitPriceKaram: ${Number(widgetAmount) || 10}
+  });
 </script>`;
 
   return (
@@ -499,10 +512,11 @@ export const BankEconomyView: React.FC = () => {
           {(
             [
               ['overview', 'Balance & Equation'],
+              ['akrmna_pay', 'Akrmna Pay (PID · PN · Print)'],
               ['p2p', `P2P Exchange (${p2pOrders.filter((o) => o.status === 'Open').length})`],
               ['transfer', 'Send & Batch Pay'],
               ['basket', '22-Category Basket'],
-              ['widget', 'Embeddable Widget'],
+              ['widget', 'Embeddable Widgets'],
               ['ledger', 'Printable Ledger'],
               ['successors', 'Wealth Successors'],
             ] as [BankTab, string][]
@@ -1721,6 +1735,8 @@ export const BankEconomyView: React.FC = () => {
           />
         </div>
       )}
+
+      {tab === 'akrmna_pay' && <AkrmnaPayHub />}
 
       {tab === 'ledger' && (
         <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">

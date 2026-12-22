@@ -112,6 +112,9 @@
         "amountKaram": { "type": "number" },
         "feeKaram": { "type": "number" },
         "type": { "type": "string", "maxLength": 64 },
+        "tid": { "type": "string", "maxLength": 128 },
+        "pid": { "type": "string", "maxLength": 128 },
+        "pn": { "type": "string", "maxLength": 128 },
         "description": { "type": "string", "maxLength": 400 },
         "scope": { "type": "string", "enum": ["House", "District", "City", "Country", "Global"] },
         "isMock": { "type": "boolean" },
@@ -126,7 +129,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "claimantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "sourceType": { "type": "string", "enum": ["recognition", "ledger_transfer", "p2p_release", "p2p_refund", "engineering_release", "forces_reward"] },
+        "sourceType": { "type": "string", "enum": ["recognition", "ledger_transfer", "p2p_release", "p2p_refund", "engineering_release", "forces_reward", "printed_karam_redeem"] },
         "sourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "amountKaram": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -176,6 +179,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "reporterUid", "reporterUin", "targetType", "targetId", "reason", "status"]
+    },
+    "PrintedKaramVoucher": {
+      "title": "PrintedKaramVoucher",
+      "description": "SHA-256 hash-indexed Printed Karam voucher deducted from an issuer's spendable balance and redeemable once by any verified UIN (including the issuer).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voucherHash": { "type": "string", "maxLength": 128 },
+        "maskedHint": { "type": "string", "maxLength": 64 },
+        "issuerUid": { "type": "string", "maxLength": 128 },
+        "issuerUin": { "type": "string", "maxLength": 32 },
+        "issuerName": { "type": "string", "maxLength": 120 },
+        "amountKaram": { "type": "number" },
+        "status": { "type": "string", "enum": ["Issued", "Redeemed"] },
+        "issuedAt": { "type": "string", "format": "date-time" },
+        "redeemedByUid": { "type": "string", "maxLength": 128 },
+        "redeemedByUin": { "type": "string", "maxLength": 32 },
+        "redeemedByName": { "type": "string", "maxLength": 120 },
+        "redeemedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "voucherHash", "maskedHint", "issuerUid", "issuerUin", "amountKaram", "status", "issuedAt"]
     }
   },
   "firestore": {
@@ -195,6 +219,10 @@
       "schema": { "$ref": "#/entities/ServiceVote" },
       "description": "Per-voter immutable receipts for Service Log confirmations and denials."
     },
+    "/printed_karam/{voucherHash}": {
+      "schema": { "$ref": "#/entities/PrintedKaramVoucher" },
+      "description": "Single-use self-printed Karam vouchers indexed by SHA-256 hash of secret reference code."
+    },
     "/map_pins/{pinId}": {
       "schema": { "$ref": "#/entities/MapPin" },
       "description": "Global map pins across all Akrmna domains."
@@ -205,7 +233,7 @@
     },
     "/platform_records/{recordId}": {
       "schema": { "$ref": "#/entities/PlatformRecord" },
-      "description": "Persisted records for Rooms, Peace, Networking, Education, Engineering, Health, Associations, and Marketplace."
+      "description": "Persisted records for Rooms, Peace, Networking, Education, Engineering, Health, Associations, Akrmna Pay PIDs/PNs/Subscriptions/Transactions, and Marketplace."
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/AdminReport" },

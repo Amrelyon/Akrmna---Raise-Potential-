@@ -3,6 +3,7 @@ import http from 'http';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import nodeCrypto from 'node:crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -1413,7 +1414,7 @@ Rules:
   }
 });
 
-// Akrmna Bank Cross-Platform Widget JS SDK endpoint
+// Akrmna Bank Cross-Platform Widget JS SDK endpoint (Widget 1: PID Checkout Widget + Widget 2: PN Product Widget)
 app.get('/api/widget/sdk.js', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');
   const proto = (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() || req.protocol || 'https';
@@ -1443,21 +1444,89 @@ app.get('/api/widget/sdk.js', (req, res) => {
   function AkrmnaPayWidget(config) {
     this.config = config || {};
     this.origin = normalizeOrigin(this.config.origin || detectedOrigin);
+    this.cart = [];
+    this._checkoutButtons = [];
   }
 
+  AkrmnaPayWidget.prototype._syncButtons = function () {
+    var total = this.getCartTotal();
+    var count = this.cart.reduce(function (s, it) { return s + Number(it.quantity || 1); }, 0);
+    var pidLabel = this.config.pid ? ' (' + this.config.pid + ')' : '';
+    this._checkoutButtons.forEach(function (btn) {
+      if (count > 0) {
+        btn.textContent = 'Akrmna Pay Checkout' + pidLabel + ' · ' + count + ' item(s) · ' + total.toFixed(2) + ' K';
+      } else {
+        var amount = Number(btn.getAttribute('data-default-amount') || 0);
+        btn.textContent = amount > 0
+          ? 'Pay ' + amount + ' Karam with Akrmna Pay' + pidLabel
+          : 'Open Akrmna Pay Checkout' + pidLabel;
+      }
+    });
+  };
+
+  AkrmnaPayWidget.prototype.addProductToCheckout = function (item) {
+    if (!item || !item.pn) return this.cart;
+    var pn = String(item.pn).trim();
+    var receiverUin = String(item.receiverUin || this.config.receiverUin || '').trim();
+    var qty = Math.max(1, Math.min(10000, Math.floor(Number(item.quantity || 1))));
+    var unitPriceKaram = Number(item.unitPriceKaram || 0);
+    var productName = String(item.productName || item.name || pn).slice(0, 120);
+    var existing = this.cart.find(function (c) {
+      return c.pn === pn && c.receiverUin === receiverUin;
+    });
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      this.cart.push({
+        pn: pn,
+        receiverUin: receiverUin,
+        productName: productName,
+        unitPriceKaram: unitPriceKaram,
+        quantity: qty
+      });
+    }
+    this._syncButtons();
+    global.dispatchEvent(new CustomEvent('akrmna-cart-updated', { detail: { pid: this.config.pid || '', items: this.cart.slice() } }));
+    return this.cart.slice();
+  };
+
+  AkrmnaPayWidget.prototype.removeProductFromCheckout = function (pn, receiverUin) {
+    this.cart = this.cart.filter(function (c) {
+      return !(c.pn === pn && (!receiverUin || c.receiverUin === receiverUin));
+    });
+    this._syncButtons();
+    return this.cart.slice();
+  };
+
+  AkrmnaPayWidget.prototype.clearCart = function () {
+    this.cart = [];
+    this._syncButtons();
+  };
+
+  AkrmnaPayWidget.prototype.getCart = function () {
+    return this.cart.slice();
+  };
+
+  AkrmnaPayWidget.prototype.getCartTotal = function () {
+    return Number(this.cart.reduce(function (sum, it) {
+      return sum + Number(it.unitPriceKaram || 0) * Number(it.quantity || 1);
+    }, 0).toFixed(2));
+  };
+
+  // Widget 1: PID Checkout Widget
   AkrmnaPayWidget.prototype.renderButton = function (target) {
     var self = this;
     var container = typeof target === 'string' ? document.querySelector(target) : target;
     if (!container) return null;
 
     var amount = Number(this.config.amountKaram || 0);
-    var label = amount > 0
-      ? 'Pay ' + amount + ' Karam with Akrmna'
-      : 'Pay with Akrmna';
-
+    var pidLabel = this.config.pid ? ' (' + this.config.pid + ')' : '';
     var btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = label;
+    btn.setAttribute('data-default-amount', String(amount));
+    btn.textContent = amount > 0
+      ? 'Pay ' + amount + ' Karam with Akrmna Pay' + pidLabel
+      : 'Open Akrmna Pay Checkout' + pidLabel;
     btn.style.cssText = [
       'display:inline-flex',
       'align-items:center',
@@ -1476,23 +1545,135 @@ app.get('/api/widget/sdk.js', (req, res) => {
     ].join(';');
 
     btn.addEventListener('click', function () {
-      self.open();
+      self.open(self.cart.length > 0 ? { items: self.cart.slice() } : undefined);
     });
 
     while (container.firstChild) {
       container.removeChild(container.firstChild);
     }
     container.appendChild(btn);
+    this._checkoutButtons.push(btn);
+    this._syncButtons();
     return btn;
   };
 
-  AkrmnaPayWidget.prototype.open = function (overrides) {
+  AkrmnaPayWidget.prototype.renderCheckoutWidget = AkrmnaPayWidget.prototype.renderButton;
+
+  // Widget 2: PN Product Widget linked directly to the parent PID Checkout Widget
+  AkrmnaPayWidget.prototype.renderProductWidget = function (target, productOpts) {
     var self = this;
+    var container = typeof target === 'string' ? document.querySelector(target) : target;
+    if (!container) return null;
+
+    var opts = productOpts || {};
+    var pid = String(opts.pid || this.config.pid || '').trim();
+    var pn = String(opts.pn || this.config.pn || '').trim();
+    var receiverUin = String(opts.receiverUin || this.config.receiverUin || '').trim();
+    var productName = String(opts.productName || opts.name || ('Product ' + pn)).trim();
+    var unitPriceKaram = Number(opts.unitPriceKaram || 0);
+    var allowQuantity = opts.allowQuantity !== false;
+
+    var card = document.createElement('div');
+    card.style.cssText = [
+      'max-width:340px',
+      'padding:14px',
+      'border-radius:14px',
+      'border:1px solid #C5A059',
+      'background:#FAF7F0',
+      'color:#1A1610',
+      'font-family:system-ui,-apple-system,sans-serif',
+      'box-shadow:0 6px 20px rgba(26,22,16,0.08)'
+    ].join(';');
+
+    var meta = document.createElement('div');
+    meta.style.cssText = 'font-size:11px;color:#7A5B1F;font-weight:700;margin-bottom:4px;';
+    meta.textContent = (pid ? 'PID: ' + pid + ' · ' : '') + 'PN: ' + (pn || 'PN-1') + (receiverUin ? ' · ' + receiverUin : '');
+
+    var titleEl = document.createElement('div');
+    titleEl.style.cssText = 'font-size:15px;font-weight:700;margin-bottom:6px;';
+    titleEl.textContent = productName;
+
+    var priceEl = document.createElement('div');
+    priceEl.style.cssText = 'font-size:14px;font-weight:700;color:#8A6826;margin-bottom:10px;';
+    priceEl.textContent = unitPriceKaram > 0 ? unitPriceKaram.toFixed(2) + ' Karam / unit' : 'Verified PID Pricing';
+
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;align-items:center;';
+
+    var qtyInput = document.createElement('input');
+    qtyInput.type = 'number';
+    qtyInput.min = '1';
+    qtyInput.max = '999';
+    qtyInput.value = '1';
+    qtyInput.style.cssText = 'width:62px;padding:8px;border-radius:8px;border:1px solid #C5A059;font-size:13px;font-weight:700;';
+    if (allowQuantity) row.appendChild(qtyInput);
+
+    var addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.textContent = 'Add to PID Cart';
+    addBtn.style.cssText = 'flex:1;padding:9px 10px;border-radius:8px;border:1px solid #96722D;background:#FFFFFF;color:#5A4B2E;font-size:12px;font-weight:700;cursor:pointer;';
+
+    var buyBtn = document.createElement('button');
+    buyBtn.type = 'button';
+    buyBtn.textContent = 'Buy Now';
+    buyBtn.style.cssText = 'flex:1;padding:9px 10px;border-radius:8px;border:1px solid #96722D;background:linear-gradient(135deg,#D8B76F,#B89246);color:#1A1610;font-size:12px;font-weight:700;cursor:pointer;';
+
+    addBtn.addEventListener('click', function () {
+      var qty = Math.max(1, Math.floor(Number(qtyInput.value || 1)));
+      self.addProductToCheckout({
+        pn: pn,
+        receiverUin: receiverUin,
+        productName: productName,
+        unitPriceKaram: unitPriceKaram,
+        quantity: qty
+      });
+      addBtn.textContent = 'Added (' + qty + ')';
+      setTimeout(function () { addBtn.textContent = 'Add to PID Cart'; }, 1400);
+    });
+
+    buyBtn.addEventListener('click', function () {
+      var qty = Math.max(1, Math.floor(Number(qtyInput.value || 1)));
+      self.open({
+        pid: pid,
+        pn: pn,
+        receiverUin: receiverUin,
+        amountKaram: Number((unitPriceKaram * qty).toFixed(2)),
+        reference: productName + ' (PN: ' + pn + ' x' + qty + ')',
+        items: [{
+          pn: pn,
+          receiverUin: receiverUin,
+          productName: productName,
+          unitPriceKaram: unitPriceKaram,
+          quantity: qty
+        }]
+      });
+    });
+
+    row.appendChild(addBtn);
+    row.appendChild(buyBtn);
+    card.appendChild(meta);
+    card.appendChild(titleEl);
+    card.appendChild(priceEl);
+    card.appendChild(row);
+
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+    container.appendChild(card);
+    return card;
+  };
+
+  AkrmnaPayWidget.prototype.open = function (overrides) {
     var opts = Object.assign({}, this.config, overrides || {});
     var akOrigin = normalizeOrigin(opts.origin || this.origin);
     var receiverUin = String(opts.receiverUin || '').trim();
+    var pid = String(opts.pid || '').trim();
+    var pn = String(opts.pn || '').trim();
+    var optionType = String(opts.optionType || '').trim();
+    var subscriptionPlanId = String(opts.subscriptionPlanId || '').trim();
     var amountKaram = Number(opts.amountKaram || 0);
-    var reference = String(opts.reference || 'External Integration').slice(0, 200);
+    var reference = String(opts.reference || (pid ? 'Akrmna Pay (' + pid + ')' : 'External Integration')).slice(0, 200);
+    var itemsList = Array.isArray(opts.items) ? opts.items : (this.cart.length > 0 ? this.cart : []);
 
     return new Promise(function (resolve) {
       var existing = document.getElementById('akrmna-pay-overlay');
@@ -1521,13 +1702,23 @@ app.get('/api/widget/sdk.js', (req, res) => {
         reference: reference,
         origin: global.location.origin
       });
+      if (pid) params.set('pid', pid);
+      if (pn) params.set('pn', pn);
+      if (optionType) params.set('optionType', optionType);
+      if (subscriptionPlanId) params.set('subscriptionPlanId', subscriptionPlanId);
+      if (itemsList.length > 0) {
+        try {
+          params.set('items', JSON.stringify(itemsList).slice(0, 2400));
+        } catch (e) {}
+      }
+
       frame.src = akOrigin + '/?' + params.toString();
       frame.title = 'Akrmna Pay Checkout';
       frame.allow = 'identity-credentials-get';
       frame.style.cssText = [
         'width:100%',
-        'max-width:460px',
-        'height:640px',
+        'max-width:520px',
+        'height:680px',
         'max-height:92vh',
         'border:1px solid #C5A059',
         'border-radius:16px',
@@ -1588,15 +1779,39 @@ app.get('/api/widget/sdk.js', (req, res) => {
   `);
 });
 
-// Akrmna Bank Widget Authorization Receipt endpoint (verifies Firebase ID token; no Admin IAM required)
+const widgetIdempotencyCache = new Map<string, { expiresAt: number; response: Record<string, unknown> }>();
+
+// Akrmna Bank Widget Authorization Receipt endpoint (verifies Firebase ID token; generates globally unique TID with idempotency)
 app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, (req: AuthedRequest, res) => {
-  const { senderUin, receiverUin, amountKaram, reference } = req.body as {
+  const {
+    senderUin,
+    receiverUin,
+    amountKaram,
+    reference,
+    pid,
+    optionType,
+    idempotencyKey,
+  } = req.body as {
     senderUin?: string;
     receiverUin?: string;
     amountKaram?: number;
     reference?: string;
+    pid?: string;
+    optionType?: string;
+    idempotencyKey?: string;
   };
   const firebaseUser = req.firebaseUser!;
+  const nowMs = Date.now();
+
+  if (typeof idempotencyKey === 'string' && idempotencyKey.trim()) {
+    const cacheKey = `${firebaseUser.uid}:${idempotencyKey.trim().slice(0, 120)}`;
+    const existing = widgetIdempotencyCache.get(cacheKey);
+    if (existing && existing.expiresAt > nowMs) {
+      res.json(existing.response);
+      return;
+    }
+  }
+
   if (
     typeof senderUin !== 'string' ||
     typeof receiverUin !== 'string' ||
@@ -1605,7 +1820,7 @@ app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, (req: Authed
     senderUin.trim().length > 64 ||
     receiverUin.trim().length > 64 ||
     !/^[a-zA-Z0-9_-]+$/.test(senderUin.trim()) ||
-    !/^[a-zA-Z0-9_-]+$/.test(receiverUin.trim()) ||
+    !/^[a-zA-Z0-9_, -]+$/.test(receiverUin.trim()) ||
     typeof amountKaram !== 'number' ||
     !Number.isFinite(amountKaram) ||
     amountKaram <= 0 ||
@@ -1626,10 +1841,17 @@ app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, (req: Authed
   const feeKaram = Number((cleanAmount * 0.01).toFixed(2));
   const totalKaram = Number((cleanAmount + feeKaram).toFixed(2));
   const safeRef = typeof reference === 'string' ? reference.trim().slice(0, 200) : 'Widget Payment';
+  const safePid = typeof pid === 'string' && pid.trim() ? pid.trim().slice(0, 64) : undefined;
+  const safeOption = typeof optionType === 'string' && /^Option[1-6]$/.test(optionType) ? optionType : 'Option4';
+  const randSuffix = nodeCrypto.randomBytes(4).toString('hex').toUpperCase();
+  const tid = `TID-${nowMs}-${randSuffix}`;
 
-  res.json({
+  const responsePayload = {
     ok: true,
-    confirmationId: `AKR-${Date.now()}-${firebaseUser.uid.slice(0, 6).toUpperCase()}`,
+    tid,
+    confirmationId: tid,
+    pid: safePid,
+    optionType: safeOption,
     senderUid: firebaseUser.uid,
     senderUin: cleanSenderUin,
     receiverUin: cleanReceiverUin,
@@ -1638,8 +1860,23 @@ app.post('/api/widget/pay', widgetRateLimiter, requireFirebaseAuth, (req: Authed
     totalKaram,
     monthlyServiceFeeRate: 0.01,
     reference: safeRef,
-    confirmedAt: new Date().toISOString(),
-  });
+    confirmedAt: new Date(nowMs).toISOString(),
+  };
+
+  if (typeof idempotencyKey === 'string' && idempotencyKey.trim()) {
+    if (widgetIdempotencyCache.size > 500) {
+      for (const [k, v] of widgetIdempotencyCache.entries()) {
+        if (v.expiresAt <= nowMs) widgetIdempotencyCache.delete(k);
+      }
+    }
+    const cacheKey = `${firebaseUser.uid}:${idempotencyKey.trim().slice(0, 120)}`;
+    widgetIdempotencyCache.set(cacheKey, {
+      expiresAt: nowMs + 5 * 60 * 1000,
+      response: responsePayload,
+    });
+  }
+
+  res.json(responsePayload);
 });
 
 // Temporary Room Recordings (1-week max retention after room ending, then permanently deleted from disk)

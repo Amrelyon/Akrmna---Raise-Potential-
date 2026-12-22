@@ -126,10 +126,31 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'claimantUid', 'sourceType', 'sourceId', 'amountKaram', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.claimantUid) &&
-        data.sourceType in ['recognition', 'ledger_transfer', 'p2p_release', 'p2p_refund', 'engineering_release', 'forces_reward'] &&
+        data.sourceType in ['recognition', 'ledger_transfer', 'p2p_release', 'p2p_refund', 'engineering_release', 'forces_reward', 'printed_karam_redeem'] &&
         isValidId(data.sourceId) &&
         data.amountKaram is number && data.amountKaram > 0 && data.amountKaram <= 100000 &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
+    function isValidPrintedKaram(data) {
+      return data.keys().hasAll(['id', 'voucherHash', 'maskedHint', 'issuerUid', 'issuerUin', 'amountKaram', 'status', 'issuedAt']) &&
+        data.keys().hasOnly([
+          'id', 'voucherHash', 'maskedHint', 'issuerUid', 'issuerUin', 'issuerName',
+          'amountKaram', 'status', 'issuedAt', 'redeemedByUid', 'redeemedByUin', 'redeemedByName', 'redeemedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.voucherHash is string && data.voucherHash == data.id && data.voucherHash.size() == 64 &&
+        data.maskedHint is string && data.maskedHint.size() <= 64 &&
+        isValidId(data.issuerUid) &&
+        data.issuerUin is string && data.issuerUin.size() <= 32 &&
+        (!('issuerName' in data) || (data.issuerName is string && data.issuerName.size() <= 120)) &&
+        data.amountKaram is number && data.amountKaram > 0 && data.amountKaram <= 100000 &&
+        data.status in ['Issued', 'Redeemed'] &&
+        data.issuedAt is string && data.issuedAt.size() <= 64 &&
+        (!('redeemedByUid' in data) || isValidId(data.redeemedByUid)) &&
+        (!('redeemedByUin' in data) || (data.redeemedByUin is string && data.redeemedByUin.size() <= 32)) &&
+        (!('redeemedByName' in data) || (data.redeemedByName is string && data.redeemedByName.size() <= 120)) &&
+        (!('redeemedAt' in data) || (data.redeemedAt is string && data.redeemedAt.size() <= 64));
     }
 
     function isValidServiceVote(data) {
@@ -199,7 +220,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'fromUid', 'fromUin', 'toUin', 'amountKaram', 'type']) &&
         data.keys().hasOnly([
           'id', 'fromUid', 'fromUin', 'toUid', 'toUin', 'toName', 'amountKaram', 'feeKaram',
-          'type', 'description', 'scope', 'country', 'city', 'district', 'isMock', 'createdAt'
+          'type', 'tid', 'pid', 'pn', 'description', 'scope', 'country', 'city', 'district', 'isMock', 'createdAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.fromUid) &&
@@ -209,6 +230,9 @@ service cloud.firestore {
         (!('toName' in data) || (data.toName is string && data.toName.size() <= 120)) &&
         data.amountKaram is number && data.amountKaram >= 0 &&
         data.type is string && data.type.size() <= 64 &&
+        (!('tid' in data) || (data.tid is string && data.tid.size() <= 128)) &&
+        (!('pid' in data) || (data.pid is string && data.pid.size() <= 128)) &&
+        (!('pn' in data) || (data.pn is string && data.pn.size() <= 128)) &&
         (!('feeKaram' in data) || (data.feeKaram is number && data.feeKaram >= 0)) &&
         (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
         (!('scope' in data) || data.scope in ['House', 'District', 'City', 'Country', 'Global']) &&
@@ -520,7 +544,7 @@ service cloud.firestore {
             claimId == 'claim_ledger_' + incoming().sourceId + '_' + request.auth.uid &&
             get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.fromUid != request.auth.uid &&
             get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.toUid == request.auth.uid &&
-            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription', 'PatentRoyalty'] &&
+            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription', 'PatentRoyalty', 'PidCheckout', 'PaySubscription', 'CommunityService'] &&
             incoming().amountKaram >= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram - 0.02 &&
             incoming().amountKaram <= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram + 0.02
           ) ||
@@ -561,9 +585,48 @@ service cloud.firestore {
             get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.rewardKaram <= 120 &&
             incoming().amountKaram >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.rewardKaram - 0.02 &&
             incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.rewardKaram + 0.02
+          ) ||
+          (
+            incoming().sourceType == 'printed_karam_redeem' &&
+            claimId == 'claim_pk_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/printed_karam/$(incoming().sourceId)).data.status == 'Issued' &&
+            getAfter(/databases/$(database)/documents/printed_karam/$(incoming().sourceId)).data.status == 'Redeemed' &&
+            getAfter(/databases/$(database)/documents/printed_karam/$(incoming().sourceId)).data.redeemedByUid == request.auth.uid &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/printed_karam/$(incoming().sourceId)).data.amountKaram - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/printed_karam/$(incoming().sourceId)).data.amountKaram + 0.02
           )
         );
       allow update, delete: if isValidId(claimId) && isAdmin();
+    }
+
+    match /printed_karam/{voucherHash} {
+      allow get: if isValidId(voucherHash) && voucherHash.size() == 64 && isVerified();
+      allow list: if isAdmin() || (isVerified() && resource.data.issuerUid == request.auth.uid);
+      allow create: if isValidId(voucherHash) && voucherHash.size() == 64 && isVerified() && isValidPrintedKaram(incoming()) &&
+        incoming().id == voucherHash &&
+        incoming().issuerUid == request.auth.uid &&
+        incoming().status == 'Issued' &&
+        !('redeemedByUid' in incoming()) &&
+        existsAfter(/databases/$(database)/documents/users_private/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/users_private/$(request.auth.uid)).data.balanceKaram <=
+          get(/databases/$(database)/documents/users_private/$(request.auth.uid)).data.balanceKaram - incoming().amountKaram + 0.02;
+      allow update: if isValidId(voucherHash) && voucherHash.size() == 64 && isVerified() && isValidPrintedKaram(incoming()) && (
+        isAdmin() || (
+          existing().status == 'Issued' &&
+          incoming().status == 'Redeemed' &&
+          incoming().id == existing().id &&
+          incoming().voucherHash == existing().voucherHash &&
+          incoming().issuerUid == existing().issuerUid &&
+          incoming().issuerUin == existing().issuerUin &&
+          incoming().amountKaram == existing().amountKaram &&
+          incoming().issuedAt == existing().issuedAt &&
+          incoming().redeemedByUid == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'redeemedByUid', 'redeemedByUin', 'redeemedByName', 'redeemedAt']) &&
+          existsAfter(/databases/$(database)/documents/karam_claims/$(('claim_pk_' + voucherHash + '_' + request.auth.uid))) &&
+          getAfter(/databases/$(database)/documents/users_private/$(request.auth.uid)).data.lastCreditClaimId == ('claim_pk_' + voucherHash + '_' + request.auth.uid)
+        )
+      );
+      allow delete: if isValidId(voucherHash) && isAdmin();
     }
 
     match /service_votes/{voteId} {
@@ -653,9 +716,33 @@ service cloud.firestore {
               incoming().payload.status == 'Open' &&
               incoming().payload.scope in ['platform', 'association'] &&
               !('officialDecision' in incoming().payload)) ||
+            (incoming().domain == 'pay_platform' && incoming().payload.ownerUid == request.auth.uid) ||
+            (incoming().domain == 'pay_product' &&
+              incoming().payload.receiverUid == request.auth.uid &&
+              incoming().payload.unitPriceKaram is number &&
+              incoming().payload.unitPriceKaram > 0 &&
+              incoming().payload.inventoryQty is number &&
+              incoming().payload.inventoryQty >= 0) ||
+            (incoming().domain == 'pay_subscription_plan' &&
+              incoming().payload.ownerUid == request.auth.uid &&
+              incoming().payload.priceKaram is number &&
+              incoming().payload.priceKaram > 0) ||
+            (incoming().domain == 'pay_subscription' &&
+              incoming().payload.subscriberUid == request.auth.uid) ||
+            (incoming().domain == 'pay_tx_record' &&
+              incoming().payload.senderUid == request.auth.uid &&
+              (
+                incoming().payload.optionType != 'Option5' ||
+                (
+                  incoming().payload.paymentStatus == 'Successful' &&
+                  incoming().payload.serviceStatus == 'Awaiting Delivery' &&
+                  incoming().payload.refundStatus == 'NotEligibleBeforeConfirmation'
+                )
+              )) ||
             !(incoming().domain in [
               'recognition_record', 'peace_task', 'peace_force', 'doctor_profile',
-              'p2p_exchange', 'engineering_order', 'platform_announcement', 'decision_entry'
+              'p2p_exchange', 'engineering_order', 'platform_announcement', 'decision_entry',
+              'pay_platform', 'pay_product', 'pay_subscription_plan', 'pay_subscription', 'pay_tx_record'
             ])
           )
         )
@@ -937,6 +1024,91 @@ service cloud.firestore {
               existing().domain in ['room_rtc_peer', 'room_rtc_signal', 'room_recording'] &&
               existing().ownerUid == request.auth.uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['title', 'payload', 'updatedAt'])
+            ) ||
+            // Domain 11: Akrmna Pay Platforms, Products & Inventory, Subscriptions, and Community Service Transactions
+            (
+              existing().domain == 'pay_platform' &&
+              existing().ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'payload', 'updatedAt'])
+            ) ||
+            (
+              existing().domain == 'pay_product' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'payload', 'updatedAt']) && (
+                (
+                  (existing().ownerUid == request.auth.uid || existing().payload.receiverUid == request.auth.uid) &&
+                  incoming().payload.receiverUid == existing().payload.receiverUid &&
+                  incoming().payload.unitPriceKaram is number && incoming().payload.unitPriceKaram > 0 &&
+                  incoming().payload.inventoryQty is number && incoming().payload.inventoryQty >= 0
+                ) ||
+                (
+                  existing().payload.isUnlimited == false &&
+                  incoming().payload.isUnlimited == false &&
+                  incoming().payload.inventoryQty is number &&
+                  incoming().payload.inventoryQty >= 0 &&
+                  incoming().payload.inventoryQty < existing().payload.inventoryQty &&
+                  incoming().payload.unitPriceKaram == existing().payload.unitPriceKaram &&
+                  incoming().payload.receiverUid == existing().payload.receiverUid &&
+                  incoming().payload.receiverUin == existing().payload.receiverUin &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['inventoryQty', 'updatedAt'])
+                )
+              )
+            ) ||
+            (
+              existing().domain == 'pay_subscription_plan' &&
+              existing().ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'payload', 'updatedAt']) &&
+              incoming().payload.priceKaram is number && incoming().payload.priceKaram > 0
+            ) ||
+            (
+              existing().domain == 'pay_subscription' &&
+              existing().payload.subscriberUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
+              incoming().payload.subscriberUid == existing().payload.subscriberUid &&
+              incoming().payload.planId == existing().payload.planId &&
+              incoming().payload.ownerUid == existing().payload.ownerUid
+            ) ||
+            (
+              existing().domain == 'pay_tx_record' &&
+              existing().payload.optionType == 'Option5' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) && (
+                (
+                  existing().payload.receiverUid == request.auth.uid &&
+                  existing().payload.serviceStatus == 'Awaiting Delivery' &&
+                  incoming().payload.serviceStatus == 'Delivery Submitted' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['serviceStatus', 'deliveryNote', 'deliverySubmittedAt', 'updatedAt'])
+                ) ||
+                (
+                  existing().payload.senderUid == request.auth.uid &&
+                  existing().payload.serviceStatus in ['Awaiting Delivery', 'Delivery Submitted'] &&
+                  (
+                    (
+                      incoming().payload.serviceStatus == 'Completed' &&
+                      incoming().payload.serviceConfirmation == 'Confirmed' &&
+                      incoming().payload.refundStatus == 'Eligible'
+                    ) ||
+                    (
+                      incoming().payload.serviceStatus == 'Disputed' &&
+                      incoming().payload.serviceConfirmation == 'Disputed' &&
+                      incoming().payload.refundStatus == 'NotEligibleBeforeConfirmation'
+                    )
+                  ) &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['serviceStatus', 'serviceConfirmation', 'serviceConfirmedAt', 'refundStatus', 'updatedAt'])
+                ) ||
+                (
+                  existing().payload.senderUid == request.auth.uid &&
+                  existing().payload.serviceStatus == 'Completed' &&
+                  existing().payload.refundStatus == 'Eligible' &&
+                  incoming().payload.refundStatus == 'Examining' &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['refundStatus', 'refundReason', 'updatedAt'])
+                ) ||
+                (
+                  existing().payload.receiverUid == request.auth.uid &&
+                  existing().payload.serviceStatus == 'Completed' &&
+                  existing().payload.refundStatus == 'Examining' &&
+                  incoming().payload.refundStatus in ['RefundApproved', 'RefundDenied'] &&
+                  incoming().payload.diff(existing().payload).affectedKeys().hasOnly(['refundStatus', 'paymentStatus', 'refundReason', 'updatedAt'])
+                )
+              )
             )
           )
         )
