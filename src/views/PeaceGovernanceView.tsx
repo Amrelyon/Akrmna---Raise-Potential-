@@ -31,6 +31,7 @@ import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
 import { DecisionLedgerPanel } from '../components/DecisionLedgerPanel';
+import { getPeaceCourtBench } from '../lib/peaceCourt';
 import type {
   AreaScope,
   MediaAttachment,
@@ -327,6 +328,21 @@ export const PeaceGovernanceView: React.FC = () => {
   const electedLeader = useMemo(
     () => [...scopedCandidates].sort((a, b) => b.votes.length - a.votes.length)[0],
     [scopedCandidates]
+  );
+
+  const activeCourtBench = useMemo(
+    () =>
+      getPeaceCourtBench(levelCandidates, level, {
+        country: viewCountry,
+        city: viewCity,
+        district: viewDistrict,
+        familyGroup: viewFamily,
+      }),
+    [levelCandidates, level, viewCountry, viewCity, viewDistrict, viewFamily]
+  );
+
+  const isCurrentUserOnActiveBench = activeCourtBench.benchMembers.some(
+    (m) => m.uid === currentUser.uid
   );
 
   const getAuthorizedPosterInfo = (
@@ -809,6 +825,20 @@ export const PeaceGovernanceView: React.FC = () => {
 
   const handleDeliverCourtJudgment = async (rec: PeaceRecord) => {
     if (!requireAuth('deliver a Peace Court judgment')) return;
+    const bench = getPeaceCourtBench(levelCandidates, rec.level, {
+      country: rec.country,
+      city: rec.city,
+      district: rec.district,
+      familyGroup: rec.familyGroup,
+    });
+    const mySeat = bench.benchMembers.find((m) => m.uid === currentUser.uid);
+    if (!mySeat && !isAdminUser) {
+      showToast(
+        `Only the elected ${formatPeaceLevel(rec.level)} Leader or elected lower-group leaders from ${bench.areaLabel} can rule in this Court.`,
+        'error'
+      );
+      return;
+    }
     const verdict = (courtVerdicts[rec.id] || '').trim();
     const reasoning = (courtReasonings[rec.id] || '').trim();
     if (!verdict || !reasoning) {
@@ -821,6 +851,7 @@ export const PeaceGovernanceView: React.FC = () => {
       judgeUin: currentUser.uin,
       judgeName: currentUser.displayName,
       judgeRole: 'ElectedLeaderCourt',
+      benchSeatLabel: mySeat ? mySeat.seatLabels.join(' + ') : 'Platform Admin',
       verdict,
       reasoning,
       createdAt: new Date().toISOString(),
@@ -1187,7 +1218,7 @@ export const PeaceGovernanceView: React.FC = () => {
                       : `Nationality Lock: ${expectedNationality} nationals eligible to run (${isSameNationality ? 'National' : 'Foreigner — View Only'})`}
                 </p>
               </div>
-              {electedLeader?.uid === currentUser.uid && (
+              {(electedLeader?.uid === currentUser.uid || isCurrentUserOnActiveBench) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -1198,8 +1229,12 @@ export const PeaceGovernanceView: React.FC = () => {
                       ownerName: currentUser.displayName,
                       kind: 'court',
                       category: 'Justice',
-                      title: `${formatPeaceLevel(level)} Peace Court (${level === 'Global' ? 'Global' : viewCity})`,
-                      description: `Elected Peace Leader Court supervised by ${currentUser.displayName}`,
+                      title: `${formatPeaceLevel(level)} Peace Court (${activeCourtBench.areaLabel})`,
+                      description: `Court bench (${activeCourtBench.areaLabel}): ${
+                        activeCourtBench.benchMembers.length > 0
+                          ? activeCourtBench.benchMembers.map((m) => `${m.name} [${m.seatLabels.join(' + ')}]`).join('; ')
+                          : currentUser.displayName
+                      }`,
                       lat: 21.56 + (Math.random() - 0.5) * 0.04,
                       lng: 39.18 + (Math.random() - 0.5) * 0.04,
                       scope: peaceLevelToAreaScope(level),
@@ -1218,7 +1253,7 @@ export const PeaceGovernanceView: React.FC = () => {
             </div>
 
             {/* Posting Hierarchy Notice */}
-            <div className="p-3 rounded-xl border border-[#C5A059]/45 bg-[#C5A059]/5 text-xs space-y-1">
+            <div className="p-3 rounded-xl border border-[#C5A059]/45 bg-[#C5A059]/5 text-xs space-y-2">
               <div className="font-semibold flex flex-wrap items-center gap-2">
                 <Shield className="w-3.5 h-3.5 text-[#C5A059]" />
                 <span>
@@ -1242,6 +1277,45 @@ export const PeaceGovernanceView: React.FC = () => {
                       .join(' · ')
                   : 'No leaders elected yet in this cascade.'}
               </p>
+
+              {/* Group Court Bench Composition (Group Leader + Related Lower-Group Leaders) */}
+              <div className="pt-2 border-t border-[#C5A059]/25 space-y-1">
+                <div className="font-semibold flex flex-wrap items-center gap-2">
+                  <Gavel className="w-3.5 h-3.5 text-[#C5A059]" />
+                  <span>
+                    {formatPeaceLevel(level)} Court Bench ({activeCourtBench.areaLabel}):
+                  </span>
+                  <span className="opacity-75 font-normal">
+                    {activeCourtBench.lowerLevel
+                      ? `Elected ${formatPeaceLevel(level)} Leader + Elected ${formatPeaceLevel(activeCourtBench.lowerLevel)} Leaders within ${activeCourtBench.areaLabel}`
+                      : `Elected ${formatPeaceLevel(level)} Leader`}
+                  </span>
+                </div>
+                {activeCourtBench.benchMembers.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs opacity-90">
+                    {activeCourtBench.benchMembers.map((member, idx) => (
+                      <React.Fragment key={member.uid}>
+                        {idx > 0 && <span aria-hidden="true" className="opacity-40">·</span>}
+                        <span className="inline-flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openProfileModal(member.uid)}
+                            className="font-semibold hover:text-[#C5A059] underline-offset-2 hover:underline cursor-pointer"
+                          >
+                            {member.name}
+                          </button>
+                          <span className="opacity-70 font-mono-num">({member.uin})</span>
+                          <span className="opacity-80">— {member.seatLabels.join(' + ')}</span>
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="opacity-70">
+                    No elected group leader or lower-group leaders in {activeCourtBench.areaLabel} yet.
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* New Candidacy & Video Form */}
@@ -2125,9 +2199,18 @@ export const PeaceGovernanceView: React.FC = () => {
           const isOwner = rec.ownerUid === currentUser.uid;
           const commentsOpen = Boolean(expandedComments[rec.id]);
           const canVote = canParticipateInSection(rec.sectionType);
-          const recLeader = getLeaderForLevel(rec.level);
+          const recCourtBench =
+            rec.sectionType === 'Court'
+              ? getPeaceCourtBench(levelCandidates, rec.level, {
+                  country: rec.country,
+                  city: rec.city,
+                  district: rec.district,
+                  familyGroup: rec.familyGroup,
+                })
+              : null;
+          const myCourtSeat = recCourtBench?.benchMembers.find((m) => m.uid === currentUser.uid) || null;
           const canDeliverCourtJudgment =
-            rec.sectionType === 'Court' && (recLeader?.uid === currentUser.uid || isAdminUser);
+            rec.sectionType === 'Court' && Boolean(myCourtSeat || isAdminUser);
           const isHighlighted = highlightedRecordId === rec.id;
           return (
             <div
@@ -2233,16 +2316,58 @@ export const PeaceGovernanceView: React.FC = () => {
                 </div>
               )}
 
-              {/* Court Rulings & Elected Leader Judgment Controls */}
-              {rec.sectionType === 'Court' && (
+              {/* Court Bench, Rulings & Elected Leader Council Judgment Controls */}
+              {rec.sectionType === 'Court' && recCourtBench && (
                 <div className="space-y-2.5">
+                  <div className="pt-2.5 border-t border-[var(--ak-border)] text-xs space-y-1">
+                    <div className="font-semibold text-[#C5A059] flex flex-wrap items-center gap-1.5">
+                      <Scale className="w-3.5 h-3.5" />
+                      <span>
+                        Court Bench · {recCourtBench.areaLabel}
+                      </span>
+                      <span className="font-normal opacity-75">
+                        ({recCourtBench.lowerLevel
+                          ? `${formatPeaceLevel(rec.level)} Leader + Elected ${formatPeaceLevel(recCourtBench.lowerLevel)} Leaders from ${recCourtBench.areaLabel}`
+                          : `${formatPeaceLevel(rec.level)} Leader`})
+                      </span>
+                    </div>
+                    {recCourtBench.benchMembers.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 opacity-90">
+                        {recCourtBench.benchMembers.map((member, idx) => (
+                          <React.Fragment key={member.uid}>
+                            {idx > 0 && <span aria-hidden="true" className="opacity-40">·</span>}
+                            <span className="inline-flex flex-wrap items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openProfileModal(member.uid)}
+                                className="font-semibold hover:text-[#C5A059] underline-offset-2 hover:underline cursor-pointer"
+                              >
+                                {member.name}
+                              </button>
+                              <span className="font-mono-num opacity-70">({member.uin})</span>
+                              <span className="opacity-80">— {member.seatLabels.join(' + ')}</span>
+                            </span>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="opacity-70">
+                        No elected {formatPeaceLevel(rec.level)} or {recCourtBench.lowerLevel ? formatPeaceLevel(recCourtBench.lowerLevel) : ''} leaders in {recCourtBench.areaLabel} yet.
+                      </p>
+                    )}
+                  </div>
+
                   {rec.courtRulings && rec.courtRulings.length > 0 && (
                     <div className="space-y-2">
                       {rec.courtRulings.map((cr) => (
                         <div key={cr.id} className="p-3 rounded-xl border border-[#C5A059]/60 bg-[#C5A059]/5 text-xs space-y-1">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-bold text-[#C5A059] inline-flex items-center gap-1">
-                              <Gavel className="w-3.5 h-3.5" /> Court Ruling · {cr.judgeName} ({cr.judgeUin})
+                            <span className="font-bold text-[#C5A059] inline-flex flex-wrap items-center gap-1">
+                              <Gavel className="w-3.5 h-3.5" />
+                              <span>
+                                Court Ruling · {cr.judgeName} ({cr.judgeUin})
+                                {cr.benchSeatLabel ? ` · ${cr.benchSeatLabel}` : ''}
+                              </span>
                             </span>
                             <span className="font-mono-num opacity-70">{new Date(cr.createdAt).toLocaleString()}</span>
                           </div>
@@ -2255,8 +2380,11 @@ export const PeaceGovernanceView: React.FC = () => {
 
                   {canDeliverCourtJudgment && (
                     <div className="p-3.5 rounded-xl border border-[var(--ak-border)] space-y-2 text-xs">
-                      <div className="font-bold flex items-center gap-1.5 text-[#C5A059]">
-                        <Gavel className="w-3.5 h-3.5" /> Deliver Court Judgment (Elected {rec.level} Leader)
+                      <div className="font-bold flex flex-wrap items-center gap-1.5 text-[#C5A059]">
+                        <Gavel className="w-3.5 h-3.5" />
+                        <span>
+                          Deliver Court Judgment · {myCourtSeat ? myCourtSeat.seatLabels.join(' + ') : 'Platform Admin'}
+                        </span>
                       </div>
                       <input
                         type="text"
@@ -2563,7 +2691,7 @@ export const PeaceGovernanceView: React.FC = () => {
             <ol className="list-decimal pl-5 space-y-2 text-sm">
               <li><strong>5 Hierarchical Scopes:</strong> Participate in Family, District, City, National, and Global governance levels.</li>
               <li><strong>Residency & Nationality Lock:</strong> Voting and leadership candidacies (120 Karam/year) require residency in the target area and verified nationality; other areas remain open for viewing and Advice Book submissions.</li>
-              <li><strong>Forces & Higher Court Escalation:</strong> Commands and Forces Fund proposals are voted on directly by Forces. Rejected commands automatically escalate to the next higher Court council of elected lower-level leaders.</li>
+              <li><strong>Group Courts &amp; Higher Court Escalation:</strong> Each group&apos;s Court is formed by its elected Group Leader together with the elected Leaders of the immediate lower groups strictly within that related area (e.g., a City Court includes the City Leader + elected District Leaders in that city; a District Court includes the District Leader + elected Family/House Leaders in that district). Rejected Commands escalate to the higher Court council.</li>
               <li><strong>Departments & Entities:</strong> Govern, Educate, Work, and Social departments coordinate Associations pinned as live Entities on the Front Map.</li>
             </ol>
             <div className="flex justify-end">

@@ -1410,6 +1410,7 @@ export interface NewsJudicialRuling {
   judgeUin: string;
   judgeName: string;
   judgeRole: 'AssignedJudge' | 'ElectedLeaderCourt';
+  benchSeatLabel?: string;
   verdict: string;
   reasoning: string;
   lawReferences?: NewsLawReference[];

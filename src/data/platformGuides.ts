@@ -223,28 +223,28 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     id: 'peace',
     tabLabel: 'The Peace',
     sectionTitle: 'The Peace — 5-Level Civic Governance & Law',
-    subtitle: 'House, District, City, National, and Global governance with hierarchy leader posting, candidate videos, elections, courts, and Peace Forces.',
+    subtitle: 'House, District, City, National, and Global governance with hierarchy leader posting, candidate videos, elections, related-area Court benches, and Peace Forces.',
     overview:
-      'The Peace is Akrmna’s structured civic governance framework spanning five nested geographical tiers: House (Family/Street), District, City, National (Country), and Global. It separates official executive posting authority from universal member participation—members vote, submit and update candidacy videos, debate laws, and comment on leader posts.',
+      'The Peace is Akrmna’s structured civic governance framework spanning five nested geographical tiers: House (Family/Street), District, City, National (Country), and Global. It separates official executive posting authority from universal member participation—members vote, submit and update candidacy videos, debate laws, and comment on leader posts—while every group’s Peace Court is formed by its elected Group Leader together with the elected Leaders of the immediate lower groups from that exact related area.',
     audienceAndAccess:
-      'Guests can inspect every level’s laws, records, candidates, and Peace Forces. Signed-in verified members can vote in elections, post/update candidacy videos, comment on leader posts, join Peace Force tasks, and propose opinions in the Decision Ledger.',
-    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+      'Guests can inspect every level’s laws, records, candidates, Court benches, and Peace Forces. Signed-in verified members can vote in elections, post/update candidacy videos, comment on leader posts, join Peace Force tasks, and propose opinions in the Decision Ledger.',
+    defaultGuideUpdatedAt: '2026-12-22T03:39:00.000Z',
     keyHighlights: [
       {
         label: 'Strict Hierarchy Posting Authority',
         detail: 'Only elected/designated leaders post official directives: Global Leader posts in any tier; National Leader in National, City, District, and House; City Leader in City, District, and House; District Leader in District and House; House Leader in House.',
       },
       {
+        label: 'Related-Area Group Court Bench',
+        detail: 'Each group’s Court is formed by that group’s elected Leader plus every elected Leader of the immediate lower sub-groups strictly within the same related area (Global = Global Leader + National Leaders; National = Country Leader + City Leaders in that country; City = City Leader + District Leaders in that city; District = District Leader + Family/House Leaders in that district).',
+      },
+      {
         label: 'Member Voting, Candidacy Videos & Comments',
         detail: 'Every group member can vote, publish or update their own candidacy pitch video, and comment or reply inside leader posts.',
       },
       {
-        label: 'GPS Residency Verification',
-        detail: 'Verify your physical residency to unlock authentic local district and city voting weight.',
-      },
-      {
         label: 'Peace Forces & Courts',
-        detail: 'Apply to serve in Peace Forces, accept community safety tasks for verified Karam rewards, and participate in Court / Advice Book records.',
+        detail: 'Apply to serve in Peace Forces, verify GPS residency, accept community safety tasks for verified Karam rewards, and follow Court bench rulings or Advice Book records.',
       },
     ],
     chapters: [
@@ -258,16 +258,25 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         ],
       },
       {
-        heading: '02. Running for Leader & Updating Your Candidacy Video',
+        heading: '02. How Group Courts Are Formed (Related Area)',
+        summary: 'Shared judicial oversight combining each group leader with lower-tier elected leaders from the same area.',
+        steps: [
+          'Every group’s Court Bench automatically includes the top-voted elected Group Leader for that scope and area alongside the top-voted elected Leaders of all immediate lower sub-groups belonging strictly inside that area.',
+          'Leaders from unrelated countries, cities, or districts never sit on another area’s Court Bench—geographic containment is enforced on every level.',
+          'Any authorized bench member on that related-area Court (as well as Admin) can deliver Court Rulings recorded with their exact leadership seat and synced back to escalated News posts.',
+        ],
+      },
+      {
+        heading: '03. Running for Leader & Updating Your Candidacy Video',
         summary: 'Present your vision transparently to voters at your chosen tier.',
         steps: [
           'Click "Run for Leader & Video" on your desired governance level and submit your pitch statement plus candidacy video URL.',
           'Return anytime while listed as a candidate and click "Add / Update Candidacy Video" to refresh your pitch or video URL.',
-          'Voters inspect candidate videos directly inline and cast their vote; vote counts update the active leader automatically.',
+          'Voters inspect candidate videos directly inline and cast their vote; vote counts update the active leader and Court Bench automatically.',
         ],
       },
       {
-        heading: '03. Peace Forces & Public Decision Ledger',
+        heading: '04. Peace Forces & Public Decision Ledger',
         summary: 'Coordinate verified civic security operations and community policy decisions.',
         steps: [
           'Browse open Peace Force tasks, apply to join a Force unit, and submit task completion reports for Karam rewards.',
@@ -277,7 +286,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     ],
     tipsAndSafeguards: [
       'Firestore security rules prevent candidates from tampering with other candidates’ votes or non-leaders from forging leader records.',
-      'Higher-tier leaders inherit posting authority downward strictly according to the verified hierarchy.',
+      'Higher-tier leaders inherit posting authority downward strictly according to the verified hierarchy, while Court Benches draw lower-group leaders strictly from the matching related area.',
     ],
   },
 

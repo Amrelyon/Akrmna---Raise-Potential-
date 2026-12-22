@@ -594,6 +594,7 @@ export const NewsFeedView: React.FC = () => {
       country: post.country,
       city: post.city,
       district: post.district,
+      familyGroup: courtLevel === 'Family' ? currentUser.familyGroup : undefined,
       ownerUid: currentUser.uid,
       ownerUin: currentUser.uin,
       ownerName: currentUser.displayName,
@@ -1598,9 +1599,12 @@ export const NewsFeedView: React.FC = () => {
                         {post.judicialRulings.map((jr) => (
                           <div key={jr.id} className="p-3 rounded-lg border border-[#C5A059] bg-[#C5A059]/10 space-y-1">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-bold text-[#C5A059] inline-flex items-center gap-1">
+                              <span className="font-bold text-[#C5A059] inline-flex flex-wrap items-center gap-1">
                                 <Gavel className="w-3.5 h-3.5" />
-                                {jr.judgeRole === 'ElectedLeaderCourt' ? 'Peace Court Ruling' : 'Assigned Judge Public Ruling'} · {jr.judgeName} ({jr.judgeUin})
+                                <span>
+                                  {jr.judgeRole === 'ElectedLeaderCourt' ? 'Peace Court Ruling' : 'Assigned Judge Public Ruling'} · {jr.judgeName} ({jr.judgeUin})
+                                  {jr.benchSeatLabel ? ` · ${jr.benchSeatLabel}` : ''}
+                                </span>
                               </span>
                               <span className="font-mono-num opacity-70">{new Date(jr.createdAt).toLocaleString()}</span>
                             </div>
