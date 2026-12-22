@@ -19,6 +19,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { authFetch } from '../lib/firebase';
 import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
@@ -716,6 +717,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
               <Plus className="w-4 h-4" /> New Listing
             </button>
           )}
+          <SectionGuideButton section="marketplace" />
         </div>
       </div>
 

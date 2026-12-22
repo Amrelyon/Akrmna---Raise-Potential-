@@ -31,6 +31,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { ServiceLogMatcher } from '../components/ServiceLogMatcher';
 import { sanitizeHttpUrl } from '../components/MediaBlock';
@@ -534,6 +535,7 @@ export const BankEconomyView: React.FC = () => {
               {label}
             </button>
           ))}
+          <SectionGuideButton section="bank" />
         </div>
       </div>
 

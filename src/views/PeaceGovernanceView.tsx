@@ -26,6 +26,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -971,6 +972,7 @@ export const PeaceGovernanceView: React.FC = () => {
           >
             <BookOpen className="w-3.5 h-3.5" /> Peace Participation Guide
           </button>
+          <SectionGuideButton section="peace" label="Section Guide" />
           <button
             type="button"
             onClick={() => {

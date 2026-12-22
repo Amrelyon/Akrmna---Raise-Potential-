@@ -15,6 +15,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   associations: 'Associations',
   marketplace: 'Marketplace',
   bank: 'Akrmna Bank',
+  guide: 'Akrmna Guide',
   admin: 'Admin Panel',
 };
 

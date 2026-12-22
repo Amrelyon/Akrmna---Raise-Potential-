@@ -23,6 +23,7 @@ import {
   MoreHorizontal,
   X,
   Bookmark,
+  BookOpen,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { AkrmnaLogo } from './AkrmnaLogo';
@@ -46,6 +47,7 @@ const NAV_ITEMS: { id: NavSection; label: string; shortLabel: string; icon: Reac
   { id: 'associations', label: 'Associations', shortLabel: 'Groups', icon: Building2 },
   { id: 'marketplace', label: 'Marketplace', shortLabel: 'Market', icon: Store },
   { id: 'bank', label: 'Akrmna Bank', shortLabel: 'Bank', icon: Landmark },
+  { id: 'guide', label: 'Akrmna Guide', shortLabel: 'Guide', icon: BookOpen },
   { id: 'admin', label: 'Admin Panel', shortLabel: 'Admin', icon: ShieldCheck },
 ];
 

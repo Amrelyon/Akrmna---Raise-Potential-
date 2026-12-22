@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import {
+  BookOpen,
   Building2,
   Cpu,
   DoorOpen,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { GUIDE_SECTION_ORDER, PLATFORM_SECTION_GUIDES } from '../data/platformGuides';
 import { resolveDisplayImageUrl } from './MediaBlock';
 
 interface SearchResultItem {
@@ -41,6 +43,7 @@ export const GlobalSearchPanel: React.FC<GlobalSearchPanelProps> = ({ open, onCl
     openNewsById,
     openRoomById,
     openPeaceSection,
+    openGuideTab,
     setSosFocusCoords,
     users,
     mapPins,
@@ -340,6 +343,28 @@ export const GlobalSearchPanel: React.FC<GlobalSearchPanelProps> = ({ open, onCl
     ];
     if (techItems.length) out.push({ label: 'Technology & Engineering', icon: Cpu, items: techItems });
 
+    // 11. Akrmna Guide Tabs
+    const guideItems: SearchResultItem[] = GUIDE_SECTION_ORDER.filter((id) => {
+      const g = PLATFORM_SECTION_GUIDES[id];
+      return `${g.tabLabel} ${g.sectionTitle} ${g.subtitle} ${g.overview} guide explainer video`.toLowerCase().includes(q);
+    })
+      .slice(0, 4)
+      .map((id) => {
+        const g = PLATFORM_SECTION_GUIDES[id];
+        return {
+          id: `guide-${id}`,
+          group: 'Akrmna Guide',
+          title: `${g.tabLabel} Guide — ${g.sectionTitle}`,
+          subtitle: g.subtitle,
+          badge: 'Guide Tab',
+          onSelect: () => {
+            openGuideTab(id);
+            onClose();
+          },
+        };
+      });
+    if (guideItems.length) out.push({ label: 'Akrmna Platform Guide', icon: BookOpen, items: guideItems });
+
     return out;
   }, [
     q,
@@ -363,6 +388,7 @@ export const GlobalSearchPanel: React.FC<GlobalSearchPanelProps> = ({ open, onCl
     openNewsById,
     openRoomById,
     openPeaceSection,
+    openGuideTab,
     onClose,
   ]);
 

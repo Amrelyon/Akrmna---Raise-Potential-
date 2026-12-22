@@ -25,8 +25,10 @@ import { DEFAULT_ADMIN_CONFIG, ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { sanitizeHttpUrl } from '../components/MediaBlock';
 import { AdminAnnouncementsPanel } from '../components/AdminAnnouncementsPanel';
+import { AdminGuideManagerPanel } from '../components/AdminGuideManagerPanel';
 import { AdminUpdateRecoveryPanel } from '../components/AdminUpdateRecoveryPanel';
 import { DecisionLedgerPanel } from '../components/DecisionLedgerPanel';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import type { AdminReport, EconomicCategoryDef } from '../types/akrmna';
 
 export const AdminPanelView: React.FC = () => {
@@ -685,6 +687,7 @@ export const AdminPanelView: React.FC = () => {
           <h1 className="text-2xl sm:text-3xl font-bold mt-1">Akrmna Admin Panel</h1>
         </div>
         <div className="flex flex-wrap gap-2">
+          <SectionGuideButton section="admin" />
           <button
             type="button"
             onClick={() => void adminAddMockData()}
@@ -1531,6 +1534,9 @@ export const AdminPanelView: React.FC = () => {
 
       {/* Admin Platform Announcements */}
       <AdminAnnouncementsPanel />
+
+      {/* Admin Guide & Optional Explainer Videos */}
+      <AdminGuideManagerPanel />
 
       {/* Admin Update Preview Sandbox & Single Previous-Version Recovery System */}
       <AdminUpdateRecoveryPanel />

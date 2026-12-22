@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { AVAILABILITY_SCALE, ECONOMIC_CATEGORIES_22, MAP_PIN_COLORS, MASTERY_CATEGORIES_8 } from '../data/seedData';
 import {
   computeAvailabilityMatch,
@@ -1874,6 +1875,7 @@ export const FrontMapView: React.FC = () => {
           >
             <AlertTriangle className="w-4 h-4 shrink-0" /> Emergency SOS
           </button>
+          <SectionGuideButton section="map" label="Map Guide" className="ak-surface shadow-lg rounded-xl py-2 sm:py-2.5" />
         </div>
 
         {/* Right-Sided Collapsible Floating Map Filters */}

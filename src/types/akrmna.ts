@@ -12,6 +12,7 @@ export type NavSection =
   | 'associations'
   | 'marketplace'
   | 'bank'
+  | 'guide'
   | 'admin';
 
 export type AreaScope = 'Global' | 'Country' | 'City' | 'District' | 'House';
@@ -1817,4 +1818,31 @@ export interface PrintedKaramVoucher {
   localReferenceCode?: string;
 }
 
+export type GuideSectionId =
+  | 'map'
+  | 'news'
+  | 'schedule'
+  | 'peace'
+  | 'networking'
+  | 'education'
+  | 'technology'
+  | 'health'
+  | 'associations'
+  | 'marketplace'
+  | 'bank'
+  | 'admin';
 
+export interface GuideSectionOverride {
+  sectionId: GuideSectionId;
+  videoUrl?: string;
+  videoTitle?: string;
+  videoDescription?: string;
+  videoUpdatedAt?: string;
+  guideNote?: string;
+  guideUpdatedAt?: string;
+}
+
+export interface PlatformGuideConfig {
+  guidesUpdatedAt: string;
+  sections: Partial<Record<GuideSectionId, GuideSectionOverride>>;
+}

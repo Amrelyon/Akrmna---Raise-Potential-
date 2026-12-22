@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { authFetch } from '../lib/firebase';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
@@ -841,6 +842,7 @@ export const AssociationsView: React.FC = () => {
               </button>
             </>
           )}
+          <SectionGuideButton section="associations" />
         </div>
       </div>
 

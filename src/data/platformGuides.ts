@@ -1,0 +1,722 @@
+import type { GuideSectionId } from '../types/akrmna';
+
+export interface GuideChapter {
+  heading: string;
+  summary: string;
+  steps: string[];
+}
+
+export interface GuideRuleItem {
+  label: string;
+  detail: string;
+}
+
+export interface PlatformSectionGuide {
+  id: GuideSectionId;
+  tabLabel: string;
+  sectionTitle: string;
+  subtitle: string;
+  overview: string;
+  audienceAndAccess: string;
+  defaultGuideUpdatedAt: string;
+  keyHighlights: GuideRuleItem[];
+  chapters: GuideChapter[];
+  tipsAndSafeguards: string[];
+}
+
+export const DEFAULT_GUIDE_BASELINE_ISO = '2026-12-22T01:25:00.000Z';
+
+export const GUIDE_SECTION_ORDER: GuideSectionId[] = [
+  'map',
+  'news',
+  'schedule',
+  'peace',
+  'networking',
+  'education',
+  'technology',
+  'health',
+  'associations',
+  'marketplace',
+  'bank',
+  'admin',
+];
+
+export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuide> = {
+  map: {
+    id: 'map',
+    tabLabel: 'Front Map',
+    sectionTitle: 'Front Map & Live Reality View',
+    subtitle: 'Geolocated services, rooms, emergencies, active online work, and scope-based filtering on the world map.',
+    overview:
+      'The Front Map is Akrmna’s spatial command surface. Every verified post across News, Live Rooms, Services, Products, Jobs, Associations, Courts, Interests, Logistics, Healthcare, and Emergency SOS alerts can appear as a color-coded marker anchored to its real GPS coordinates and Area Scope (House, District, City, Country, or Global).',
+    audienceAndAccess:
+      'Guests can freely explore markers, inspect hover video/image cards, and read section details. Signed-in Google members can pin locations, track active online work hours, respond to Emergency SOS alerts, and relocate their own pins.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Area Scopes',
+        detail: 'Every pin is scoped to House, District, City, Country, or Global so communities organize from the street level up.',
+      },
+      {
+        label: 'Hover Media Preview',
+        detail: 'Hovering any desktop pin renders its attached video frame first (or image preview fallback) with owner UIN and price.',
+      },
+      {
+        label: 'Aligned Section Pin Dialog',
+        detail: 'Creating a pin on the map opens the exact structured fields aligned with that section (Service, Room, News, Logistics, Health, or Active Work).',
+      },
+      {
+        label: 'Emergency SOS Lock',
+        detail: 'Triggering Emergency SOS locks your GPS coordinates, publishes a high-priority red pin, and notifies verified respondents in the same city.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Browsing & Filtering Map Pins',
+        summary: 'Use the collapsible Map Filters panel on the top-right to focus on what matters right now.',
+        steps: [
+          'Default view shows Rooms, News, and active Emergency alerts so immediate local activity is visible without clutter.',
+          'Expand "More Map Filters" to filter by Pin Kind (Services, Products, Jobs, Associations, Courts, Interests, Logistics, Healthcare), 22 Economic Categories, Area Scope, Date Range, or Person.',
+          'Click any marker to open its action card—join rooms, view owner profiles, confirm active work logs, or jump directly into the linked section.',
+        ],
+      },
+      {
+        heading: '02. Pinning Locations & Aligned Section Workflows',
+        summary: 'Right-click anywhere on the map or click "Pin to Map" at the bottom-left to drop a marker at exact coordinates.',
+        steps: [
+          'Choose the exact Pin Kind (Service, Product, Job, Physical/Online Room, Entity, Court, Interest, Logistics, Health, or News).',
+          'Fill in the aligned section metadata—such as room mode, 3-word active work service description, listing price in Karam, or duration.',
+          'Use "Re-pin / Move" on any pin you own, then tap the new map coordinate to relocate it without losing linked history.',
+        ],
+      },
+      {
+        heading: '03. Pin Active Work & Emergency Response',
+        summary: 'Log verified live work hours straight from the map or respond as an authorized Emergency Respondent.',
+        steps: [
+          'Click "Pin Active Work" to start a live work session defined by your 3-word service (<Scope> <Industry> <Action>), hourly appreciation, and computed availability score.',
+          'Log daily hours directly on the Active Work pin, then tag real beneficiaries when completing work so they receive verification prompts.',
+          'If an Emergency SOS pin appears in your city, eligible Peace/Health/Emergency respondents can claim response ownership directly from the pin dialog.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Always verify your target Area Scope before pinning so neighbors in your House, District, or City receive relevant updates.',
+      'Pinned News and Emergency reports sync bidirectionally with the News Feed so moderation or deletion removes both together.',
+      'Unverified or guest accounts cannot drop pins or submit work logs; sign in with Google first.',
+    ],
+  },
+
+  news: {
+    id: 'news',
+    tabLabel: 'News Feed',
+    sectionTitle: 'Akrmna News Feed & Civic Journalism',
+    subtitle: 'Map-synced community journalism, emergency dispatches, judicial law references, and ranked verification.',
+    overview:
+      'The News Feed captures live public reporting across all five geographical scopes. Every post supports structured text, video, images, documents, and web links, and automatically syncs with the Front Map when location-tagged so readers see both the narrative and where it happened.',
+    audienceAndAccess:
+      'Guests may browse both Recent and Popular feeds, read comments, and inspect attached Peace Law citations or judicial rulings. Signed-in members can publish reports, attach multimedia evidence, vote, and comment.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Dual Ranking',
+        detail: 'Switch between New (Recent Rank) for chronological dispatches and Popular for community-vetted priority stories.',
+      },
+      {
+        label: 'Judicial & Law Linking',
+        detail: 'Cite Peace Laws or attach court rulings directly inside news threads so civic accountability stays transparent.',
+      },
+      {
+        label: 'Category & Scope Tagging',
+        detail: 'Classify posts under any of the 22 Akrmna Economic Categories and scopes from House up to Global.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Publishing Map-Synced Reports',
+        summary: 'Share verified community news or emergency updates with optional multimedia proof.',
+        steps: [
+          'Click "Publish News / Emergency" and select whether the post is a standard News report or an urgent Emergency dispatch.',
+          'Choose the Area Scope, category, title, narrative text, and attach optional Video, Image, Document, or Link URLs.',
+          'When published, Akrmna syncs a corresponding News or Emergency pin to the Front Map and notifies tagged UINs.',
+        ],
+      },
+      {
+        heading: '02. Participating, Voting & Citing Laws',
+        summary: 'Engage constructively on reports with evidence-backed comments and votes.',
+        steps: [
+          'Like or dislike posts based on accuracy and civic value; click the author’s name or avatar anytime to inspect their profile.',
+          'Add comments or nested replies with supporting video, image, or document URLs.',
+          'Use "Cite Peace Law" or review attached Judicial Rulings to ground public debate in documented rules.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'All edited posts preserve an immutable Edit Log showing previous text and editor timestamps.',
+      'Misleading or abusive reports can be flagged via the Report button for immediate Admin Panel review.',
+    ],
+  },
+
+  schedule: {
+    id: 'schedule',
+    tabLabel: 'Schedule & Rooms',
+    sectionTitle: 'Personal Schedule, Mastery & Live Video Rooms',
+    subtitle: 'Weekly mastery planning, Complete Life Tiers, and moderated Public or Private multi-speaker rooms.',
+    overview:
+      'Schedule & Rooms combines personal time discipline with live community coordination. Organize your weekly schedule across 8 Mastery Categories, track Mastery & Leadership hours toward certificates, and host or join Public or Private Live Video Rooms with host-controlled speaker moderation.',
+    audienceAndAccess:
+      'Everyone can browse public rooms and inspect schedule structures. Signed-in members customize and save their personal weekly schedule to the cloud, raise hands in rooms, vote for room leaders, and request access to Private rooms.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Public vs. Private Rooms',
+        detail: 'Hosts set rooms to Public (open entry) or Private (join only via explicit host invitation or approved Join Request).',
+      },
+      {
+        label: 'Speaker Moderation & Auto-Hidden Video',
+        detail: 'Attendees raise their hand to speak; the host or leader grants or mutes the mic for one or multiple active speakers at once. Non-speakers stay hidden on camera until granted the floor.',
+      },
+      {
+        label: '8 Mastery Categories',
+        detail: 'Track hours across Mental, Physical, Social, Economic, Technical, Creative, Civic, and Spiritual/Reflective mastery.',
+      },
+      {
+        label: '24-Hour Recording Retention',
+        detail: 'Room recordings and chat workflows are governed by room leader moderation and retention limits.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Structuring Your Weekly Schedule & Mastery',
+        summary: 'Design your ideal weekly cadence and see daily hours aligned with the 22-Category Basket.',
+        steps: [
+          'Click any day block or the schedule title to customize your workdays, focus blocks, and Friday rest/review schedule.',
+          'Switch to the "Mastery & Certificates" tab to inspect hours logged across the 8 Mastery Categories and Complete Life Tiers.',
+          'Use "Print Schedule" for a clean paper sheet or reset to defaults anytime.',
+        ],
+      },
+      {
+        heading: '02. Creating & Securing Group Rooms (Public or Private)',
+        summary: 'Launch online WebRTC video rooms or coordinate physical in-person meetups.',
+        steps: [
+          'Click "Create Room", choose Online or Physical mode, Area Scope, and visibility (Public or Private).',
+          'For Private rooms, invite specific UINs directly or approve/decline incoming Join Requests from the host moderation bar.',
+          'Participants inside the room can view linked listings, participate in polls, chat, and cast votes for room leadership.',
+        ],
+      },
+      {
+        heading: '03. Hand Raising & Multi-Speaker Video Moderation',
+        summary: 'Keep large discussions orderly by granting microphones only to selected speakers.',
+        steps: [
+          'Listeners click "Raise Hand" to enter the speaker queue.',
+          'The Host or elected Room Leader sees the raised-hand queue and can toggle one or multiple simultaneous active speakers ("Give Mic" / "Mute Mic").',
+          'Only users currently marked as active speakers broadcast visible video tiles—all muted attendees have their video hidden automatically until invited to speak.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Private room join requests and chat streams are strictly scoped in Firestore rules to approved members and invited UIDs.',
+      'Room leadership changes democratically when attendees vote in the Room Leadership poll.',
+    ],
+  },
+
+  peace: {
+    id: 'peace',
+    tabLabel: 'The Peace',
+    sectionTitle: 'The Peace — 5-Level Civic Governance & Law',
+    subtitle: 'House, District, City, National, and Global governance with hierarchy leader posting, candidate videos, elections, courts, and Peace Forces.',
+    overview:
+      'The Peace is Akrmna’s structured civic governance framework spanning five nested geographical tiers: House (Family/Street), District, City, National (Country), and Global. It separates official executive posting authority from universal member participation—members vote, submit and update candidacy videos, debate laws, and comment on leader posts.',
+    audienceAndAccess:
+      'Guests can inspect every level’s laws, records, candidates, and Peace Forces. Signed-in verified members can vote in elections, post/update candidacy videos, comment on leader posts, join Peace Force tasks, and propose opinions in the Decision Ledger.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Strict Hierarchy Posting Authority',
+        detail: 'Only elected/designated leaders post official directives: Global Leader posts in any tier; National Leader in National, City, District, and House; City Leader in City, District, and House; District Leader in District and House; House Leader in House.',
+      },
+      {
+        label: 'Member Voting, Candidacy Videos & Comments',
+        detail: 'Every group member can vote, publish or update their own candidacy pitch video, and comment or reply inside leader posts.',
+      },
+      {
+        label: 'GPS Residency Verification',
+        detail: 'Verify your physical residency to unlock authentic local district and city voting weight.',
+      },
+      {
+        label: 'Peace Forces & Courts',
+        detail: 'Apply to serve in Peace Forces, accept community safety tasks for verified Karam rewards, and participate in Court / Advice Book records.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Navigating the 5 Governance Levels',
+        summary: 'Select House, District, City, National, or Global from the level switcher at the top.',
+        steps: [
+          'Verify your GPS Residency when voting or applying for local leadership so your District and City alignment is recorded.',
+          'Review active directives, Peace Laws, Court cases, Commands, and Advice Book entries published for your chosen tier.',
+          'Read and respond inside comment threads under any leader post using text, video, image, or document links.',
+        ],
+      },
+      {
+        heading: '02. Running for Leader & Updating Your Candidacy Video',
+        summary: 'Present your vision transparently to voters at your chosen tier.',
+        steps: [
+          'Click "Run for Leader & Video" on your desired governance level and submit your pitch statement plus candidacy video URL.',
+          'Return anytime while listed as a candidate and click "Add / Update Candidacy Video" to refresh your pitch or video URL.',
+          'Voters inspect candidate videos directly inline and cast their vote; vote counts update the active leader automatically.',
+        ],
+      },
+      {
+        heading: '03. Peace Forces & Public Decision Ledger',
+        summary: 'Coordinate verified civic security operations and community policy decisions.',
+        steps: [
+          'Browse open Peace Force tasks, apply to join a Force unit, and submit task completion reports for Karam rewards.',
+          'Use the Platform/Peace Decision Ledger to submit Questions, Problems, Solutions, or Suggestions and vote on community opinions.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Firestore security rules prevent candidates from tampering with other candidates’ votes or non-leaders from forging leader records.',
+      'Higher-tier leaders inherit posting authority downward strictly according to the verified hierarchy.',
+    ],
+  },
+
+  networking: {
+    id: 'networking',
+    tabLabel: 'Networking',
+    sectionTitle: 'Interest Network, Deal Lifecycle & Service Logs',
+    subtitle: 'Connect around shared goals, negotiate terms privately, log verified work with the Karam Equation, and inspect member profiles.',
+    overview:
+      'Networking & Community lets members publish Interest Posts ("I am" / "Looking for"), negotiate offers step by step, and log verified work Recognitions that mint Karam through the Akrmna Service Log Equation with full anti-cheat escrow protection.',
+    audienceAndAccess:
+      'Guests can browse public interest posts and recognitions. Signed-in members can publish interest posts, send deal responses, negotiate in threaded messages, log service recognitions, and click any member’s name or avatar to inspect their full profile and resume.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Clickable Member Profiles',
+        detail: 'Click any user’s name or avatar across Interests, Responses, and Recognitions to open their profile modal, UIN, bio, resume, and live picture history.',
+      },
+      {
+        label: 'Karam Service Log Equation',
+        detail: 'Karam Earned = (Work Hours × Appreciation [1–10]) ÷ Availability [1–10], capped at 12 hours per single service log.',
+      },
+      {
+        label: 'Anti-Cheat & 24h Escrow',
+        detail: 'Service recognitions require third-party or beneficiary confirmation and clear a 24-hour verification window before becoming claimable.',
+      },
+      {
+        label: 'Negotiation Lifecycle',
+        detail: 'Track Sent and Received responses from initial pitch through counter-offers, agreement, or cancellation.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Publishing & Responding to Interest Posts',
+        summary: 'Broadcast skills, partnerships, mentorship, or project needs.',
+        steps: [
+          'Open the "Interests Feed" tab and click "Create Interest Post" specifying Category, Scope, "I am", "Looking for", and optional Karam price.',
+          'Browse matches and click "Respond / Offer" on any card; track incoming offers in "Received" and outgoing offers in "Sent".',
+          'Negotiate terms in the response thread until both sides confirm.',
+        ],
+      },
+      {
+        heading: '02. Logging Work & Earning Verified Karam',
+        summary: 'Turn real community work into verified Karam using the Service Log Matcher.',
+        steps: [
+          'Switch to the "Recognitions" tab and enter a structured 3-word service (<Scope> <Industry> <Action>) plus work hours (≤12h) and Appreciation score (1–10).',
+          'Akrmna automatically computes the local Availability score (1–10) by scanning active providers in your scope and industry.',
+          'Tagged verifiers vote Confirm or Deny; once authenticated and past the 24-hour escrow window, claim your Karam into spendable balance.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Self-dealing and repeat-pair inflation are flagged automatically by the Anti-Cheat engine for Admin audit.',
+      'Trial credit remains non-transferable until verified and graduated by an authorized Admin.',
+    ],
+  },
+
+  education: {
+    id: 'education',
+    tabLabel: 'Education',
+    sectionTitle: 'Education & Tree of Knowledge',
+    subtitle: 'Structured multi-step lessons mapped to Reality → Subjects → Categories → Things, plus evidence debates and verified certificates.',
+    overview:
+      'Education organizes human knowledge as a navigable Reality Tree—comparing Everybody’s Reality with My Personal Reality. Creators publish multi-step lessons with media at every step, learners track step completion toward official certificates, and peers challenge or defend concepts in evidence-backed debates.',
+    audienceAndAccess:
+      'Guests can browse all published Knowledge Tree lessons, view multi-step content, and read evidence debates. Signed-in members can publish multi-step lessons, enroll, mark steps complete, participate in debates, and generate printable Certificates.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Multi-Step Lesson Builder',
+        detail: 'Add as many ordered learning steps as needed when publishing a lesson—each with its own title, explanation, and optional Video, Image, Document, or Web link.',
+      },
+      {
+        label: 'Personal vs. Shared Reality Tree',
+        detail: 'Explore global peer-reviewed branches or curate and practice your own personal Knowledge Tree path.',
+      },
+      {
+        label: 'Evidence-Backed Debates',
+        detail: 'Attach verifiable citations, videos, or documents inside lesson debate threads to refine accuracy over time.',
+      },
+      {
+        label: 'Verifiable Certificates',
+        detail: 'Complete lesson requirements to earn a dated Akrmna Certificate with a unique verification seal and print preview.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Navigating the Knowledge Tree & Enrolling',
+        summary: 'Filter lessons by Reality branch, Subject, Category, Thing, and Name.',
+        steps: [
+          'Use "Everybody’s Reality" to browse shared public lessons or "My Personal Reality" for your enrolled curriculum.',
+          'Select any lesson node to read its overview, inspect all sequential steps, and watch embedded lesson videos.',
+          'Check off each completed step; your completion bar updates live under "My Learning Progress".',
+        ],
+      },
+      {
+        heading: '02. Publishing a Multi-Step Lesson',
+        summary: 'Share structured expertise step by step.',
+        steps: [
+          'Click "Publish Knowledge Lesson" and enter the Knowledge Tree placement (Subject, Category, Thing, Name) and summary.',
+          'Use the Step Builder to add multiple steps in order—click "+ Add Step" as many times as needed, reorder steps up/down, and attach per-step media.',
+          'Publish live; learners can immediately enroll, verify, and debate your lesson.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Certificate issuance records exact completion date and lesson ID inside your private profile record.',
+      'Debate challenges help surface errors constructively without deleting the original educational record.',
+    ],
+  },
+
+  technology: {
+    id: 'technology',
+    tabLabel: 'Technology',
+    sectionTitle: 'AI Ecosystem, Physical Engineering & Patents',
+    subtitle: 'Universal AI Functions, Automated Object Lifecycle (AOL), AI Physical Engineering Build Guide (4 Karam), and 20% Patent Royalty protection.',
+    overview:
+      'Technology & Engineering bridges software AI capabilities with physical manufacturing. It houses the Universal AI Function Store, Automated Object Lifecycle (AOL) device workflows, certified Physical Engineering blueprints with escrow orders, and the AI Physical Engineering Build Guide.',
+    audienceAndAccess:
+      'Guests can browse AI Functions, Physical Engineering blueprints, and AOL device specs. Signed-in members can publish AI Functions or hardware blueprints, generate and save AI Physical Engineering Build Guides (4 Karam platform fee), and place escrowed engineering orders.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'AI Physical Engineering Build Guide (4 Karam to Save/Publish)',
+        detail: 'Describe any physical object you want to build. AI generates a step-by-step build guide with estimated cost per stage, shopping links, and related YouTube video links. Saving/publishing costs 4 Karam paid to the platform.',
+      },
+      {
+        label: 'Mandatory 20% Patent Royalty Rule',
+        detail: 'Every product or guide checks patent status: if already patented, the registered patent holder receives 20% of net profit; if unpatented, your original build/product secures your 20% patent royalty from anyone commercializing it.',
+      },
+      {
+        label: 'Engineering Escrow Orders',
+        detail: 'Buyers fund hardware/blueprint orders into escrow; engineers mark delivery and buyers confirm fulfillment before funds release.',
+      },
+      {
+        label: 'AI Function Layer & AOL',
+        detail: 'Connect physical devices through the Akrmna Operating Layer and execute reusable AI Functions across workflows.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Generating an AI Physical Engineering Build Guide',
+        summary: 'Turn any physical hardware idea into a costed, video-linked fabrication blueprint.',
+        steps: [
+          'Open "Physical Engineering" → "AI Build Guide" and describe what you want to build (materials, scale, goal).',
+          'The AI outputs multi-step instructions with stage-by-stage cost estimates (Karam & USD), direct component shopping links, related YouTube tutorial links, and a Patent Ownership check.',
+          'Review the guide, then click "Save & Publish Build Guide (4 Karam)" to deduct 4 Karam to the platform and publish your blueprint with patent attribution.',
+        ],
+      },
+      {
+        heading: '02. Patent Checking & 20% Commercial Royalty Share',
+        summary: 'Protect inventors automatically whenever products or guides are commercialized.',
+        steps: [
+          'If your product matches an existing registered patent, Akrmna displays the patent owner and routes 20% of commercial net profit to them.',
+          'If your build is novel and unpatented, publishing establishes your claim so anyone commercializing it shares 20% of their profit with you.',
+        ],
+      },
+      {
+        heading: '03. AI Function Store & AOL Device Workflows',
+        summary: 'Publish or run modular AI capabilities and device automations.',
+        steps: [
+          'In "AI Section", test or publish AI Functions with transparent fee splits.',
+          'Use AOL to bind registered devices into repeatable multi-step automation runs.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Always verify your spendable Karam balance has at least 4 Karam before saving an AI Physical Engineering Build Guide.',
+      'Engineering orders follow strict Firestore state transitions: EscrowedPendingFulfillment → DeliveredAwaitingConfirmation → FulfillmentConfirmed.',
+    ],
+  },
+
+  health: {
+    id: 'health',
+    tabLabel: 'Healthcare',
+    sectionTitle: 'Healthcare, Treatment Guides & Certified Doctors',
+    subtitle: 'Peer-reviewed multi-step treatment guides, personal healthcare library, Admin-verified doctors, and live consultations.',
+    overview:
+      'Healthcare & Wellness connects patients with structured treatment protocols and verified physicians. Doctors apply with medical board license numbers and registry documents, which must be reviewed and approved by the Platform Admin before the doctor can consult patients for Karam fees.',
+    audienceAndAccess:
+      'Guests can read public peer-reviewed treatment guides and browse approved doctor directories. Signed-in members can save guides to their personal healthcare profile, vote on guide helpfulness, book consultations with approved doctors, and chat inside active bookings.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Admin-Approved Doctor Credentials',
+        detail: 'Physicians cannot self-approve. Medical board license numbers and registry URLs are reviewed and verified in the Admin Panel before booking opens.',
+      },
+      {
+        label: 'Step-by-Step Treatment Guides',
+        detail: 'Every treatment guide breaks care into clear ordered steps with dosage/measurement notes, warnings, and attached media.',
+      },
+      {
+        label: 'Private Saved Healthcare Profile',
+        detail: 'Bookmark any guide to your personal healthcare profile for quick offline-friendly reference.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Exploring & Saving Treatment Guides',
+        summary: 'Find structured wellness protocols and save what applies to you.',
+        steps: [
+          'Search guides by condition name or review peer upvotes and doctor attribution.',
+          'Open any guide to read sequential steps, measurements, and safety warnings.',
+          'Click "Save to Healthcare Profile" to store it under your "My Healthcare Profile" tab.',
+        ],
+      },
+      {
+        heading: '02. Applying as a Doctor or Booking Consultations',
+        summary: 'Verified credential workflow for medical providers and patients.',
+        steps: [
+          'To practice as a doctor, submit your specialty, license number, licensing authority, and registry proof document URL in the Doctor Profile form.',
+          'Once Admin approves your license, members can book consultation slots and exchange clinical notes in the private booking chat.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Firestore security rules explicitly block users from modifying their own doctor verificationStatus.',
+      'Guides are educational references; consult a verified licensed doctor for emergency or acute medical care.',
+    ],
+  },
+
+  associations: {
+    id: 'associations',
+    tabLabel: 'Associations',
+    sectionTitle: 'Associations (BIN), Projects & Investments',
+    subtitle: 'Organizational BIN accounts for Govern, Educate, Work, and Social entities with democratic leadership, projects, and automated profit splits.',
+    overview:
+      'Associations let groups operate under an organizational Business Identification Number (BIN) separate from personal UINs. Entities organize teams into Staff Leaders and Employees, elect leaders democratically, run multi-function Project Guides, raise investor capital with auto-closing fundraising goals, and distribute net profits fairly (after 20% Patent Royalty if applicable).',
+    audienceAndAccess:
+      'Guests can inspect public associations, project functions, and open investment requests. Signed-in members can request to join associations, vote in leader elections, invest Karam in open projects, and participate in investor polls.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'BIN Permissions & Roles',
+        detail: 'Creators and Leaders grant granular BIN permissions and designate Staff Leaders vs. Staff Employees for salary/profit distribution.',
+      },
+      {
+        label: 'Auto-Closing Investment Rounds',
+        detail: 'Set a Karam fundraising goal and Investor Share %; once raised Karam hits the goal, the round closes automatically.',
+      },
+      {
+        label: 'Waterfall Profit Distribution',
+        detail: 'Net income distributes across Project Costs, 20% Patent Royalty (if patented), Investors Pool, Development Sustainability reserve, Staff Leaders, and Staff Employees.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Launching & Governing an Association',
+        summary: 'Form an entity and organize geographical scopes.',
+        steps: [
+          'Create an Association under Govern, Educate, Work, or Social category and anchor its GPS coordinates.',
+          'Approve incoming membership requests, assign Staff roles, and configure BIN permissions for trusted managers.',
+          'Members vote anytime in the Leader Election panel to keep leadership accountable.',
+        ],
+      },
+      {
+        heading: '02. Projects, Guides & Investor Fundraising',
+        summary: 'Structure operational functions and raise community capital.',
+        steps: [
+          'Add Projects with Functions and Execution Guides containing costed steps and completion logs.',
+          'Launch an Investment Request with goal amount, investor share percentage, pitch video, and financial study link.',
+          'Execute Profit Distribution once revenue arrives to allocate every stakeholder’s exact share transparently.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Firestore rules protect association creatorUid integrity and lock sensitive BIN permission edits to creators and elected leaders.',
+      'Investors gain access to Investor Polls and Private Leader Chat for transparent oversight.',
+    ],
+  },
+
+  marketplace: {
+    id: 'marketplace',
+    tabLabel: 'Marketplace',
+    sectionTitle: 'Marketplace, Patents, Jobs & Logistics',
+    subtitle: '22-category Services, Products, and Job Offers with stock choices, 20% patent checks, installment/subscription models, and delivery couriers.',
+    overview:
+      'Marketplace & Logistics powers peer-to-peer and association commerce across all 22 economic categories. Listings support product variants/inventory, job applications with qualification links, automatic patent checks (20% royalty), One-Time/Installment/Subscription payment models, and tracked delivery orders.',
+    audienceAndAccess:
+      'Guests can browse Supply, Demand, Job Offers, and Logistics providers. Signed-in members can publish listings, apply to jobs, order products/services using UIN or Association BIN accounts, and track courier deliveries.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Supply, Demand & Jobs',
+        detail: 'Post ServiceSupply, ServiceDemand, ProductSupply, ProductDemand, JobOffer, or JobDemand with optional stock choices.',
+      },
+      {
+        label: 'Versioned Inspection Log',
+        detail: 'Editing a listing after deals are made preserves previous versions and deal counts in the public Inspection Log.',
+      },
+      {
+        label: '20% Patent Royalty Enforcement',
+        detail: 'Commercial products checked for patent status automatically reflect the 20% net profit royalty allocation.',
+      },
+      {
+        label: 'Tracked Logistics Couriers',
+        detail: 'Pair Marketplace orders with scoped Logistics Providers and follow delivery milestones.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Listing Services, Products & Jobs',
+        summary: 'Configure pricing, inventory variants, and payment schedules.',
+        steps: [
+          'Click "Create Listing", pick listing type, economic category, Area Scope, and price in Karam.',
+          'Optionally add product Choices with per-choice quantities, select Payment Model (OneTime, Installments, or Subscription), and attach media.',
+          'If posting a Job Offer, include qualification requirements and recommended Education course links; review applicants under "Job Applicants".',
+        ],
+      },
+      {
+        heading: '02. Purchasing & Logistics Fulfillment',
+        summary: 'Buy safely with inspection logs and tracked delivery.',
+        steps: [
+          'Inspect a listing’s historical versions and deal count before ordering.',
+          'Select quantity/choice, pay with Karam, and monitor fulfillment inside the "Orders & Delivery" tab.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Always verify seller UIN or Association BIN identity and review the Inspection Log before large orders.',
+      'Patented commercial goods transparently display the patent holder receiving 20% of net profit.',
+    ],
+  },
+
+  bank: {
+    id: 'bank',
+    tabLabel: 'Bank & Pay',
+    sectionTitle: 'Akrmna Bank, 22-Category Economy & Akrmna Pay',
+    subtitle: 'Balance & 50% safety ceiling, P2P Karam ⇄ Fiat Escrow, Printed Karam vouchers, UIN/PID/PN/TID checkout, subscriptions, and embeddable widgets.',
+    overview:
+      'Akrmna Bank anchors the entire Karam currency system. By default, 1 Karam equals $16 USD and the monthly living basket spans 22 essential categories totaling 88 Karam/month. Beyond personal balances, P2P Karam ⇄ Fiat trading, and Wealth Successor inheritance rules, Akrmna Bank hosts the full Akrmna Pay ecosystem (Options 1–6) and both embeddable widgets.',
+    audienceAndAccess:
+      'Guests can inspect the 22-Category Living Basket, exchange rates, and widget integration guides. Signed-in members manage spendable vs. unverified balances, trade on the P2P Escrow market, register PIDs/PNs, pay via Options 1–5, issue/redeem Option 6 Printed Karam, and configure Wealth Successors.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'UIN · PID · PN · TID Architecture',
+        detail: 'UIN identifies your user account; PID identifies an external platform under an owner UIN; PN identifies each product under a PID + Receiver UIN; TID uniquely identifies every transaction.',
+      },
+      {
+        label: 'Akrmna Pay Options 1–5',
+        detail: 'Option 1: Product & Inventory Checkout · Option 2: Multi-Receiver Split Checkout · Option 3: Recurring Subscriptions (cancel anytime before next cycle) · Option 4: Direct P2P with purpose · Option 5: Community Service open PID with Receiver Delivery Submission, Sender Confirmation, and post-confirmation-only Refund Examination.',
+      },
+      {
+        label: 'Option 6: Self-Printing Karam',
+        detail: 'Convert part of your spendable Karam balance into a cryptographic single-use reference voucher (stored strictly as a SHA-256 hash in Firestore) redeemable once by any verified UIN—including yourself.',
+      },
+      {
+        label: 'Dual Embeddable Widgets & 50% Safety Ceiling',
+        detail: 'Embed both the main PID Checkout Widget and per-product PN Widgets on external sites; monthly obligations stay guided under the 50% basket safety ceiling.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Understanding Karam, the 22-Category Basket & P2P Escrow',
+        summary: 'Convert, safeguard, and trade Karam transparently.',
+        steps: [
+          'Check "Balance & Equation" to review your verified spendable balance, unverified/escrowed Karam, and 50% monthly obligation safety gauge.',
+          'Use "P2P Exchange" to buy or sell Karam for fiat currency: seller Karam locks in escrow until the buyer attaches a payment invoice and the seller confirms release (or Admin resolves any dispute).',
+          'Set up "Wealth Successors" with percentage shares and inactivity threshold days so funds transfer safely if you are inactive.',
+        ],
+      },
+      {
+        heading: '02. Operating Akrmna Pay (Options 1–5 & Dual Widgets)',
+        summary: 'Accept or pay Karam across external platforms and communities.',
+        steps: [
+          'Register a unique PID under your UIN in "Akrmna Pay (PID · PN · Print)", then add PNs with unit price and limited or unlimited stock (Option 1), or authorize extra receiver UINs to register their own PNs (Option 2).',
+          'Launch Subscription plans (Option 3) where subscribers see price, frequency, and next billing date and can cancel anytime before the next charge.',
+          'Run Community Service open PIDs (Option 5) where Payment Status stays separate from Service Status: Receiver submits delivery → Sender examines & confirms → Refund examination unlocks only after confirmation.',
+          'Copy the Widget 1 (PID Checkout) and Widget 2 (PN Product) SDK snippets from "Embeddable Widgets" to integrate external sites safely.',
+        ],
+      },
+      {
+        heading: '03. Self-Printing & Redeeming Printed Karam (Option 6)',
+        summary: 'Issue transferable offline/reference-number Karam vouchers.',
+        steps: [
+          'Open "Option 6: Printed Karam", enter an amount within your verified balance, and click Print Karam Voucher.',
+          'Akrmna atomically deducts the amount and generates a single-use code (AKP-XXXX-XXXX-XXXX-XXXX); only its SHA-256 hash is stored on servers.',
+          'Share or print the voucher slip. Any verified UIN (including the issuer) can paste the reference code to credit their balance and permanently deactivate the code.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Save or print your Printed Karam voucher code immediately—plaintext codes are never stored in Firestore.',
+      'External websites cannot forge PN prices or receiver splits; Akrmna Pay always re-verifies canonical Firestore records before executing a TID.',
+    ],
+  },
+
+  admin: {
+    id: 'admin',
+    tabLabel: 'Admin Panel',
+    sectionTitle: 'Admin Panel & Platform Governance Controls',
+    subtitle: 'Exchange rates, 22-category calibration, member/doctor verification, P2P dispute rulings, anti-cheat audits, announcements, recovery, and Guide Video management.',
+    overview:
+      'The Admin Panel is restricted to the authorized platform administrator (UIN-1) and governs system-wide economic parameters, safety moderation, credential approvals, version recovery, and this Akrmna Guide’s optional explainer videos and update timestamps.',
+    audienceAndAccess:
+      'Strictly restricted to verified Administrator Google accounts (amrelyon@gmail.com or appointed Admin UIDs). Non-admin members can read this Admin Guide tab to understand platform governance and transparency guarantees.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: '22-Category Basket & Exchange Calibration',
+        detail: 'Adjust Karam-to-USD, USD-to-SAR, fee percentages, and feasible work parameters—changes sync live across Akrmna Bank.',
+      },
+      {
+        label: 'Trust & Moderation Queues',
+        detail: 'Approve/reject Doctor medical board licenses, graduate trial credits, settle P2P fraud disputes from escrow evidence, and audit flagged Service Logs.',
+      },
+      {
+        label: 'Guide & Explainer Video Manager',
+        detail: 'Add or update an optional explainer video for any of the 12 section guide tabs, add addendum notes, and track independent Guide vs. Video last-update timestamps.',
+      },
+      {
+        label: 'Mock Data Toggle & Single Previous-Version Recovery',
+        detail: 'Cleanly remove or restore demo data and create/restore single previous-version snapshots.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Managing Section Guides & Explainer Videos',
+        summary: 'Keep onboarding fresh with per-section videos and transparent timestamps.',
+        steps: [
+          'Scroll to "Akrmna Guide & Explainer Videos" inside the Admin Panel and pick any section tab.',
+          'Paste a YouTube, Vimeo, or MP4/WebM explainer video URL, give it a clear title and summary, and save—this updates that section’s Video Last Updated timestamp immediately.',
+          'Edit optional Admin Addendum notes or refresh the Guide Last Updated timestamp whenever written section documentation changes.',
+        ],
+      },
+      {
+        heading: '02. Settling Disputes, Licenses & Moderation',
+        summary: 'Exercise transparent authority backed by audit trails.',
+        steps: [
+          'Review pending Doctor registry documents before granting Doctor privileges.',
+          'Inspect buyer invoices and dispute evidence on flagged P2P exchange orders before releasing escrowed Karam to buyer or refunding seller.',
+          'Publish site-wide Platform Announcements and record official rulings in the Public Platform Decision Ledger.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Firestore security rules restrict writes to /platform_config/guide_config and all admin moderation queues strictly to verified isAdmin() accounts.',
+      'Guide Last Updated and Video Last Updated timestamps are tracked separately so video updates never obscure guide revision history.',
+    ],
+  },
+};

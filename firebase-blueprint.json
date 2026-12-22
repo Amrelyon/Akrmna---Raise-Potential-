@@ -245,7 +245,7 @@
     },
     "/platform_config/{configId}": {
       "schema": { "$ref": "#/entities/PlatformRecord" },
-      "description": "Global exchange reference, fees, 22-category basket, and admin settings."
+      "description": "Global exchange reference, fees, 22-category basket, Akrmna Guide explainer videos & timestamps, and admin settings."
     }
   }
 }

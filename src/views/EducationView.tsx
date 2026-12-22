@@ -19,6 +19,7 @@ import {
   User,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { authFetch } from '../lib/firebase';
 import { ASSETS } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
@@ -432,6 +433,7 @@ export const EducationView: React.FC = () => {
           >
             <Plus className="w-4 h-4" /> Add Lesson Node
           </button>
+          <SectionGuideButton section="education" />
         </div>
       </div>
 

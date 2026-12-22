@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -352,6 +353,7 @@ export const HealthView: React.FC = () => {
           >
             <ShieldAlert className="w-3.5 h-3.5" /> Emergency SOS
           </button>
+          <SectionGuideButton section="health" />
         </div>
       </div>
 

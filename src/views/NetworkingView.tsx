@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -864,6 +865,7 @@ export const NetworkingView: React.FC = () => {
               <Plus className="w-4 h-4" /> Post Interest
             </button>
           )}
+          <SectionGuideButton section="networking" />
         </div>
       </div>
 

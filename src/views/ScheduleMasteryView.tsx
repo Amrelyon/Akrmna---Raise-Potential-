@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { LiveVideoRoom } from '../components/LiveVideoRoom';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import {
   COMPLETE_LIFE_TIERS,
   DEFAULT_WEEK_SCHEDULE,
@@ -1518,21 +1519,24 @@ export const ScheduleMasteryView: React.FC = () => {
             {scheduleMeta.pageSubtitle}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl border border-[var(--ak-border)] text-xs font-semibold">
-          {[
-            { id: 'schedule', label: '1. The Schedule' },
-            { id: 'mastery', label: 'Mastery & Certificates' },
-            { id: 'rooms', label: `Group Rooms (${rooms.length})` },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id as typeof subTab)}
-              className={`px-3 py-1.5 rounded-lg cursor-pointer ${subTab === t.id ? 'ak-gold-btn' : ''}`}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl border border-[var(--ak-border)] text-xs font-semibold">
+            {[
+              { id: 'schedule', label: '1. The Schedule' },
+              { id: 'mastery', label: 'Mastery & Certificates' },
+              { id: 'rooms', label: `Group Rooms (${rooms.length})` },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id as typeof subTab)}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer ${subTab === t.id ? 'ak-gold-btn' : ''}`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <SectionGuideButton section="schedule" />
         </div>
       </div>
 

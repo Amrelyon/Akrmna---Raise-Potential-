@@ -19,6 +19,7 @@ import {
 import { auth, db, googleProvider, handleFirestoreError, OperationType, testFirestoreConnection } from '../lib/firebase';
 import { applyConfirmationVote, resolveAreaLeaderForScope } from '../lib/serviceMatcher';
 import { computeSnapshotChecksum, getUtf8ByteLength } from '../lib/exportUtils';
+import { DEFAULT_GUIDE_BASELINE_ISO, GUIDE_SECTION_ORDER } from '../data/platformGuides';
 import {
   ASSETS,
   DEFAULT_ADMIN_CONFIG,
@@ -75,6 +76,8 @@ import type {
   EngineeringOrder,
   EngineeringOrderMode,
   GroupRoom,
+  GuideSectionId,
+  GuideSectionOverride,
   HealthGuide,
   InterestPost,
   InterestResponse,
@@ -93,6 +96,7 @@ import type {
   PeaceSectionType,
   PhysicalEngineeringProduct,
   PlatformAnnouncement,
+  PlatformGuideConfig,
   PlatformTheme,
   PlatformVersionSnapshotData,
   PostBookmark,
@@ -167,6 +171,19 @@ interface AkrmnaContextValue {
   setTheme: (t: PlatformTheme) => void;
   activeSection: NavSection;
   setActiveSection: (s: NavSection) => void;
+  activeGuideTab: GuideSectionId;
+  setActiveGuideTab: (tab: GuideSectionId) => void;
+  openGuideTab: (tab: GuideSectionId) => void;
+  guideConfig: PlatformGuideConfig;
+  updateSectionGuideAdmin: (input: {
+    sectionId: GuideSectionId;
+    videoUrl?: string;
+    videoTitle?: string;
+    videoDescription?: string;
+    guideNote?: string;
+    updateVideoMeta?: boolean;
+    updateGuideMeta?: boolean;
+  }) => Promise<boolean>;
   globalSearch: string;
   setGlobalSearch: (q: string) => void;
   authReady: boolean;
@@ -603,6 +620,25 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return saved || 'light';
   });
   const [activeSection, _setActiveSection] = useState<NavSection>('map');
+  const [activeGuideTab, setActiveGuideTab] = useState<GuideSectionId>('map');
+  const [guideConfig, _setGuideConfig] = useState<PlatformGuideConfig>(() => {
+    try {
+      const raw = localStorage.getItem('akrmna_guide_config');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<PlatformGuideConfig>;
+        return {
+          guidesUpdatedAt: parsed.guidesUpdatedAt || DEFAULT_GUIDE_BASELINE_ISO,
+          sections: parsed.sections && typeof parsed.sections === 'object' ? parsed.sections : {},
+        };
+      }
+    } catch {
+      // ignore invalid saved guide config
+    }
+    return {
+      guidesUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+      sections: {},
+    };
+  });
   const [globalSearch, setGlobalSearch] = useState('');
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -1049,6 +1085,121 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
+  const openGuideTab = useCallback((tab: GuideSectionId) => {
+    setActiveGuideTab(tab);
+    _setActiveSection('guide');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const updateSectionGuideAdmin = useCallback(
+    async (input: {
+      sectionId: GuideSectionId;
+      videoUrl?: string;
+      videoTitle?: string;
+      videoDescription?: string;
+      guideNote?: string;
+      updateVideoMeta?: boolean;
+      updateGuideMeta?: boolean;
+    }): Promise<boolean> => {
+      const fb = firebaseUserRef.current;
+      if (!fb || !isAdminRef.current) {
+        showToast(`Restricted: Only administrator (${PRIMARY_ADMIN_EMAIL}) can update guides and videos.`, 'error');
+        return false;
+      }
+
+      const cleanVideoUrl = (input.videoUrl || '').trim();
+      if (cleanVideoUrl) {
+        try {
+          const u = new URL(cleanVideoUrl);
+          if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+            showToast('Explainer video URL must use http:// or https://.', 'error');
+            return false;
+          }
+        } catch {
+          showToast('Please enter a valid video URL (YouTube, Vimeo, or MP4/WebM).', 'error');
+          return false;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const prevSection: GuideSectionOverride = guideConfig.sections?.[input.sectionId] || {
+        sectionId: input.sectionId,
+      };
+
+      const nextVideoUrl = input.updateVideoMeta ? cleanVideoUrl.slice(0, 1024) : (prevSection.videoUrl || '');
+      const nextVideoTitle = input.updateVideoMeta
+        ? (input.videoTitle || '').trim().slice(0, 160)
+        : (prevSection.videoTitle || '');
+      const nextVideoDescription = input.updateVideoMeta
+        ? (input.videoDescription || '').trim().slice(0, 600)
+        : (prevSection.videoDescription || '');
+      const nextGuideNote = input.updateGuideMeta
+        ? (input.guideNote || '').trim().slice(0, 2000)
+        : (prevSection.guideNote || '');
+
+      const nextSection: GuideSectionOverride = {
+        sectionId: input.sectionId,
+        ...(nextVideoUrl ? { videoUrl: nextVideoUrl } : {}),
+        ...(nextVideoTitle ? { videoTitle: nextVideoTitle } : {}),
+        ...(nextVideoDescription ? { videoDescription: nextVideoDescription } : {}),
+        ...(input.updateVideoMeta
+          ? { videoUpdatedAt: nowIso }
+          : prevSection.videoUpdatedAt
+            ? { videoUpdatedAt: prevSection.videoUpdatedAt }
+            : {}),
+        ...(nextGuideNote ? { guideNote: nextGuideNote } : {}),
+        ...(input.updateGuideMeta
+          ? { guideUpdatedAt: nowIso }
+          : prevSection.guideUpdatedAt
+            ? { guideUpdatedAt: prevSection.guideUpdatedAt }
+            : {}),
+      };
+
+      const nextConfig: PlatformGuideConfig = {
+        guidesUpdatedAt: input.updateGuideMeta ? nowIso : guideConfig.guidesUpdatedAt || DEFAULT_GUIDE_BASELINE_ISO,
+        sections: {
+          ...(guideConfig.sections || {}),
+          [input.sectionId]: nextSection,
+        },
+      };
+
+      _setGuideConfig(nextConfig);
+      try {
+        localStorage.setItem('akrmna_guide_config', JSON.stringify(nextConfig));
+      } catch {
+        // ignore storage quota
+      }
+
+      try {
+        await setDoc(doc(db, 'platform_config', 'guide_config'), {
+          id: 'guide_config',
+          domain: 'platform_guide',
+          ownerUid: fb.uid,
+          title: 'Akrmna Guide & Explainer Videos',
+          payload: nextConfig,
+          isMock: false,
+          updatedAt: nowIso,
+        });
+        showToast(
+          input.updateVideoMeta && input.updateGuideMeta
+            ? 'Guide text & explainer video saved with fresh timestamps.'
+            : input.updateVideoMeta
+              ? 'Section explainer video saved & Video Last Updated timestamp recorded.'
+              : 'Section guide note & Guide Last Updated timestamp saved.',
+          'success'
+        );
+        return true;
+      } catch (err) {
+        console.error('Guide config sync failed:', err);
+        showToast('Failed to sync guide update to Firestore.', 'error');
+        return false;
+      }
+    },
+    [guideConfig, showToast]
+  );
+
   const openRoomById = useCallback((roomId?: string) => {
     _setActiveSection('schedule');
     setScheduleSubTab('rooms');
@@ -1108,10 +1259,14 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const itemParam = params.get('item');
       const allowedSections: NavSection[] = [
         'map', 'news', 'schedule', 'peace', 'networking', 'education',
-        'technology', 'health', 'associations', 'marketplace', 'bank',
+        'technology', 'health', 'associations', 'marketplace', 'bank', 'guide',
       ];
       if (sectionParam && allowedSections.includes(sectionParam)) {
         _setActiveSection(sectionParam);
+        const tabParam = params.get('tab') as GuideSectionId | null;
+        if (sectionParam === 'guide' && tabParam && GUIDE_SECTION_ORDER.includes(tabParam)) {
+          setActiveGuideTab(tabParam);
+        }
         if (itemParam) {
           setFocusedShareItem({ section: sectionParam, itemId: itemParam, nonce: Date.now() });
           if (sectionParam === 'news') setNewsFocusId(itemParam);
@@ -1334,6 +1489,31 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
         (err) => {
           console.warn('Realtime config sync unavailable:', err?.message || err);
+        }
+      )
+    );
+
+    // 1b. Live Guide & Explainer Video Config listener
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'platform_config', 'guide_config'),
+        (guideSnap) => {
+          if (!guideSnap.exists()) return;
+          const payload = guideSnap.data()?.payload as Partial<PlatformGuideConfig> | undefined;
+          if (!payload) return;
+          const next: PlatformGuideConfig = {
+            guidesUpdatedAt: payload.guidesUpdatedAt || DEFAULT_GUIDE_BASELINE_ISO,
+            sections: payload.sections && typeof payload.sections === 'object' ? payload.sections : {},
+          };
+          _setGuideConfig(next);
+          try {
+            localStorage.setItem('akrmna_guide_config', JSON.stringify(next));
+          } catch {
+            // ignore storage errors
+          }
+        },
+        (err) => {
+          console.warn('Realtime guide config sync unavailable:', err?.message || err);
         }
       )
     );
@@ -7381,6 +7561,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setTheme,
         activeSection,
         setActiveSection,
+        activeGuideTab,
+        setActiveGuideTab,
+        openGuideTab,
+        guideConfig,
+        updateSectionGuideAdmin,
         globalSearch,
         setGlobalSearch,
         authReady,

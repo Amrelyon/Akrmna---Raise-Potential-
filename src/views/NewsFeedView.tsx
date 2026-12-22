@@ -23,6 +23,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
@@ -1018,6 +1019,7 @@ export const NewsFeedView: React.FC = () => {
           >
             <MapPinIcon className="w-3.5 h-3.5 text-[#0284C7]" /> View on Map
           </button>
+          <SectionGuideButton section="news" />
         </div>
       </div>
 

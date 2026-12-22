@@ -16,6 +16,7 @@ import { HealthView } from './views/HealthView';
 import { AssociationsView } from './views/AssociationsView';
 import { MarketplaceLogisticsView } from './views/MarketplaceLogisticsView';
 import { BankEconomyView } from './views/BankEconomyView';
+import { GuideView } from './views/GuideView';
 import { AdminPanelView } from './views/AdminPanelView';
 
 class AkrmnaErrorBoundary extends React.Component<
@@ -172,6 +173,8 @@ const AkrmnaWorkspace: React.FC = () => {
         return <MarketplaceLogisticsView />;
       case 'bank':
         return <BankEconomyView />;
+      case 'guide':
+        return <GuideView />;
       case 'admin':
         return <AdminPanelView />;
       default:

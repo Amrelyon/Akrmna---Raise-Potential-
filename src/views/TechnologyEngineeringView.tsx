@@ -33,6 +33,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { SectionGuideButton } from '../components/SectionGuideButton';
 import { authFetch } from '../lib/firebase';
 import { AI_SECTORS, ASSETS, PHYSICAL_ENGINEERING_CATEGORIES } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
@@ -1700,6 +1701,7 @@ export const TechnologyEngineeringView: React.FC = () => {
               </button>
             </>
           )}
+          <SectionGuideButton section="technology" />
         </div>
       </div>
 
