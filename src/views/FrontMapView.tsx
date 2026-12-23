@@ -18,6 +18,7 @@ import {
   Crosshair,
   DoorOpen,
   Filter,
+  LocateFixed,
   MapPin as MapPinIcon,
   Move,
   Navigation,
@@ -60,6 +61,17 @@ import {
   sanitizeHttpUrl,
 } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import {
+  canUserViewPersonLocation,
+  PersonDirectionsPanel,
+  PersonDirectionsRenderer,
+  PersonLocationMarker,
+  PersonLocatorModal,
+  type ActivePersonRoute,
+  type RouteSummary,
+  type RouteTravelMode,
+} from '../components/PersonLocationLayer';
+import type { PersonLocation } from '../types/akrmna';
 
 const MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
 
@@ -506,6 +518,11 @@ export const FrontMapView: React.FC = () => {
     syncRecordToFirestore,
     deleteRecordFromFirestore,
     showToast,
+    personLocations,
+    savePersonLocation,
+    removePersonLocation,
+    openProfileModal,
+    openPrivateChat,
   } = useAkrmna();
 
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -521,6 +538,79 @@ export const FrontMapView: React.FC = () => {
   const [selectedPin, setSelectedPin] = useState<MapPin | null>(null);
   const [hoveredPin, setHoveredPin] = useState<MapPin | null>(null);
   const [repinTarget, setRepinTarget] = useState<MapPin | null>(null);
+
+  // Person Location Locator & Director state
+  const [locatorOpen, setLocatorOpen] = useState(false);
+  const [showPersonLocations, setShowPersonLocations] = useState(true);
+  const [selectedPersonUid, setSelectedPersonUid] = useState<string | null>(null);
+  const [activeRoute, setActiveRoute] = useState<ActivePersonRoute | null>(null);
+  const [routeSummary, setRouteSummary] = useState<RouteSummary | null>(null);
+  const [personFocusCoords, setPersonFocusCoords] = useState<{ lat: number; lng: number; nonce: number } | null>(null);
+
+  const visiblePersonLocations = useMemo(
+    () => personLocations.filter((loc) => canUserViewPersonLocation(loc, currentUser, isAdminUser)),
+    [personLocations, currentUser, isAdminUser]
+  );
+
+  const ownPersonLocation = useMemo(
+    () => personLocations.find((loc) => loc.uid === currentUser.uid) || null,
+    [personLocations, currentUser.uid]
+  );
+
+  const latestUserLookingFor = useMemo(
+    () => interestPosts.find((p) => p.ownerUid === currentUser.uid)?.lookingFor || '',
+    [interestPosts, currentUser.uid]
+  );
+
+  const handleOpenLocator = () => {
+    if (!requireAuth('locate yourself and share your GPS location on the map')) return;
+    setLocatorOpen(true);
+  };
+
+  const handleFocusPersonLocation = (loc: PersonLocation) => {
+    setShowPersonLocations(true);
+    setSelectedPin(null);
+    setSelectedPersonUid(loc.uid);
+    setPersonFocusCoords({ lat: loc.lat, lng: loc.lng, nonce: Date.now() });
+  };
+
+  const handleStartDirections = (loc: PersonLocation) => {
+    setSelectedPersonUid(null);
+    setRouteSummary(null);
+    if (!navigator.geolocation) {
+      setActiveRoute({ target: loc, origin: null, mode: 'DRIVING' });
+      showToast('Device GPS is unavailable; showing target coordinates.', 'info');
+      return;
+    }
+    showToast(`Detecting your GPS to route to ${loc.displayName}...`, 'info');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setActiveRoute({
+          target: loc,
+          origin: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+          mode: 'DRIVING',
+        });
+      },
+      () => {
+        setActiveRoute({ target: loc, origin: null, mode: 'DRIVING' });
+        showToast('Location access denied — showing target coordinates and DM option.', 'info');
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 }
+    );
+  };
+
+  const handleAskDirectionMessage = (loc: PersonLocation) => {
+    if (!requireAuth('send a direct message to ask for directions')) return;
+    openPrivateChat(loc.uid);
+  };
+
+  const handleCopyPersonCoords = (lat: number, lng: number) => {
+    const text = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+    navigator.clipboard?.writeText(text).then(
+      () => showToast(`Copied coordinates: ${text}`, 'success'),
+      () => showToast(`Coordinates: ${text}`, 'info')
+    );
+  };
 
   // Active Work Completion & Beneficiary Tagging Modal
   const [completeWorkPinId, setCompleteWorkPinId] = useState<string | null>(null);
@@ -1676,7 +1766,7 @@ export const FrontMapView: React.FC = () => {
 
       {/* Map Container */}
       <div className="flex-1 relative min-h-[420px]">
-        <APIProvider apiKey={MAPS_API_KEY} libraries={['marker']} language="en">
+        <APIProvider apiKey={MAPS_API_KEY} libraries={['marker', 'routes']} language="en">
           <GoogleMap
             mapId="DEMO_MAP_ID"
             defaultCenter={{ lat: 21.585, lng: 39.19 }}
@@ -1697,6 +1787,25 @@ export const FrontMapView: React.FC = () => {
             style={{ width: '100%', height: '100%' }}
           >
             <MapCameraController focusCoords={sosFocusCoords} />
+            <MapCameraController focusCoords={personFocusCoords} />
+            <PersonDirectionsRenderer route={activeRoute} onSummaryChange={setRouteSummary} />
+            {showPersonLocations &&
+              visiblePersonLocations.map((loc) => (
+                <PersonLocationMarker
+                  key={`person-${loc.uid}`}
+                  loc={loc}
+                  isSelected={selectedPersonUid === loc.uid}
+                  isSelf={loc.uid === currentUser.uid}
+                  onSelect={(target) => {
+                    setSelectedPin(null);
+                    setSelectedPersonUid((curr) => (curr === target.uid ? null : target.uid));
+                  }}
+                  onEnterProfile={(uid) => openProfileModal(uid)}
+                  onGetDirections={handleStartDirections}
+                  onAskDirectionMessage={handleAskDirectionMessage}
+                  onEditOwn={handleOpenLocator}
+                />
+              ))}
             {filteredPins.map((pin) => {
               const linkedRec = pin.payload?.linkedRecognitionId
                 ? recognitions.find((r) => r.id === pin.payload!.linkedRecognitionId)
@@ -1847,6 +1956,24 @@ export const FrontMapView: React.FC = () => {
           </GoogleMap>
         </APIProvider>
 
+        {/* Active Person Directions Overlay */}
+        {activeRoute && (
+          <PersonDirectionsPanel
+            route={activeRoute}
+            summary={routeSummary}
+            onChangeMode={(mode: RouteTravelMode) =>
+              setActiveRoute((curr) => (curr ? { ...curr, mode } : null))
+            }
+            onClose={() => {
+              setActiveRoute(null);
+              setRouteSummary(null);
+            }}
+            onCopyCoords={handleCopyPersonCoords}
+            onMessagePerson={handleAskDirectionMessage}
+            onEnterProfile={(uid) => openProfileModal(uid)}
+          />
+        )}
+
         {/* Floating Pin & Emergency Controls (Bottom Left) */}
         <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-20 flex flex-wrap items-center gap-2">
           <button
@@ -1859,6 +1986,19 @@ export const FrontMapView: React.FC = () => {
             <span className="hidden sm:inline">
               {isSignedIn ? 'Pin to Map (Right-Click Map Anywhere)' : 'Sign in to Pin on Map'}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenLocator}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl shadow-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <LocateFixed className="w-4 h-4 shrink-0" />
+            <span>{ownPersonLocation ? 'Update My GPS' : 'Locate Me'}</span>
+            {visiblePersonLocations.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-white/20 text-[10px] font-mono-num">
+                {visiblePersonLocations.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -1947,6 +2087,29 @@ export const FrontMapView: React.FC = () => {
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[#C5A059] text-[#B89246] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#C5A059]/10"
                 >
                   <Newspaper className="w-3.5 h-3.5" /> Open Ranked News Feed
+                </button>
+              </div>
+
+              {/* Located People Toggle & Directory */}
+              <div className="space-y-1.5 pt-2 border-t border-[var(--ak-border)]">
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <LocateFixed className="w-3.5 h-3.5 text-indigo-600" />
+                    Show Located People ({visiblePersonLocations.length})
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={showPersonLocations}
+                    onChange={(e) => setShowPersonLocations(e.target.checked)}
+                    className="accent-indigo-600 cursor-pointer"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleOpenLocator}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-indigo-500/60 text-indigo-700 font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-indigo-500/10"
+                >
+                  <LocateFixed className="w-3.5 h-3.5" /> Open Person Locator &amp; Directory
                 </button>
               </div>
 
@@ -3140,6 +3303,22 @@ export const FrontMapView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <PersonLocatorModal
+        open={locatorOpen}
+        onClose={() => setLocatorOpen(false)}
+        currentUser={currentUser}
+        users={users}
+        existingOwnLocation={ownPersonLocation}
+        visibleLocations={visiblePersonLocations}
+        latestUserLookingFor={latestUserLookingFor}
+        onSave={savePersonLocation}
+        onRemove={removePersonLocation}
+        onFocusLocation={handleFocusPersonLocation}
+        onEnterProfile={(uid) => openProfileModal(uid)}
+        onGetDirections={handleStartDirections}
+        onAskDirectionMessage={handleAskDirectionMessage}
+      />
     </div>
   );
 };

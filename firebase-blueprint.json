@@ -373,6 +373,26 @@
         "status": { "type": "string", "enum": ["Pending", "Approved", "Declined", "Withdrawn"] }
       },
       "required": ["id", "requestId", "requesterUid", "agencyId", "agencyOwnerUid", "quotedPriceKaram", "servicesSummary", "status"]
+    },
+    "PersonLocation": {
+      "title": "PersonLocation",
+      "description": "Self-located device GPS record with visibility scope (Individual, District, City, Country, Global), profile basic info, what the person is looking for, and in return for what.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "uin": { "type": "string", "maxLength": 32 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "basicBio": { "type": "string", "maxLength": 500 },
+        "lookingFor": { "type": "string", "maxLength": 500 },
+        "inReturnFor": { "type": "string", "maxLength": 500 },
+        "visibility": { "type": "string", "enum": ["Individual", "District", "City", "Country", "Global"] },
+        "targetViewerUid": { "type": "string", "maxLength": 128 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "uin", "displayName", "basicBio", "lookingFor", "inReturnFor", "visibility", "country", "city", "district", "lat", "lng", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -499,6 +519,10 @@
     "/travel_offers/{offerId}": {
       "schema": { "$ref": "#/entities/TravelOffer" },
       "description": "Private Travel Agency Association replies and contact details visible only to the requester and submitting agency owner."
+    },
+    "/person_locations/{userId}": {
+      "schema": { "$ref": "#/entities/PersonLocation" },
+      "description": "User self-located device GPS pins scoped to Individual (private/target viewer), District, City, Country, or Global visibility."
     }
   }
 }

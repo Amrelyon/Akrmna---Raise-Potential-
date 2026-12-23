@@ -2633,3 +2633,35 @@ export interface TravelOffer {
   isMock?: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// 25. Person Location Locator & Director
+// ---------------------------------------------------------------------------
+
+export type PersonLocationVisibility = 'Individual' | 'District' | 'City' | 'Country' | 'Global';
+
+export interface PersonLocation {
+  uid: string;
+  uin: string;
+  displayName: string;
+  avatarUrl?: string;
+  roles?: string[];
+  isVerified?: boolean;
+  basicBio: string;
+  lookingFor: string;
+  inReturnFor: string;
+  visibility: PersonLocationVisibility;
+  targetViewerUid?: string;
+  targetViewerUin?: string;
+  targetViewerName?: string;
+  country: string;
+  city: string;
+  district: string;
+  lat: number;
+  lng: number;
+  accuracyMeters?: number;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+

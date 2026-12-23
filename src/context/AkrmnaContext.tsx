@@ -126,6 +126,8 @@ import type {
   PeaceLevel,
   PeaceRecord,
   PeaceSectionType,
+  PersonLocation,
+  PersonLocationVisibility,
   PhysicalEngineeringProduct,
   PlatformAnnouncement,
   PlatformGuideConfig,
@@ -777,6 +779,20 @@ interface AkrmnaContextValue {
     sentiment: 'good' | 'bad',
     comment: string
   ) => Promise<boolean>;
+
+  // Person Location Locator & Director
+  personLocations: PersonLocation[];
+  savePersonLocation: (params: {
+    lat: number;
+    lng: number;
+    accuracyMeters?: number;
+    visibility: PersonLocationVisibility;
+    targetViewerUid?: string;
+    basicBio: string;
+    lookingFor: string;
+    inReturnFor: string;
+  }) => Promise<PersonLocation | null>;
+  removePersonLocation: () => Promise<boolean>;
 }
 
 const QA_CERT_NON_GOV_DISCLAIMER =
@@ -1194,6 +1210,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   travelRequestsRef.current = travelRequests;
   const travelOffersRef = useRef<TravelOffer[]>([]);
   travelOffersRef.current = travelOffers;
+
+  // Person Location Locator & Director
+  const [personLocations, _setPersonLocations] = useState<PersonLocation[]>([]);
+  const personLocationsRef = useRef<PersonLocation[]>([]);
+  personLocationsRef.current = personLocations;
   const [adminConfig, _setAdminConfig] = useState<AdminConfig>(() => {
     const mockDisabled = isMockDataDisabledLocally();
     try {
@@ -2394,6 +2415,29 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       )
     );
 
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'person_locations'),
+          where('visibility', 'in', ['District', 'City', 'Country', 'Global']),
+          limit(200)
+        ),
+        (snap) => {
+          const loaded = snap.docs.map((d) => d.data() as PersonLocation);
+          _setPersonLocations((prev) => {
+            const loadedIds = new Set(loaded.map((l) => l.uid));
+            const preservedPrivate = prev.filter((l) => l.visibility === 'Individual' && !loadedIds.has(l.uid));
+            return [...loaded, ...preservedPrivate].sort((a, b) =>
+              (b.updatedAt || '').localeCompare(a.updatedAt || '')
+            );
+          });
+        },
+        (err) => {
+          console.warn('Realtime person_locations sync unavailable:', err?.message || err);
+        }
+      )
+    );
+
     return () => {
       unsubs.forEach((unsub) => {
         try {
@@ -2538,6 +2582,52 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         onSnapshot(
           query(collection(db, 'travel_offers'), where('agencyOwnerUid', '==', uid), limit(100)),
           (snap) => mergeTravelOffers(snap.docs.map((d) => d.data() as TravelOffer)),
+          () => {}
+        )
+      );
+    }
+
+    // Person locations private streams (own doc + individually shared with me, or all for admin)
+    const mergePersonLocations = (incoming: PersonLocation[]) => {
+      if (incoming.length === 0) return;
+      _setPersonLocations((prev) => {
+        const ids = new Set(incoming.map((l) => l.uid));
+        return [...incoming, ...prev.filter((l) => !ids.has(l.uid))].sort((a, b) =>
+          (b.updatedAt || '').localeCompare(a.updatedAt || '')
+        );
+      });
+    };
+    if (isFounder) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'person_locations'), limit(250)),
+          (snap) => {
+            const loaded = snap.docs
+              .map((d) => d.data() as PersonLocation)
+              .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+            _setPersonLocations(loaded);
+          },
+          () => {}
+        )
+      );
+    } else {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'person_locations', uid),
+          (snap) => {
+            if (!snap.exists()) {
+              _setPersonLocations((prev) => prev.filter((l) => l.uid !== uid));
+              return;
+            }
+            mergePersonLocations([snap.data() as PersonLocation]);
+          },
+          () => {}
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'person_locations'), where('targetViewerUid', '==', uid), limit(100)),
+          (snap) => mergePersonLocations(snap.docs.map((d) => d.data() as PersonLocation)),
           () => {}
         )
       );
@@ -11937,6 +12027,94 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, notifyTaggedUsers, requireAuth, showToast, syncRecordToFirestore]
   );
 
+  // -------------------------------------------------------------------------
+  // 25. Person Location Locator & Director
+  // -------------------------------------------------------------------------
+
+  const savePersonLocation = useCallback(
+    async (params: {
+      lat: number;
+      lng: number;
+      accuracyMeters?: number;
+      visibility: PersonLocationVisibility;
+      targetViewerUid?: string;
+      basicBio: string;
+      lookingFor: string;
+      inReturnFor: string;
+    }): Promise<PersonLocation | null> => {
+      if (!requireAuth('share your live GPS location on the map')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const existing = personLocationsRef.current.find((l) => l.uid === fb.uid);
+      const nowIso = new Date().toISOString();
+      const targetUser =
+        params.visibility === 'Individual' && params.targetViewerUid
+          ? usersRef.current.find((u) => u.uid === params.targetViewerUid)
+          : undefined;
+      const payload: PersonLocation = {
+        uid: fb.uid,
+        uin: actor.uin,
+        displayName: actor.displayName,
+        avatarUrl: actor.avatarUrl || undefined,
+        roles: Array.isArray(actor.roles) ? actor.roles.slice(0, 12) : undefined,
+        isVerified: Boolean(actor.isVerified),
+        basicBio: (params.basicBio || actor.bio || actor.serviceProfile || '').trim().slice(0, 500),
+        lookingFor: params.lookingFor.trim().slice(0, 500),
+        inReturnFor: params.inReturnFor.trim().slice(0, 500),
+        visibility: params.visibility,
+        targetViewerUid: targetUser?.uid || undefined,
+        targetViewerUin: targetUser?.uin || undefined,
+        targetViewerName: targetUser?.displayName || undefined,
+        country: actor.country || 'Saudi Arabia',
+        city: actor.city || 'Jeddah',
+        district: actor.district || 'Central',
+        lat: Number(Number(params.lat).toFixed(6)),
+        lng: Number(Number(params.lng).toFixed(6)),
+        accuracyMeters:
+          typeof params.accuracyMeters === 'number' && Number.isFinite(params.accuracyMeters)
+            ? Math.max(0, Math.round(params.accuracyMeters))
+            : undefined,
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      try {
+        await setDoc(doc(db, 'person_locations', fb.uid), stripUndefinedDeep(payload));
+        _setPersonLocations((prev) => [payload, ...prev.filter((l) => l.uid !== fb.uid)]);
+        if (targetUser && targetUser.uid !== fb.uid) {
+          notifyTaggedUsers(
+            [targetUser.uid],
+            `${actor.displayName} shared their live location with you`,
+            `Looking for: ${payload.lookingFor || 'Open to connect'} — open the Front Map to view profile or get directions.`
+          );
+        }
+        showToast(
+          `Your location is now live (${payload.visibility}${targetUser ? ` → ${targetUser.displayName}` : ''}).`,
+          'success'
+        );
+        return payload;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to save your location.', 'error');
+        return null;
+      }
+    },
+    [currentUser, notifyTaggedUsers, requireAuth, showToast]
+  );
+
+  const removePersonLocation = useCallback(async (): Promise<boolean> => {
+    if (!requireAuth('remove your shared location')) return false;
+    const fb = firebaseUserRef.current!;
+    try {
+      await deleteDoc(doc(db, 'person_locations', fb.uid));
+      _setPersonLocations((prev) => prev.filter((l) => l.uid !== fb.uid));
+      showToast('Your location pin has been removed from the map.', 'info');
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to remove your location.', 'error');
+      return false;
+    }
+  }, [requireAuth, showToast]);
+
   return (
     <AkrmnaContext.Provider
       value={{
@@ -12193,6 +12371,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         declineTravelOffer,
         withdrawTravelOffer,
         submitTravelRecognition,
+        personLocations,
+        savePersonLocation,
+        removePersonLocation,
       }}
     >
       {children}
