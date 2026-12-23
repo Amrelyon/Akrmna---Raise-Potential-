@@ -5,6 +5,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { EmergencyModal } from './components/EmergencyModal';
 import { AkrmnaPayWidgetModal } from './components/AkrmnaPayWidgetModal';
 import { LivePictureGateModal } from './components/LivePictureGateModal';
+import { QaCertificateModal } from './components/qa/QaCertificateModal';
 import { FrontMapView } from './views/FrontMapView';
 import { NewsFeedView } from './views/NewsFeedView';
 import { ScheduleMasteryView } from './views/ScheduleMasteryView';
@@ -15,10 +16,12 @@ import { TechnologyEngineeringView } from './views/TechnologyEngineeringView';
 import { HealthView } from './views/HealthView';
 import { AssociationsView } from './views/AssociationsView';
 import { MarketplaceLogisticsView } from './views/MarketplaceLogisticsView';
+import { TravelView } from './views/TravelView';
 import { QualityAssuranceView } from './views/QualityAssuranceView';
 import { BankEconomyView } from './views/BankEconomyView';
 import { GuideView } from './views/GuideView';
 import { AdminPanelView } from './views/AdminPanelView';
+import { PrivateChatDrawer } from './components/PrivateChatDrawer';
 
 class AkrmnaErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -172,6 +175,8 @@ const AkrmnaWorkspace: React.FC = () => {
         return <AssociationsView />;
       case 'marketplace':
         return <MarketplaceLogisticsView />;
+      case 'travel':
+        return <TravelView />;
       case 'qa_services':
         return <QualityAssuranceView />;
       case 'bank':
@@ -189,6 +194,8 @@ const AkrmnaWorkspace: React.FC = () => {
     <>
       <NavigationShell>{renderSection()}</NavigationShell>
       <ProfileModal />
+      <PrivateChatDrawer />
+      <QaCertificateModal />
       <EmergencyModal />
       <LivePictureGateModal />
       {authPromptReason && (

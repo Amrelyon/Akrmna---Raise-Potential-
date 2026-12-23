@@ -37,6 +37,7 @@ export const GUIDE_SECTION_ORDER: GuideSectionId[] = [
   'health',
   'associations',
   'marketplace',
+  'travel',
   'qa_services',
   'bank',
   'admin',
@@ -692,32 +693,105 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     ],
   },
 
+  travel: {
+    id: 'travel',
+    tabLabel: 'Travel',
+    sectionTitle: 'The Travel — Requests & Special Travel Agency Associations',
+    subtitle: 'Post travel requests with destination, budget, and dates; register special Travel Agency Associations; compare offers, unlock approved agency contact info, and record post-trip recognition.',
+    overview:
+      'The Travel connects travelers directly with registered Travel Agency Associations inside Akrmna. Any member can post a travel request specifying where they want to go, their budget, and their travel period. Any member can register a special Travel Agency Association to reply with tailored service proposals. Once the requester approves an offer, full agency contact details are revealed—and after the travel period ends, the requester submits Good or Bad recognition to the agency.',
+    audienceAndAccess:
+      'Guests can browse open travel requests and registered Travel Agency Associations. Signed-in members can post travel requests, register Travel Agency Associations, submit private offers (restricted to the requester and agency owner), approve offers to unlock agency contact details, message agencies privately, and record Good or Bad recognition after the travel period ends.',
+    defaultGuideUpdatedAt: '2026-12-23T06:30:00.000Z',
+    keyHighlights: [
+      {
+        label: 'Structured Travel Requests',
+        detail: 'Specify origin, destination, traveler count, budget (Karam & optional USD estimate), travel start/end dates, and special requirements.',
+      },
+      {
+        label: 'Special Travel Agency Associations',
+        detail: 'Any member can register a Travel Agency Association pinned on the Front Map with full contact phone, email, office address, operating regions, and services offered.',
+      },
+      {
+        label: 'Private Offers & Approval Contact Unlock',
+        detail: 'Agency replies and quotes remain private between the requester and the agency. Accepting an offer marks it Approved and reveals the agency’s full contact information and itinerary commitment.',
+      },
+      {
+        label: 'Post-Period Good / Bad Recognition',
+        detail: 'After the travel period end date passes, the requester records Good or Bad recognition with a comment—linked directly to Akrmna’s recognition system.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Posting a Travel Request',
+        summary: 'Share where you are traveling, your budget, and your exact period so agencies can reply with matching plans.',
+        steps: [
+          'Open the "My Travel Requests" tab and click "New Travel Request".',
+          'Enter Origin, Destination, Travelers Count, Budget in Karam (plus optional USD estimate), Start Date, End Date, and Requirements.',
+          'Publish so registered Travel Agency Associations can submit tailored offers.',
+        ],
+      },
+      {
+        heading: '02. Registering a Travel Agency Association',
+        summary: 'Launch a specialized Travel Agency entity in The Travel or inside Associations.',
+        steps: [
+          'Open the "Travel Agencies" tab and click "Register Travel Agency Association" (or create an Association with category "Travel Agency").',
+          'Fill in Agency Name, Phone, Email, Office Address, Website/Link, Operating Regions, License Reference, and Services Offered.',
+          'Once registered, your agency receives a BIN, pins onto the Front Map, and can reply to any open travel request.',
+        ],
+      },
+      {
+        heading: '03. Submitting Offers, Approving & Unlocking Contact Info',
+        summary: 'Compare agency replies privately and accept the best match for your budget and period.',
+        steps: [
+          'Travel Agencies open any active request and submit a detailed offer covering all services provided for the stated budget and period.',
+          'Requesters review private quotes inside "Agency Offers & Replies" or directly on their request card.',
+          'Clicking "Accept Offer" marks the offer Approved (declining other pending quotes), reveals full agency contact information, and enables Direct Private Messaging.',
+        ],
+      },
+      {
+        heading: '04. Reporting Good or Bad Recognition After the Trip',
+        summary: 'Build transparent accountability once the travel period concludes.',
+        steps: [
+          'After the travel period end date passes, the "Submit Service Recognition" form unlocks on the approved request.',
+          'Select Good Recognition or Bad Recognition, explain how the agency fulfilled the agreed services, and submit.',
+          'The report updates the request to Completed and records a real Akrmna recognition entry on the agency owner’s profile.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Unaccepted offers and agency quotes remain visible only to the requester and the submitting Travel Agency owner.',
+      'Good or Bad recognition can only be recorded after the trip’s scheduled end date has passed to prevent premature ratings.',
+      'Use Private Messages to coordinate documents and itineraries privately, and Mute/Unmute any user at any time.',
+    ],
+  },
+
   qa_services: {
     id: 'qa_services',
     tabLabel: 'QA & Services',
     sectionTitle: 'Akrmna Quality Assurance & Hands-On Services',
-    subtitle: 'Interconnected Materials, Engineering, Programming, and Healthcare research library with pre-registered testing, denominator transparency, AI auditing, 20% Patent Verification, and Student Completion Karam funding.',
+    subtitle: 'Interconnected Materials, Engineering, Programming, and Healthcare research library with pre-registered testing, Test Subject Applications, participation-only Karam rewards, 7-criterion Student Research Rewards, internal Akrmna Patent Checking, 20% Licensing Revenue, and Verifiable Certifications.',
     overview:
-      'Quality Assurance & Hands-On Services combines a standardized practical knowledge base across Materials (19 fields), Engineering (18 fields), Programming (18 fields), and Healthcare (20 fields) with a rigorous real-world evidence & pre-registered testing ledger. Every entry carries a unique Source Number for cross-category linking, transparent outcome formulas, privacy-isolated subject records, AI verification & plain-language tutoring, 20% Creator Patent protection, and proportional Karam rewards paid to researchers when students complete verified entries.',
+      'Quality Assurance & Hands-On Services combines a standardized practical knowledge base across Materials (19 fields), Engineering (18 fields), Programming (18 fields), and Healthcare (20 fields) with a real-world testing ledger, Test Subject Application & No-Exclusion accounting (with participation-only Karam rewards independent of test results), 7-criterion value-evaluated student research funding, strictly internal Akrmna Patent Registry originality checks, confidential pre-publication invention protection, contractual 20% commercial innovation royalties, and official verifiable Student Certificates.',
     audienceAndAccess:
-      'Visitors and Guests can browse approved entries, inspect practical implementation specs, and audit test statistics cleanly. Verified members can contribute drafts, participate in pre-registered testing cohorts, log testimonies, use the AI Research/QA/Learning assistant, complete verified entries to fund researchers in Karam, and claim 20% patents on unpatented breakthroughs.',
-    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+      'Visitors and Guests can browse approved entries, verify AKR-CERT-... certificates, and audit test statistics and application counts cleanly. Signed-in users can apply as Test Subjects for open research studies, track documented application outcomes and participation-only Karam payouts, contribute missing research fields, submit inventions for internal Akrmna patent screening, issue/authorize commercial licensing agreements, earn 20% co-inventor royalties, and verify certificates.',
+    defaultGuideUpdatedAt: '2026-12-23T06:30:00.000Z',
     keyHighlights: [
       {
-        label: 'Four Standardized Category Schemas',
-        detail: 'Exact field blueprints for Materials (19 fields), Engineering (18 fields), Programming (18 fields), and Healthcare (20 fields) linked cleanly via immutable Source Numbers.',
+        label: 'Four Standardized Category Schemas & Completeness Tracking',
+        detail: 'Exact field blueprints for Materials (19 fields), Engineering (18 fields), Programming (18 fields), and Healthcare (20 fields) linked cleanly via immutable Source Numbers, plus an Incomplete filter highlighting entries ready for student contributions.',
       },
       {
-        label: 'Pre-Registration & Statistical Truth',
-        detail: 'Evaluated = Successful + Failed; Incomplete, Inconclusive, and Withdrawn subjects are never deleted or misclassified, and untested cohorts display "Not Tested" or "Insufficient Data" instead of 0%.',
+        label: 'Test Subject Application System & No-Exclusion Accounting',
+        detail: 'Every research entry supports "Apply as Test Subject" when open. Reviewers approve eligible candidates (issuing unique SUBJ-... IDs), reject ineligible applicants with mandatory documented reasons, track withdrawals, and display all 7 live application metrics.',
       },
       {
-        label: 'Student Completion Karam Funding & 20% Patents',
-        detail: 'Students who complete approved entries fund the researcher in Karam scaled by Added Value Score (1–10). Unpatented innovations checked by AI can be claimed as the discoverer’s 20% Akrmna Patent.',
+        label: 'Participation-Only Test Subject Karam Rewards & Healthcare Safeguards',
+        detail: 'Administrators configure per-examination Karam reward amounts, partial completion %, and withdrawal % upfront. Rewards depend strictly on fulfilled participation—never on Positive results or favorable testimony—with Healthcare ethical review and isolated PII contact handling.',
       },
       {
-        label: 'Privacy Vault & AI Guardrails',
-        detail: 'Only anonymized Subject Identification Codes appear publicly; personal/medical contacts live in a consent-restricted vault, and AI never fabricates data or approves medical treatments.',
+        label: '7-Criterion Student Rewards, Internal Akrmna Patents, 20% Royalties & Certificates',
+        detail: 'Student research contributions are scored across 7 quality criteria separately from Test Subject rewards. Internal Akrmna patent checks compare strictly inside Akrmna (QA entries, non-confidential inventions, Physical Engineering, and Marketplace listings), commercial licenses split 20% royalties in Karam, and verifiable certificates authenticate mastery.',
       },
     ],
     chapters: [
@@ -727,7 +801,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         steps: [
           'Click "New Research Entry", choose a category, assign a unique Source Number (e.g. SRC-MAT-002), and fill out the numbered specification fields including the Practical Implementation Video URL.',
           'Select related Source Numbers to connect dependent materials, devices, firmware, and medical protocols without duplicating records.',
-          'Set your Added Value Score (1–10) to establish the Karam fee students contribute upon completing the entry, run an AI Patent Check (claiming a 20% patent if unpatented), and Submit for Independent Review.',
+          'Set your Added Value Score (1–10) to establish the Karam fee students contribute upon completing the entry, run an Internal Akrmna Patent Check, and Submit for Independent Review.',
         ],
       },
       {
@@ -740,17 +814,46 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         ],
       },
       {
-        heading: '03. Completing Studies & Using AI Assistance',
-        summary: 'Learn practical implementations, ask the guarded AI Tutor, and fund researchers.',
+        heading: '03. Student Research Contributions & 7-Criterion Karam Rewards',
+        summary: 'Complete unfinished research fields, pass QA verification, and earn value-weighted Karam.',
         steps: [
-          'Inspect Section C (Practical Implementation) and Section D (QA Evidence), or open the AI Research, QA & Learning Assistant for a plain-language explanation and audit check.',
-          'Click "Complete Research & Fund [X] K" on Approved entries to log your completion and send Karam directly to the researcher’s UIN based on their Added Value Score.',
+          'Filter the Research Library by "Incomplete" to find open entries listing missing specification fields.',
+          'Open the entry’s "Contributions & Karam" tab, submit missing explanations, practical instructions, references, or testing evidence with full contributor attribution.',
+          'Once a QA Reviewer evaluates the 7 quality criteria (and any Practical Competency Exam), approved Karam is credited atomically to your UIN and tracked separately from Test Subject rewards.',
+        ],
+      },
+      {
+        heading: '04. Internal Akrmna Patent Checking, 20% Licensing & Student Certifications',
+        summary: 'Screen originality strictly inside Akrmna’s internal records, protect confidential disclosures, commercialize under 20% royalties, and verify certificates.',
+        steps: [
+          'Open an entry’s "Inventions, Akrmna Patents & 20%" tab, allocate co-inventor ownership totaling 100%, toggle Confidential Pre-Publication if pre-filing, and run an Internal Akrmna Patent Check.',
+          'Wait for independent Reviewer verification before authorizing commercial license agreements; each revenue report automatically distributes Eligible Revenue × 20% across co-inventors in Karam and USD.',
+          'Inspect earned diplomas in the Certificates sub-tab or your Profile Research Dashboard, share your AKR-CERT-... verification link, and follow all 9 stages from Learn to Earn.',
+        ],
+      },
+      {
+        heading: '05. Test Subject Applications & No-Exclusion Accounting',
+        summary: 'Apply transparently to participate in real-world studies while ensuring every application, rejection reason, and withdrawal remains accounted for.',
+        steps: [
+          'Click "Apply as Test Subject" on any entry with open enrollment to inspect study methodology, eligibility criteria, minimal contact needs, and pre-agreed Karam terms before consenting.',
+          'Testers or QA Reviewers check eligibility in the Application Review Queue, approve candidates with unique coded IDs (SUBJ-...), or record a mandatory rejection reason.',
+          'Monitor all 7 Application Dashboard metrics—Total, Pending, Approved, Rejected, Withdrawn, Registered Test Subjects, and Completed Tests—and withdraw cleanly if needed.',
+        ],
+      },
+      {
+        heading: '06. Participation-Only Test Subject Karam & Healthcare Safeguards',
+        summary: 'Earn pre-agreed Karam for participation regardless of Positive, Negative, or Inconclusive test outcomes.',
+        steps: [
+          'Administrators set per-examination Base Participation Reward, Incomplete %, Withdrawal %, and Healthcare ethical influence review rules inside Admin Settings.',
+          'Approved participants receive 100% of pre-agreed Karam for both Successful and Failed outcomes (and Inconclusive outcomes when participation requirements are fulfilled).',
+          'Earned Test Subject Karam syncs atomically into your Akrmna Bank balance via Sync & Claim while remaining clearly separated from Researcher rewards in your Profile and Bank Ledger.',
         ],
       },
     ],
     tipsAndSafeguards: [
-      'Success Rate = Successful ÷ (Successful + Failed) × 100 and is always presented alongside exact numerator/denominator counts.',
-      'Healthcare entries strictly require qualified professional instructions, contraindications, ethical review confirmation, and non-public coded participant tracking.',
+      'Success Rate = Successful ÷ (Successful + Failed) × 100 and is always presented alongside exact numerator/denominator counts and full Test Subject application accounting.',
+      'Test Subject Karam is never tied to positive product outcomes or favorable testimonies, and Healthcare studies isolate personal contact data behind Tester/Reviewer access controls.',
+      'All patent checks across QA, Physical Engineering, Marketplace, and Associations operate strictly internally inside Akrmna records—they do not query external patent offices or grant government patents.',
     ],
   },
 

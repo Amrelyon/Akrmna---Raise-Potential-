@@ -1,11 +1,20 @@
 import type {
   QaCategory,
   QaCategoryFieldsUnion,
+  QaCertificateCategory,
+  QaCoInventor,
   QaEngineeringFields,
   QaHealthcareFields,
+  QaKaramCriterionKey,
+  QaKaramEvaluationConfig,
+  QaKaramEvaluationScores,
   QaMaterialsFields,
   QaProgrammingFields,
   QaResearchEntry,
+  QaRoyaltySplitLine,
+  QaSubjectApplication,
+  QaSubjectOutcome,
+  QaSubjectRewardRuleApplied,
   QaTestingProject,
   QaTestingStatus,
   QaTestResult,
@@ -558,3 +567,375 @@ export function computeDashboardMetrics(params: {
     recentlyUpdatedCount,
   };
 }
+
+// ---------------------------------------------------------------------------
+// 16. Student Research Funding & 7-Criterion Karam Value Evaluation
+// ---------------------------------------------------------------------------
+
+export interface QaCriterionMeta {
+  key: QaKaramCriterionKey;
+  label: string;
+  purpose: string;
+}
+
+export const QA_KARAM_CRITERIA_DEFS: QaCriterionMeta[] = [
+  { key: 'accuracy', label: 'Accuracy', purpose: 'Scientific reliability of added information' },
+  { key: 'originality', label: 'Originality', purpose: 'New knowledge contributed' },
+  { key: 'completeness', label: 'Completeness', purpose: 'Missing information successfully provided' },
+  { key: 'practicalValue', label: 'Practical Value', purpose: 'Usefulness for hands-on applications' },
+  { key: 'verification', label: 'Verification', purpose: 'Supporting references and testing evidence' },
+  { key: 'improvement', label: 'Improvement', purpose: 'Measurable advancement of the existing research' },
+  { key: 'qualityAssurance', label: 'Quality Assurance', purpose: 'Compliance with established research standards' },
+];
+
+export const DEFAULT_QA_KARAM_CONFIG: QaKaramEvaluationConfig = {
+  id: 'qa_karam_rules',
+  weights: {
+    accuracy: 20,
+    originality: 15,
+    completeness: 15,
+    practicalValue: 15,
+    verification: 15,
+    improvement: 10,
+    qualityAssurance: 10,
+  },
+  maxRewardKaram: 150,
+  minRewardKaram: 5,
+  minWeightedScoreToApprove: 5.0,
+  practicalCompetencyBonusKaram: 20,
+  updatedByUid: 'system',
+  updatedByName: 'Akrmna Administrator Policy',
+  updatedAt: '2026-04-01T00:00:00Z',
+};
+
+/**
+ * Evaluates a student's contribution strictly from the 7 admin-weighted quality criteria
+ * (never from word/character length).
+ */
+export function calculateContributionKaram(
+  scores: QaKaramEvaluationScores,
+  config: QaKaramEvaluationConfig = DEFAULT_QA_KARAM_CONFIG,
+  practicalPassed = false
+): { weightedScore: number; eligible: boolean; rewardKaram: number } {
+  let weightSum = 0;
+  let weightedTotal = 0;
+  for (const def of QA_KARAM_CRITERIA_DEFS) {
+    const w = Math.max(0, Number(config.weights[def.key] || 0));
+    const s = Math.max(0, Math.min(10, Number(scores[def.key] || 0)));
+    weightSum += w;
+    weightedTotal += s * w;
+  }
+  const weightedScore = weightSum > 0 ? Number((weightedTotal / weightSum).toFixed(2)) : 0;
+  const eligible = weightedScore >= config.minWeightedScoreToApprove;
+  if (!eligible) {
+    return { weightedScore, eligible: false, rewardKaram: 0 };
+  }
+  const ratio = weightedScore / 10;
+  const baseRange = Math.max(0, config.maxRewardKaram - config.minRewardKaram);
+  const rawReward = config.minRewardKaram + baseRange * ratio + (practicalPassed ? config.practicalCompetencyBonusKaram : 0);
+  const rewardKaram = Number(Math.min(config.maxRewardKaram + config.practicalCompetencyBonusKaram, rawReward).toFixed(2));
+  return { weightedScore, eligible: true, rewardKaram };
+}
+
+/**
+ * Inspects standardized category fields to measure research completeness so students
+ * can filter for incomplete research entries that need contributions.
+ */
+export function calculateEntryCompleteness(entry: QaResearchEntry): {
+  filledCount: number;
+  totalCount: number;
+  completenessPct: number;
+  missingFieldLabels: string[];
+  isIncomplete: boolean;
+} {
+  const specs = QA_CATEGORY_FIELD_SPECS[entry.category];
+  const fMap = entry.fields as unknown as Record<string, string>;
+  const missingFieldLabels: string[] = [];
+  let filledCount = 0;
+  for (const spec of specs) {
+    const val = String(fMap[spec.key] || '').trim();
+    if (val.length >= 3) {
+      filledCount += 1;
+    } else {
+      missingFieldLabels.push(`${spec.no}. ${spec.label}`);
+    }
+  }
+  const totalCount = specs.length;
+  const completenessPct = totalCount > 0 ? Math.round((filledCount / totalCount) * 100) : 100;
+  return {
+    filledCount,
+    totalCount,
+    completenessPct,
+    missingFieldLabels,
+    isIncomplete: missingFieldLabels.length > 0,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 17. 20% Innovation Revenue Calculation & Co-Inventor Splitting
+// ---------------------------------------------------------------------------
+
+export function computeTwentyPercentInnovationShare(params: {
+  eligibleRevenueKaram: number;
+  karamToUsd: number;
+  coInventors: QaCoInventor[];
+}): {
+  totalInventor20PctKaram: number;
+  totalInventor20PctUsd: number;
+  eligibleRevenueUsd: number;
+  splits: QaRoyaltySplitLine[];
+} {
+  const safeRevKaram = Math.max(0, Number(params.eligibleRevenueKaram || 0));
+  const rate = Math.max(0.01, Number(params.karamToUsd || 1));
+  const eligibleRevenueUsd = Number((safeRevKaram * rate).toFixed(2));
+  const totalInventor20PctKaram = Number((safeRevKaram * 0.2).toFixed(2));
+  const totalInventor20PctUsd = Number((eligibleRevenueUsd * 0.2).toFixed(2));
+
+  const validInventors =
+    params.coInventors.length > 0
+      ? params.coInventors
+      : [{ uin: 'UIN-1', name: 'Primary Inventor', sharePct: 100 }];
+  const shareTotal = validInventors.reduce((acc, c) => acc + Math.max(0, Number(c.sharePct || 0)), 0) || 100;
+
+  const splits: QaRoyaltySplitLine[] = validInventors.map((inv) => {
+    const normalizedPct = Number(((Math.max(0, Number(inv.sharePct || 0)) / shareTotal) * 100).toFixed(2));
+    return {
+      uid: inv.uid,
+      uin: inv.uin,
+      name: inv.name,
+      sharePct: normalizedPct,
+      amountKaram: Number(((totalInventor20PctKaram * normalizedPct) / 100).toFixed(2)),
+      amountUsd: Number(((totalInventor20PctUsd * normalizedPct) / 100).toFixed(2)),
+    };
+  });
+
+  return {
+    totalInventor20PctKaram,
+    totalInventor20PctUsd,
+    eligibleRevenueUsd,
+    splits,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 18. Student Certification System Metadata
+// ---------------------------------------------------------------------------
+
+export const QA_CERTIFICATE_CATEGORIES: Array<{
+  category: QaCertificateCategory;
+  requirementSummary: string;
+  distinctionType: 'Research Completion' | 'Practical Competency' | 'Original Innovation';
+  isHealthcare?: boolean;
+}> = [
+  {
+    category: 'Materials Research Certificate',
+    requirementSummary: 'Successfully complete verified materials research.',
+    distinctionType: 'Research Completion',
+  },
+  {
+    category: 'Engineering Research Certificate',
+    requirementSummary: 'Successfully complete verified engineering research.',
+    distinctionType: 'Research Completion',
+  },
+  {
+    category: 'Programming Research Certificate',
+    requirementSummary: 'Successfully complete verified programming research.',
+    distinctionType: 'Research Completion',
+  },
+  {
+    category: 'Healthcare Research Certificate',
+    requirementSummary: 'Successfully complete verified healthcare research (does NOT authorize medical diagnosis, prescribing, or regulated practice).',
+    distinctionType: 'Research Completion',
+    isHealthcare: true,
+  },
+  {
+    category: 'Practical Implementation Certificate',
+    requirementSummary: 'Demonstrate evaluated practical competency under QA assessment.',
+    distinctionType: 'Practical Competency',
+  },
+  {
+    category: 'Research Innovation Certificate',
+    requirementSummary: 'Receive recognition for an evaluated original research contribution or invention.',
+    distinctionType: 'Original Innovation',
+  },
+];
+
+export function mapCategoryToResearchCertificate(cat: QaCategory): QaCertificateCategory {
+  if (cat === 'Materials') return 'Materials Research Certificate';
+  if (cat === 'Engineering') return 'Engineering Research Certificate';
+  if (cat === 'Programming') return 'Programming Research Certificate';
+  return 'Healthcare Research Certificate';
+}
+
+export function generateQaCertificateNumber(certCategory: QaCertificateCategory): string {
+  const code =
+    certCategory.startsWith('Materials')
+      ? 'MAT'
+      : certCategory.startsWith('Engineering')
+        ? 'ENG'
+        : certCategory.startsWith('Programming')
+          ? 'PRG'
+          : certCategory.startsWith('Healthcare')
+            ? 'HLT'
+            : certCategory.startsWith('Practical')
+              ? 'PRC'
+              : 'INV';
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `AKR-CERT-${new Date().getFullYear()}-${code}-${rand}`;
+}
+
+// ---------------------------------------------------------------------------
+// 21 & 22. Test Subject Applications Dashboard & Participation Reward Rules
+// ---------------------------------------------------------------------------
+
+export interface QaApplicationDashboardStats {
+  totalApplications: number;
+  pendingApplications: number;
+  approvedApplications: number;
+  rejectedApplications: number;
+  withdrawnApplications: number;
+  registeredTestSubjects: number;
+  completedTests: number;
+  totalAgreedKaram: number;
+  totalAwardedKaram: number;
+}
+
+export function computeApplicationDashboardStats(params: {
+  applications: QaSubjectApplication[];
+  subjects: QaTestSubject[];
+}): QaApplicationDashboardStats {
+  const { applications, subjects } = params;
+  const totalApplications = applications.length;
+  const pendingApplications = applications.filter((a) => a.status === 'Pending').length;
+  const approvedApplications = applications.filter((a) => a.status === 'Approved').length;
+  const rejectedApplications = applications.filter((a) => a.status === 'Rejected').length;
+  const withdrawnApplications = applications.filter((a) => a.status === 'Withdrawn').length;
+  const registeredTestSubjects = subjects.length;
+  const completedTests = subjects.filter(
+    (s) => s.status === 'Successful' || s.status === 'Failed' || s.status === 'Inconclusive'
+  ).length;
+  const totalAgreedKaram = Number(
+    applications
+      .filter((a) => a.status === 'Approved' || a.awardedKaram > 0)
+      .reduce((acc, a) => acc + Math.max(0, Number(a.agreedRewardKaram || 0)), 0)
+      .toFixed(2)
+  );
+  const totalAwardedKaram = Number(
+    applications
+      .reduce((acc, a) => acc + Math.max(0, Number(a.awardedKaram || 0)), 0)
+      .toFixed(2)
+  );
+
+  return {
+    totalApplications,
+    pendingApplications,
+    approvedApplications,
+    rejectedApplications,
+    withdrawnApplications,
+    registeredTestSubjects,
+    completedTests,
+    totalAgreedKaram,
+    totalAwardedKaram,
+  };
+}
+
+/**
+ * Evaluates test subject participation Karam strictly from verified participation
+ * and pre-agreed terms — never from whether the research succeeded or testimony was positive.
+ */
+export function calculateSubjectParticipationReward(params: {
+  outcome: QaSubjectOutcome;
+  agreedRewardKaram: number;
+  partialRewardPct?: number;
+  withdrawalRewardPct?: number;
+  participationRequirementsFulfilled?: boolean;
+}): {
+  awardedKaram: number;
+  rewardStatus: NonNullable<QaTestSubject['rewardStatus']>;
+  ruleApplied: QaSubjectRewardRuleApplied;
+  explanation: string;
+} {
+  const agreed = Math.max(0, Number(params.agreedRewardKaram || 0));
+  const partialPct = Math.max(0, Math.min(100, Number(params.partialRewardPct ?? 50)));
+  const withdrawalPct = Math.max(0, Math.min(100, Number(params.withdrawalRewardPct ?? 0)));
+
+  switch (params.outcome) {
+    case 'Registered':
+      return {
+        awardedKaram: 0,
+        rewardStatus: 'Eligible',
+        ruleApplied: 'ApplicationApproved',
+        explanation: `Application approved — ${agreed} K reward eligibility established prior to testing.`,
+      };
+    case 'Successful':
+      return {
+        awardedKaram: Number(agreed.toFixed(2)),
+        rewardStatus: 'FullReward',
+        ruleApplied: 'SuccessfulTest',
+        explanation: `Full participation reward (${agreed} K) earned for verified completed examination.`,
+      };
+    case 'Failed':
+      return {
+        awardedKaram: Number(agreed.toFixed(2)),
+        rewardStatus: 'FullReward',
+        ruleApplied: 'FailedTest',
+        explanation: `Full participation reward (${agreed} K) earned regardless of test failure.`,
+      };
+    case 'Inconclusive':
+      if (params.participationRequirementsFulfilled !== false) {
+        return {
+          awardedKaram: Number(agreed.toFixed(2)),
+          rewardStatus: 'FullReward',
+          ruleApplied: 'InconclusiveFulfilled',
+          explanation: `Full participation reward (${agreed} K) earned: participation requirements were fulfilled despite inconclusive outcome.`,
+        };
+      }
+      return {
+        awardedKaram: 0,
+        rewardStatus: 'NoReward',
+        ruleApplied: 'InconclusiveUnfulfilled',
+        explanation: 'No participation reward: inconclusive run did not meet participation requirements.',
+      };
+    case 'Incomplete': {
+      const partialAmt = Number(((agreed * partialPct) / 100).toFixed(2));
+      return {
+        awardedKaram: partialAmt,
+        rewardStatus: partialAmt > 0 ? 'PartialReward' : 'NoReward',
+        ruleApplied: 'PartialParticipation',
+        explanation: `Partial participation (${partialPct}% of ${agreed} K = ${partialAmt} K) applied per predefined terms.`,
+      };
+    }
+    case 'Withdrawn': {
+      const wdAmt = Number(((agreed * withdrawalPct) / 100).toFixed(2));
+      return {
+        awardedKaram: wdAmt,
+        rewardStatus: wdAmt > 0 ? 'WithdrawalAdjusted' : 'NoReward',
+        ruleApplied: 'WithdrawalTerms',
+        explanation: `Withdrawal terms (${withdrawalPct}% of ${agreed} K = ${wdAmt} K) applied transparently.`,
+      };
+    }
+  }
+}
+
+export function generateSubjectApplicationCode(): string {
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `APP-${new Date().getFullYear()}-${rand}`;
+}
+
+export function generateUniqueSubjectCode(category: string, existingCodes: string[]): string {
+  const prefix =
+    category === 'Materials'
+      ? 'SUBJ-MAT'
+      : category === 'Engineering'
+        ? 'SUBJ-ENG'
+        : category === 'Programming'
+          ? 'SUBJ-PRG'
+          : 'SUBJ-HLT';
+  const taken = new Set(existingCodes.map((c) => c.toUpperCase()));
+  for (let i = 100; i < 999; i += 1) {
+    const candidate = `${prefix}-${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${prefix}-${Date.now().toString().slice(-4)}`;
+}
+

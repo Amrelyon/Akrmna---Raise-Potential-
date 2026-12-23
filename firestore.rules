@@ -115,7 +115,7 @@ service cloud.firestore {
           'monthlyIncomeKaram', 'monthlyObligationsKaram', 'inactivityDaysThreshold', 'wealthSuccessors',
           'pictureHistoryCount', 'pictureHistory', 'savedHealthGuideIds',
           'enrolledCourseIds', 'earnedCertificates', 'notifications',
-          'masteryHours', 'leadershipHours', 'updatedAt'
+          'masteryHours', 'leadershipHours', 'mutedChatUids', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         data.uin is string && data.uin.size() <= 32 && data.uin.matches('^UIN-[0-9]+$') &&
@@ -133,6 +133,7 @@ service cloud.firestore {
         (!('enrolledCourseIds' in data) || (data.enrolledCourseIds is list && data.enrolledCourseIds.size() <= 100 && (data.enrolledCourseIds.size() == 0 || data.enrolledCourseIds[0] is string))) &&
         (!('earnedCertificates' in data) || (data.earnedCertificates is list && data.earnedCertificates.size() <= 100 && (data.earnedCertificates.size() == 0 || data.earnedCertificates[0] is map))) &&
         (!('notifications' in data) || (data.notifications is list && data.notifications.size() <= 100 && (data.notifications.size() == 0 || data.notifications[0] is map))) &&
+        (!('mutedChatUids' in data) || (data.mutedChatUids is list && data.mutedChatUids.size() <= 200 && (data.mutedChatUids.size() == 0 || data.mutedChatUids[0] is string))) &&
         (!('masteryHours' in data) || data.masteryHours is map) &&
         (!('leadershipHours' in data) || data.leadershipHours is map) &&
         (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
@@ -143,10 +144,38 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'claimantUid', 'sourceType', 'sourceId', 'amountKaram', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.claimantUid) &&
-        data.sourceType in ['recognition', 'ledger_transfer', 'p2p_release', 'p2p_refund', 'engineering_release', 'forces_reward', 'printed_karam_redeem'] &&
+        data.sourceType in ['recognition', 'ledger_transfer', 'p2p_release', 'p2p_refund', 'engineering_release', 'forces_reward', 'printed_karam_redeem', 'qa_contribution_reward', 'qa_subject_reward'] &&
         isValidId(data.sourceId) &&
         data.amountKaram is number && data.amountKaram > 0 && data.amountKaram <= 100000 &&
         (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
+    }
+
+    function isValidQaSubjectApplication(data) {
+      return data.keys().hasAll([
+          'id', 'applicationCode', 'entryId', 'entrySourceNumber', 'entryName', 'category',
+          'projectId', 'projectTitle', 'testerUid', 'applicantUid', 'applicantUin',
+          'applicationDate', 'status', 'consentAgreed', 'agreedRewardKaram',
+          'partialRewardPct', 'withdrawalRewardPct', 'ethicalRewardReviewed',
+          'awardedKaram', 'rewardRuleApplied', 'rewardClaimed', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.applicationCode is string && data.applicationCode.size() > 0 && data.applicationCode.size() <= 64 &&
+        isValidId(data.entryId) &&
+        isValidId(data.projectId) &&
+        isValidId(data.testerUid) &&
+        isValidId(data.applicantUid) &&
+        data.applicantUin is string && data.applicantUin.size() <= 32 &&
+        data.category in ['Materials', 'Engineering', 'Programming', 'Healthcare'] &&
+        data.status in ['Pending', 'Approved', 'Rejected', 'Withdrawn'] &&
+        data.consentAgreed is bool &&
+        data.agreedRewardKaram is number && data.agreedRewardKaram >= 0 && data.agreedRewardKaram <= 1000 &&
+        data.partialRewardPct is number && data.partialRewardPct >= 0 && data.partialRewardPct <= 100 &&
+        data.withdrawalRewardPct is number && data.withdrawalRewardPct >= 0 && data.withdrawalRewardPct <= 100 &&
+        data.ethicalRewardReviewed is bool &&
+        data.awardedKaram is number && data.awardedKaram >= 0 && data.awardedKaram <= 1000 &&
+        data.rewardClaimed is bool &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 600)) &&
+        (!('withdrawalReason' in data) || (data.withdrawalReason is string && data.withdrawalReason.size() <= 600));
     }
 
     function isValidPrintedKaram(data) {
@@ -561,7 +590,7 @@ service cloud.firestore {
             claimId == 'claim_ledger_' + incoming().sourceId + '_' + request.auth.uid &&
             get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.fromUid != request.auth.uid &&
             get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.toUid == request.auth.uid &&
-            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription', 'PatentRoyalty', 'PidCheckout', 'PaySubscription', 'CommunityService', 'QaStudentCompletion'] &&
+            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription', 'PatentRoyalty', 'PidCheckout', 'PaySubscription', 'CommunityService', 'QaStudentCompletion', 'QaContributionReward'] &&
             incoming().amountKaram >= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram - 0.02 &&
             incoming().amountKaram <= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram + 0.02
           ) ||
@@ -611,6 +640,30 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/printed_karam/$(incoming().sourceId)).data.redeemedByUid == request.auth.uid &&
             incoming().amountKaram >= get(/databases/$(database)/documents/printed_karam/$(incoming().sourceId)).data.amountKaram - 0.02 &&
             incoming().amountKaram <= get(/databases/$(database)/documents/printed_karam/$(incoming().sourceId)).data.amountKaram + 0.02
+          ) ||
+          (
+            incoming().sourceType == 'qa_contribution_reward' &&
+            claimId == 'claim_qacontrib_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/qa_contributions/$(incoming().sourceId)).data.status == 'Approved' &&
+            get(/databases/$(database)/documents/qa_contributions/$(incoming().sourceId)).data.contributorUid == request.auth.uid &&
+            get(/databases/$(database)/documents/qa_contributions/$(incoming().sourceId)).data.rewardClaimed == false &&
+            get(/databases/$(database)/documents/qa_contributions/$(incoming().sourceId)).data.rewardKaram > 0 &&
+            get(/databases/$(database)/documents/qa_contributions/$(incoming().sourceId)).data.rewardKaram <= 1000 &&
+            getAfter(/databases/$(database)/documents/qa_contributions/$(incoming().sourceId)).data.rewardClaimed == true &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/qa_contributions/$(incoming().sourceId)).data.rewardKaram - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/qa_contributions/$(incoming().sourceId)).data.rewardKaram + 0.02
+          ) ||
+          (
+            incoming().sourceType == 'qa_subject_reward' &&
+            claimId == 'claim_qasubj_' + incoming().sourceId + '_' + request.auth.uid &&
+            get(/databases/$(database)/documents/qa_subject_applications/$(incoming().sourceId)).data.status in ['Approved', 'Withdrawn'] &&
+            get(/databases/$(database)/documents/qa_subject_applications/$(incoming().sourceId)).data.applicantUid == request.auth.uid &&
+            get(/databases/$(database)/documents/qa_subject_applications/$(incoming().sourceId)).data.rewardClaimed == false &&
+            get(/databases/$(database)/documents/qa_subject_applications/$(incoming().sourceId)).data.awardedKaram > 0 &&
+            get(/databases/$(database)/documents/qa_subject_applications/$(incoming().sourceId)).data.awardedKaram <= 1000 &&
+            getAfter(/databases/$(database)/documents/qa_subject_applications/$(incoming().sourceId)).data.rewardClaimed == true &&
+            incoming().amountKaram >= get(/databases/$(database)/documents/qa_subject_applications/$(incoming().sourceId)).data.awardedKaram - 0.02 &&
+            incoming().amountKaram <= get(/databases/$(database)/documents/qa_subject_applications/$(incoming().sourceId)).data.awardedKaram + 0.02
           )
         );
       allow update, delete: if isValidId(claimId) && isAdmin();
@@ -1221,10 +1274,12 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().entryId == existing().entryId &&
         incoming().testerUid == existing().testerUid && (
-          isQaReviewer() ||
+          isAdmin() ||
           (
-            existing().testerUid == request.auth.uid &&
-            (existing().preRegistrationLocked == false || incoming().preRegistrationLocked == true)
+            (isQaReviewer() || (existing().testerUid == request.auth.uid && (existing().preRegistrationLocked == false || incoming().preRegistrationLocked == true))) &&
+            (!('subjectRewardKaram' in existing()) || incoming().subjectRewardKaram == existing().subjectRewardKaram) &&
+            (!('partialRewardPct' in existing()) || incoming().partialRewardPct == existing().partialRewardPct) &&
+            (!('withdrawalRewardPct' in existing()) || incoming().withdrawalRewardPct == existing().withdrawalRewardPct)
           )
         );
       allow delete: if isValidId(projectId) && isAdmin() && existing().isPublished == false;
@@ -1251,12 +1306,17 @@ service cloud.firestore {
         ('subjectUid' in existing() && existing().subjectUid == request.auth.uid)
       );
       allow list: if isQaReviewer() || (
-        isVerified() && resource.data.testerUid == request.auth.uid
+        isVerified() && (
+          resource.data.testerUid == request.auth.uid ||
+          ('subjectUid' in resource.data && resource.data.subjectUid == request.auth.uid)
+        )
       );
       allow create: if isValidId(contactId) && isVerified() &&
         incoming().id == contactId &&
-        incoming().testerUid == request.auth.uid &&
-        incoming().consentGiven is bool;
+        incoming().consentGiven is bool && (
+          incoming().testerUid == request.auth.uid ||
+          (('subjectUid' in incoming()) && incoming().subjectUid == request.auth.uid && incoming().consentGiven == true)
+        );
       allow update: if isValidId(contactId) && isVerified() && (
         isQaReviewer() ||
         existing().testerUid == request.auth.uid ||
@@ -1333,6 +1393,405 @@ service cloud.firestore {
         incoming().studentUid == request.auth.uid &&
         incoming().feeKaram is number && incoming().feeKaram > 0;
       allow update, delete: if false;
+    }
+
+    match /qa_contributions/{contributionId} {
+      allow get: if isValidId(contributionId) && (
+        existing().status == 'Approved' ||
+        isQaReviewer() ||
+        (isVerified() && existing().contributorUid == request.auth.uid)
+      );
+      allow list: if resource.data.status == 'Approved' ||
+        isQaReviewer() ||
+        (isVerified() && resource.data.contributorUid == request.auth.uid);
+      allow create: if isValidId(contributionId) && isVerified() &&
+        incoming().id == contributionId &&
+        incoming().contributorUid == request.auth.uid && (
+          isAdmin() || (
+            incoming().status == 'SubmittedForReview' &&
+            incoming().rewardKaram == 0 &&
+            incoming().rewardClaimed == false
+          )
+        );
+      allow update: if isValidId(contributionId) && isVerified() &&
+        incoming().id == existing().id &&
+        incoming().entryId == existing().entryId &&
+        incoming().contributorUid == existing().contributorUid && (
+          (
+            isQaReviewer() &&
+            (existing().contributorUid != request.auth.uid || isAdmin()) &&
+            incoming().rewardKaram is number &&
+            incoming().rewardKaram >= 0 &&
+            incoming().rewardKaram <= 1000
+          ) ||
+          (
+            existing().contributorUid == request.auth.uid &&
+            existing().status == 'ChangesRequested' &&
+            incoming().status == 'SubmittedForReview' &&
+            incoming().rewardKaram == 0 &&
+            incoming().rewardClaimed == false
+          ) ||
+          (
+            existing().contributorUid == request.auth.uid &&
+            existing().status == 'Approved' &&
+            existing().rewardClaimed == false &&
+            incoming().rewardClaimed == true &&
+            incoming().rewardKaram == existing().rewardKaram &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rewardClaimed', 'rewardClaimedAt', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/karam_claims/$(('claim_qacontrib_' + contributionId + '_' + request.auth.uid)))
+          )
+        );
+      allow delete: if isValidId(contributionId) && (
+        isAdmin() ||
+        (isVerified() && existing().contributorUid == request.auth.uid && existing().status in ['SubmittedForReview', 'ChangesRequested'])
+      );
+    }
+
+    match /qa_inventions/{inventionId} {
+      allow get: if isValidId(inventionId) && (
+        existing().isConfidential == false ||
+        isQaReviewer() ||
+        (
+          isVerified() && (
+            existing().inventorUid == request.auth.uid ||
+            ('contributorUids' in existing() && existing().contributorUids is list && request.auth.uid in existing().contributorUids)
+          )
+        )
+      );
+      allow list: if resource.data.isConfidential == false ||
+        isQaReviewer() ||
+        (
+          isVerified() && (
+            resource.data.inventorUid == request.auth.uid ||
+            ('contributorUids' in resource.data && resource.data.contributorUids is list && request.auth.uid in resource.data.contributorUids)
+          )
+        );
+      allow create: if isValidId(inventionId) && isVerified() &&
+        incoming().id == inventionId &&
+        incoming().isConfidential is bool &&
+        incoming().legalNoticeAccepted == true && (
+          isAdmin() || (
+            incoming().inventorUid == request.auth.uid &&
+            incoming().patentStatus in ['Existing Invention', 'Potentially Original', 'Requires Examination', 'Patent Application Submitted'] &&
+            incoming().independentVerified == false
+          )
+        );
+      allow update: if isValidId(inventionId) && isVerified() &&
+        incoming().id == existing().id &&
+        incoming().entryId == existing().entryId &&
+        incoming().inventorUid == existing().inventorUid && (
+          isQaReviewer() ||
+          (
+            existing().inventorUid == request.auth.uid &&
+            incoming().independentVerified == existing().independentVerified &&
+            (incoming().patentStatus == existing().patentStatus || incoming().patentStatus in ['Requires Examination', 'Patent Application Submitted'])
+          )
+        );
+      allow delete: if isValidId(inventionId) && (
+        isAdmin() ||
+        (isVerified() && existing().inventorUid == request.auth.uid && existing().independentVerified == false)
+      );
+    }
+
+    match /qa_licenses/{licenseId} {
+      allow get, list: if true;
+      allow create: if isValidId(licenseId) && isVerified() &&
+        incoming().id == licenseId &&
+        incoming().royaltyRatePct == 20 &&
+        incoming().licenseeContractAccepted == true && (
+          isAdmin() || (
+            incoming().status == 'PendingAuthorization' &&
+            incoming().totalEligibleRevenueKaram == 0 &&
+            incoming().totalInventor20PctKaram == 0
+          )
+        );
+      allow update: if isValidId(licenseId) && isVerified() &&
+        incoming().id == existing().id &&
+        incoming().inventionId == existing().inventionId &&
+        incoming().entryId == existing().entryId &&
+        incoming().royaltyRatePct == 20 && (
+          isQaReviewer() ||
+          (
+            exists(/databases/$(database)/documents/qa_inventions/$(existing().inventionId)) &&
+            get(/databases/$(database)/documents/qa_inventions/$(existing().inventionId)).data.inventorUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'authorizedByUid', 'authorizedByName', 'updatedAt'])
+          ) ||
+          (
+            existing().status == 'Active' &&
+            incoming().status == 'Active' &&
+            incoming().licenseeUid == request.auth.uid &&
+            incoming().totalEligibleRevenueKaram >= existing().totalEligibleRevenueKaram &&
+            incoming().totalInventor20PctKaram >= existing().totalInventor20PctKaram &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalEligibleRevenueUsd', 'totalEligibleRevenueKaram', 'totalInventor20PctUsd', 'totalInventor20PctKaram', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(licenseId) && isAdmin();
+    }
+
+    match /qa_royalty_payouts/{payoutId} {
+      allow get, list: if true;
+      allow create: if isValidId(payoutId) && isVerified() &&
+        incoming().id == payoutId &&
+        incoming().royaltySharePct == 20 && (
+          isAdmin() || (
+            incoming().payerUid == request.auth.uid &&
+            incoming().eligibleRevenueKaram is number && incoming().eligibleRevenueKaram > 0 &&
+            incoming().totalInventor20PctKaram >= (incoming().eligibleRevenueKaram * 0.20) - 0.05 &&
+            incoming().totalInventor20PctKaram <= (incoming().eligibleRevenueKaram * 0.20) + 0.05 &&
+            exists(/databases/$(database)/documents/qa_licenses/$(incoming().licenseId)) &&
+            get(/databases/$(database)/documents/qa_licenses/$(incoming().licenseId)).data.status == 'Active'
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    match /qa_certificates/{certificateId} {
+      allow get, list: if true;
+      allow create: if isValidId(certificateId) && isQaReviewer() &&
+        incoming().id == certificateId &&
+        incoming().issuingOrganization == 'Akrmna' &&
+        incoming().certificateCategory in [
+          'Materials Research Certificate',
+          'Engineering Research Certificate',
+          'Programming Research Certificate',
+          'Healthcare Research Certificate',
+          'Practical Implementation Certificate',
+          'Research Innovation Certificate'
+        ];
+      allow update: if isValidId(certificateId) && isQaReviewer() &&
+        incoming().id == existing().id &&
+        incoming().certificateNumber == existing().certificateNumber &&
+        incoming().studentUid == existing().studentUid;
+      allow delete: if isValidId(certificateId) && isAdmin();
+    }
+
+    match /qa_subject_applications/{applicationId} {
+      allow get, list: if true;
+      allow create: if isValidId(applicationId) && isVerified() && isValidQaSubjectApplication(incoming()) &&
+        incoming().id == applicationId &&
+        incoming().applicantUid == request.auth.uid &&
+        incoming().consentAgreed == true &&
+        incoming().status == 'Pending' &&
+        incoming().awardedKaram == 0 &&
+        incoming().rewardClaimed == false &&
+        (
+          (
+            exists(/databases/$(database)/documents/qa_testing_projects/$(incoming().projectId)) &&
+            incoming().testerUid == get(/databases/$(database)/documents/qa_testing_projects/$(incoming().projectId)).data.testerUid &&
+            incoming().agreedRewardKaram == (
+              ('subjectRewardKaram' in get(/databases/$(database)/documents/qa_testing_projects/$(incoming().projectId)).data)
+                ? get(/databases/$(database)/documents/qa_testing_projects/$(incoming().projectId)).data.subjectRewardKaram
+                : 0
+            )
+          ) ||
+          (
+            !exists(/databases/$(database)/documents/qa_testing_projects/$(incoming().projectId)) &&
+            incoming().agreedRewardKaram >= 0 &&
+            incoming().agreedRewardKaram <= 50
+          )
+        );
+      allow update: if isValidId(applicationId) && isVerified() && isValidQaSubjectApplication(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().entryId == existing().entryId &&
+        incoming().projectId == existing().projectId &&
+        incoming().applicantUid == existing().applicantUid && (
+          isAdmin() ||
+          (
+            (isQaReviewer() || existing().testerUid == request.auth.uid) &&
+            existing().applicantUid != request.auth.uid &&
+            incoming().agreedRewardKaram == existing().agreedRewardKaram &&
+            incoming().partialRewardPct == existing().partialRewardPct &&
+            incoming().withdrawalRewardPct == existing().withdrawalRewardPct &&
+            incoming().awardedKaram <= existing().agreedRewardKaram + 0.02 &&
+            (incoming().status != 'Rejected' || (('rejectionReason' in incoming()) && incoming().rejectionReason.size() >= 3)) &&
+            (existing().rewardClaimed == false || incoming().rewardClaimed == true)
+          ) ||
+          (
+            existing().applicantUid == request.auth.uid &&
+            existing().status in ['Pending', 'Approved'] &&
+            incoming().status == 'Withdrawn' &&
+            incoming().agreedRewardKaram == existing().agreedRewardKaram &&
+            incoming().awardedKaram == 0 &&
+            incoming().rewardClaimed == existing().rewardClaimed &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'withdrawalReason', 'outcomeRecorded', 'awardedKaram', 'rewardRuleApplied', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().applicantUid == request.auth.uid &&
+            existing().status in ['Approved', 'Withdrawn'] &&
+            existing().rewardClaimed == false &&
+            existing().awardedKaram > 0 &&
+            incoming().rewardClaimed == true &&
+            incoming().awardedKaram == existing().awardedKaram &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rewardClaimed', 'rewardClaimedAt', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/karam_claims/$(('claim_qasubj_' + applicationId + '_' + request.auth.uid)))
+          )
+        );
+      allow delete: if isValidId(applicationId) && isAdmin();
+    }
+
+    function isValidPrivateMessage(data) {
+      return data.keys().hasAll([
+          'id', 'threadId', 'participants', 'senderUid', 'senderUin', 'senderName',
+          'receiverUid', 'receiverUin', 'receiverName', 'text', 'readByReceiver', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'threadId', 'participants', 'senderUid', 'senderUin', 'senderName',
+          'receiverUid', 'receiverUin', 'receiverName', 'text', 'readByReceiver', 'createdAt', 'isMock'
+        ]) &&
+        isValidId(data.id) &&
+        data.threadId is string && data.threadId.size() > 0 && data.threadId.size() <= 260 &&
+        data.participants is list && data.participants.size() == 2 &&
+        isValidId(data.participants[0]) && isValidId(data.participants[1]) &&
+        isValidId(data.senderUid) &&
+        isValidId(data.receiverUid) &&
+        data.senderUid != data.receiverUid &&
+        (data.senderUid in data.participants) &&
+        (data.receiverUid in data.participants) &&
+        data.senderUin is string && data.senderUin.size() <= 32 &&
+        data.senderName is string && data.senderName.size() <= 120 &&
+        data.receiverUin is string && data.receiverUin.size() <= 32 &&
+        data.receiverName is string && data.receiverName.size() <= 120 &&
+        data.text is string && data.text.size() > 0 && data.text.size() <= 2000 &&
+        data.readByReceiver is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('isMock' in data) || data.isMock is bool);
+    }
+
+    match /private_messages/{messageId} {
+      allow get: if isValidId(messageId) && isVerified() && (request.auth.uid in existing().participants);
+      allow list: if isVerified() && (request.auth.uid in resource.data.participants);
+      allow create: if isValidId(messageId) && isVerified() && isValidPrivateMessage(incoming()) &&
+        incoming().id == messageId &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().readByReceiver == false;
+      allow update: if isValidId(messageId) && isVerified() &&
+        existing().receiverUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['readByReceiver']) &&
+        incoming().readByReceiver == true;
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    function isValidTravelRequest(data) {
+      return data.keys().hasAll([
+          'id', 'requesterUid', 'requesterUin', 'requesterName', 'destination',
+          'budgetKaram', 'periodStart', 'periodEnd', 'travelersCount',
+          'requirements', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'requesterUid', 'requesterUin', 'requesterName', 'origin', 'destination',
+          'budgetKaram', 'budgetUsd', 'periodStart', 'periodEnd', 'travelersCount',
+          'requirements', 'status', 'acceptedOfferId', 'acceptedAgencyId',
+          'acceptedAgencyName', 'acceptedAgencyOwnerUid', 'acceptedAgencyOwnerUin',
+          'recognitionId', 'recognitionSentiment', 'recognitionComment',
+          'recognitionSubmittedAt', 'createdAt', 'updatedAt', 'isMock'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.requesterUid) &&
+        data.requesterUin is string && data.requesterUin.size() <= 32 &&
+        data.requesterName is string && data.requesterName.size() <= 120 &&
+        (!('origin' in data) || (data.origin is string && data.origin.size() <= 160)) &&
+        data.destination is string && data.destination.size() > 0 && data.destination.size() <= 200 &&
+        data.budgetKaram is number && data.budgetKaram > 0 && data.budgetKaram <= 10000000 &&
+        (!('budgetUsd' in data) || (data.budgetUsd is number && data.budgetUsd >= 0 && data.budgetUsd <= 10000000)) &&
+        data.periodStart is string && data.periodStart.size() <= 32 &&
+        data.periodEnd is string && data.periodEnd.size() <= 32 &&
+        data.travelersCount is number && data.travelersCount >= 1 && data.travelersCount <= 100 &&
+        data.requirements is string && data.requirements.size() <= 2000 &&
+        data.status in ['Open', 'Approved', 'Completed', 'Cancelled'] &&
+        (!('acceptedOfferId' in data) || isValidId(data.acceptedOfferId)) &&
+        (!('acceptedAgencyId' in data) || isValidId(data.acceptedAgencyId)) &&
+        (!('acceptedAgencyName' in data) || (data.acceptedAgencyName is string && data.acceptedAgencyName.size() <= 160)) &&
+        (!('acceptedAgencyOwnerUid' in data) || isValidId(data.acceptedAgencyOwnerUid)) &&
+        (!('acceptedAgencyOwnerUin' in data) || (data.acceptedAgencyOwnerUin is string && data.acceptedAgencyOwnerUin.size() <= 32)) &&
+        (!('recognitionId' in data) || isValidId(data.recognitionId)) &&
+        (!('recognitionSentiment' in data) || data.recognitionSentiment in ['good', 'bad']) &&
+        (!('recognitionComment' in data) || (data.recognitionComment is string && data.recognitionComment.size() <= 1500)) &&
+        (!('recognitionSubmittedAt' in data) || (data.recognitionSubmittedAt is string && data.recognitionSubmittedAt.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('isMock' in data) || data.isMock is bool);
+    }
+
+    match /travel_requests/{requestId} {
+      allow get, list: if true;
+      allow create: if isValidId(requestId) && isVerified() && isValidTravelRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'Open';
+      allow update: if isValidId(requestId) && isVerified() && isValidTravelRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().requesterUid == existing().requesterUid &&
+        (isAdmin() || existing().requesterUid == request.auth.uid);
+      allow delete: if isValidId(requestId) && (isAdmin() || (isVerified() && existing().requesterUid == request.auth.uid));
+    }
+
+    function isValidTravelOffer(data) {
+      return data.keys().hasAll([
+          'id', 'requestId', 'requesterUid', 'requesterUin', 'requesterName',
+          'agencyId', 'agencyName', 'agencyOwnerUid', 'agencyOwnerUin', 'agencyOwnerName',
+          'quotedPriceKaram', 'servicesSummary', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'requestId', 'requesterUid', 'requesterUin', 'requesterName',
+          'agencyId', 'agencyName', 'agencyBin', 'agencyOwnerUid', 'agencyOwnerUin', 'agencyOwnerName',
+          'quotedPriceKaram', 'servicesSummary', 'itineraryNotes', 'inclusions',
+          'contactPhone', 'contactEmail', 'officeAddress', 'websiteOrLink',
+          'status', 'createdAt', 'updatedAt', 'isMock'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.requestId) &&
+        isValidId(data.requesterUid) &&
+        data.requesterUin is string && data.requesterUin.size() <= 32 &&
+        data.requesterName is string && data.requesterName.size() <= 120 &&
+        isValidId(data.agencyId) &&
+        data.agencyName is string && data.agencyName.size() <= 160 &&
+        (!('agencyBin' in data) || (data.agencyBin is string && data.agencyBin.size() <= 32)) &&
+        isValidId(data.agencyOwnerUid) &&
+        data.agencyOwnerUin is string && data.agencyOwnerUin.size() <= 32 &&
+        data.agencyOwnerName is string && data.agencyOwnerName.size() <= 120 &&
+        data.quotedPriceKaram is number && data.quotedPriceKaram >= 0 && data.quotedPriceKaram <= 10000000 &&
+        data.servicesSummary is string && data.servicesSummary.size() > 0 && data.servicesSummary.size() <= 2500 &&
+        (!('itineraryNotes' in data) || (data.itineraryNotes is string && data.itineraryNotes.size() <= 2000)) &&
+        (!('inclusions' in data) || (data.inclusions is string && data.inclusions.size() <= 1000)) &&
+        (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 80)) &&
+        (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 160)) &&
+        (!('officeAddress' in data) || (data.officeAddress is string && data.officeAddress.size() <= 300)) &&
+        (!('websiteOrLink' in data) || (data.websiteOrLink is string && data.websiteOrLink.size() <= 300)) &&
+        data.status in ['Pending', 'Approved', 'Declined', 'Withdrawn'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        (!('isMock' in data) || data.isMock is bool);
+    }
+
+    match /travel_offers/{offerId} {
+      allow get: if isValidId(offerId) && isVerified() && (
+        isAdmin() ||
+        existing().requesterUid == request.auth.uid ||
+        existing().agencyOwnerUid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        resource.data.requesterUid == request.auth.uid ||
+        resource.data.agencyOwnerUid == request.auth.uid
+      );
+      allow create: if isValidId(offerId) && isVerified() && isValidTravelOffer(incoming()) &&
+        incoming().id == offerId &&
+        incoming().agencyOwnerUid == request.auth.uid &&
+        incoming().status == 'Pending';
+      allow update: if isValidId(offerId) && isVerified() && isValidTravelOffer(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().requestId == existing().requestId &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().agencyOwnerUid == existing().agencyOwnerUid && (
+          isAdmin() ||
+          (existing().requesterUid == request.auth.uid && incoming().status in ['Approved', 'Declined']) ||
+          (existing().agencyOwnerUid == request.auth.uid && incoming().status == 'Withdrawn')
+        );
+      allow delete: if isValidId(offerId) && (isAdmin() || (isVerified() && existing().agencyOwnerUid == request.auth.uid));
     }
   }
 }

@@ -451,6 +451,7 @@ export function computeAvailabilityMatch({
     Educate: 'Education',
     Work: 'Business',
     Social: 'Charity',
+    'Travel Agency': 'Travel',
   };
   for (const a of associations) {
     const projectHay = a.projects.map((p) => `${p.title} ${p.description}`).join(' ');

@@ -25,6 +25,8 @@ import {
   Bookmark,
   BookOpen,
   FlaskConical,
+  MessageCircle,
+  Plane,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { AkrmnaLogo } from './AkrmnaLogo';
@@ -47,6 +49,7 @@ const NAV_ITEMS: { id: NavSection; label: string; shortLabel: string; icon: Reac
   { id: 'health', label: 'Healthcare', shortLabel: 'Health', icon: HeartPulse },
   { id: 'associations', label: 'Associations', shortLabel: 'Groups', icon: Building2 },
   { id: 'marketplace', label: 'Marketplace', shortLabel: 'Market', icon: Store },
+  { id: 'travel', label: 'The Travel', shortLabel: 'Travel', icon: Plane },
   { id: 'qa_services', label: 'QA & Services', shortLabel: 'QA Lab', icon: FlaskConical },
   { id: 'bank', label: 'Akrmna Bank', shortLabel: 'Bank', icon: Landmark },
   { id: 'guide', label: 'Akrmna Guide', shortLabel: 'Guide', icon: BookOpen },
@@ -79,6 +82,8 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
     triggerEmergencySos,
     unverifiedKaram,
     bookmarks,
+    openPrivateChat,
+    unreadPrivateCount,
   } = useAkrmna();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -255,6 +260,21 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
             >
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               {showEmergencyText ? <span>Emergency</span> : <span className="hidden xs:inline sm:inline text-[11px]">SOS</span>}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openPrivateChat()}
+              title="Private Messages"
+              aria-label="Open private messages"
+              className="ak-gold-container px-2 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0 min-h-[34px] relative"
+            >
+              <MessageCircle className="w-3.5 h-3.5 text-[#B89246]" />
+              {unreadPrivateCount > 0 && (
+                <span className="px-1 rounded-full bg-red-600 text-white font-mono-num text-[10px] font-bold">
+                  {unreadPrivateCount}
+                </span>
+              )}
             </button>
 
             <button

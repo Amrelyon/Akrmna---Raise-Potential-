@@ -11,6 +11,7 @@ export type NavSection =
   | 'health'
   | 'associations'
   | 'marketplace'
+  | 'travel'
   | 'qa_services'
   | 'bank'
   | 'guide'
@@ -257,6 +258,7 @@ export interface AkrmnaUser {
   notifications: UserNotification[];
   masteryHours: Record<string, number>; // categoryId -> hours
   leadershipHours: Record<string, number>;
+  mutedChatUids?: string[];
   createdAt: string;
 }
 
@@ -487,7 +489,9 @@ export interface LedgerTransaction {
     | 'CommunityService'
     | 'PrintedKaramIssue'
     | 'PrintedKaramRedeem'
-    | 'QaStudentCompletion';
+    | 'QaStudentCompletion'
+    | 'QaContributionReward'
+    | 'QaSubjectReward';
   tid?: string;
   pid?: string;
   pn?: string;
@@ -1082,11 +1086,22 @@ export interface AssociationProfitDistribution {
   executedAt: string;
 }
 
+export interface TravelAgencyInfo {
+  contactPhone?: string;
+  contactEmail?: string;
+  websiteOrLink?: string;
+  officeAddress?: string;
+  servicesOffered?: string;
+  operatingRegions?: string;
+  licenseRef?: string;
+}
+
 export interface Association {
   id: string;
   bin?: string;
   name: string;
-  entityCategory: 'Govern' | 'Educate' | 'Work' | 'Social';
+  entityCategory: 'Govern' | 'Educate' | 'Work' | 'Social' | 'Travel Agency';
+  travelAgencyInfo?: TravelAgencyInfo;
   country: string;
   city: string;
   district: string;
@@ -1832,6 +1847,7 @@ export type GuideSectionId =
   | 'health'
   | 'associations'
   | 'marketplace'
+  | 'travel'
   | 'qa_services'
   | 'bank'
   | 'admin';
@@ -2042,6 +2058,16 @@ export interface QaTestingProject {
   testingStatus: QaTestingStatus;
   preRegistrationLocked: boolean;
   preRegistrationLockedAt?: string;
+  applicationsOpen?: boolean;
+  subjectRewardKaram?: number; // Determined by Administrator for this examination
+  partialRewardPct?: number; // 0..100 predefined partial participation reward %
+  withdrawalRewardPct?: number; // 0..100 predefined withdrawal participation reward %
+  rewardTermsSummary?: string;
+  rewardEthicallyReviewed?: boolean; // Required for Healthcare to prevent undue influence
+  ethicalRewardReviewNote?: string;
+  rewardConfiguredByUid?: string;
+  rewardConfiguredByName?: string;
+  rewardConfiguredAt?: string;
   isPublished: boolean;
   publishedAt?: string;
   testerUid: string;
@@ -2062,6 +2088,14 @@ export interface QaTestSubject {
   projectId: string;
   entryId: string;
   subjectCode: string; // Public non-PII identifier e.g. SUBJ-MAT-001
+  applicationId?: string;
+  agreedRewardKaram?: number;
+  partialRewardPct?: number;
+  withdrawalRewardPct?: number;
+  participationRequirementsFulfilled?: boolean;
+  awardedKaram?: number;
+  rewardStatus?: 'PendingTesting' | 'Eligible' | 'NoReward' | 'FullReward' | 'PartialReward' | 'WithdrawalAdjusted';
+  rewardClaimed?: boolean;
   preRegistered: boolean;
   locked: boolean;
   status: QaSubjectOutcome;
@@ -2079,16 +2113,19 @@ export interface QaSubjectPrivateContact {
   subjectCode: string;
   projectId: string;
   entryId: string;
+  applicationId?: string;
   subjectUid?: string;
   testerUid: string;
   fullName: string;
   contactChannel: string; // Restricted phone/email/verified UIN handle
+  eligibilityInfo?: string; // Minimal necessary eligibility/health screening text
   consentGiven: boolean;
   consentNote?: string;
   allowPublicAttribution: boolean;
   medicalPrivacyRestricted: boolean;
   updatedAt: string;
   createdAt: string;
+  isMock?: boolean;
 }
 
 export interface QaTestResult {
@@ -2161,7 +2198,23 @@ export interface QaRevisionEntry {
 export interface QaAuditLogEntry {
   id: string;
   action: string;
-  targetType: 'entry' | 'project' | 'subject' | 'result' | 'testimony' | 'review' | 'role' | 'completion' | 'patent';
+  targetType:
+    | 'entry'
+    | 'project'
+    | 'subject'
+    | 'result'
+    | 'testimony'
+    | 'review'
+    | 'role'
+    | 'completion'
+    | 'patent'
+    | 'contribution'
+    | 'invention'
+    | 'license'
+    | 'royalty'
+    | 'certificate'
+    | 'application'
+    | 'subject_reward';
   targetId: string;
   actorUid: string;
   actorUin: string;
@@ -2196,5 +2249,387 @@ export interface QaStudentCompletion {
   ledgerTxId?: string;
   reflectionNote?: string;
   completedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// 16. Student Research Funding & Karam Rewards
+// ---------------------------------------------------------------------------
+
+export type QaKaramCriterionKey =
+  | 'accuracy'
+  | 'originality'
+  | 'completeness'
+  | 'practicalValue'
+  | 'verification'
+  | 'improvement'
+  | 'qualityAssurance';
+
+export interface QaKaramEvaluationScores {
+  accuracy: number; // 0-10
+  originality: number; // 0-10
+  completeness: number; // 0-10
+  practicalValue: number; // 0-10
+  verification: number; // 0-10
+  improvement: number; // 0-10
+  qualityAssurance: number; // 0-10
+}
+
+export interface QaKaramEvaluationConfig {
+  id: string;
+  weights: Record<QaKaramCriterionKey, number>; // percentage or relative weights
+  maxRewardKaram: number; // cap per approved contribution
+  minRewardKaram: number;
+  minWeightedScoreToApprove: number; // e.g. 5.0 out of 10
+  practicalCompetencyBonusKaram: number;
+  updatedByUid: string;
+  updatedByName: string;
+  updatedAt: string;
+}
+
+export type QaContributionKind =
+  | 'Information'
+  | 'ScientificExplanation'
+  | 'References'
+  | 'PracticalInstructions'
+  | 'TestingEvidence';
+
+export interface QaResearchContribution {
+  id: string;
+  entryId: string;
+  entrySourceNumber: string;
+  entryName: string;
+  category: QaCategory;
+  contributorUid: string;
+  contributorUin: string;
+  contributorName: string;
+  contributionKind: QaContributionKind;
+  targetFieldKeys: string[]; // which entry fields this contribution improves or completes
+  title: string;
+  content: string;
+  scientificExplanation?: string;
+  referencesText?: string;
+  practicalInstructions?: string;
+  testingEvidenceUrl?: string;
+  status: 'SubmittedForReview' | 'ChangesRequested' | 'Approved' | 'Rejected';
+  evaluationScores?: QaKaramEvaluationScores;
+  weightedScore?: number; // 0..10 computed from admin evaluation rules (never word count)
+  rewardKaram: number;
+  rewardClaimed: boolean;
+  rewardClaimedAt?: string;
+  ledgerTxId?: string;
+  practicalAssessmentResult?: 'Passed' | 'NotApplicable' | 'NeedsImprovement';
+  practicalExamScore?: number; // 0..100
+  reviewerUid?: string;
+  reviewerUin?: string;
+  reviewerName?: string;
+  reviewerNotes?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 17. Internal Akrmna Patent Checking & 20% Innovation Revenue
+// ---------------------------------------------------------------------------
+
+export type QaPatentStatus =
+  | 'Existing Invention'
+  | 'Potentially Original'
+  | 'Requires Examination'
+  | 'Patent Application Submitted'
+  | 'Patent Granted';
+
+export interface QaSimilarInventionRef {
+  title: string;
+  referenceNumber: string;
+  ownerOrAssignee: string;
+  sourceName: string; // Strictly internal Akrmna registries
+  comparisonNote: string;
+  url?: string;
+}
+
+export interface QaSupportingReference {
+  title: string;
+  source: string;
+  url?: string;
+}
+
+export interface QaCoInventor {
+  uid?: string;
+  uin: string;
+  name: string;
+  sharePct: number; // Must total 100 across inventors
+}
+
+export interface QaInventionRecord {
+  id: string;
+  entryId: string;
+  entrySourceNumber: string;
+  entryName: string;
+  category: QaCategory;
+  inventorUid: string;
+  inventorUin: string;
+  inventorName: string;
+  coInventors: QaCoInventor[]; // sums to 100%
+  contributorUids: string[]; // uids allowed confidential read access
+  title: string;
+  technicalSummary: string;
+  noveltyClaims: string;
+  isConfidential: boolean; // pre-publication confidentiality flag
+  patentStatus: QaPatentStatus;
+  originalityAssessment: string;
+  similarInventions: QaSimilarInventionRef[];
+  supportingReferences: QaSupportingReference[];
+  saipSearchQueryUrl: string;
+  saipChecked: boolean;
+  legalNoticeAccepted: boolean;
+  independentVerified: boolean;
+  independentVerifierUid?: string;
+  independentVerifierName?: string;
+  independentVerificationNotes?: string;
+  filingOrGrantNumber?: string;
+  verifiedAt?: string;
+  checkedAt: string;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface QaLicenseAgreement {
+  id: string;
+  inventionId: string;
+  entryId: string;
+  entrySourceNumber: string;
+  inventionTitle: string;
+  legalProtectionStatus: QaPatentStatus;
+  licenseeUid?: string;
+  licenseeUin: string;
+  licenseeName: string;
+  agreementRef: string;
+  eligibleRevenueDefinition: string; // Explicitly defines eligible commercial revenue before licensing
+  royaltyRatePct: 20; // Proposed Akrmna 20% commercial policy
+  status: 'PendingAuthorization' | 'Active' | 'Suspended' | 'Terminated';
+  authorizedByUid?: string;
+  authorizedByName?: string;
+  licenseeContractAccepted: boolean;
+  totalEligibleRevenueUsd: number;
+  totalEligibleRevenueKaram: number;
+  totalInventor20PctUsd: number;
+  totalInventor20PctKaram: number;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface QaRoyaltySplitLine {
+  uid?: string;
+  uin: string;
+  name: string;
+  sharePct: number;
+  amountKaram: number;
+  amountUsd: number;
+}
+
+export interface QaRoyaltyPayout {
+  id: string;
+  licenseId: string;
+  inventionId: string;
+  entryId: string;
+  entrySourceNumber: string;
+  payerUid: string;
+  payerUin: string;
+  payerName: string;
+  eligibleRevenueKaram: number;
+  eligibleRevenueUsd: number;
+  royaltySharePct: 20;
+  totalInventor20PctKaram: number;
+  totalInventor20PctUsd: number;
+  splits: QaRoyaltySplitLine[];
+  ledgerTxIds: string[];
+  notes: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 18. Student Certification System
+// ---------------------------------------------------------------------------
+
+export type QaCertificateCategory =
+  | 'Materials Research Certificate'
+  | 'Engineering Research Certificate'
+  | 'Programming Research Certificate'
+  | 'Healthcare Research Certificate'
+  | 'Practical Implementation Certificate'
+  | 'Research Innovation Certificate';
+
+export type QaCertificateDistinction =
+  | 'Research Completion'
+  | 'Practical Competency'
+  | 'Original Innovation';
+
+export interface QaCertificate {
+  id: string;
+  certificateNumber: string;
+  studentUid: string;
+  studentUin: string;
+  studentName: string;
+  certificateCategory: QaCertificateCategory;
+  distinctionType: QaCertificateDistinction;
+  entryId: string;
+  entryName: string;
+  sourceNumber: string;
+  contributionId?: string;
+  inventionId?: string;
+  contributionDescription: string;
+  qaScore: number; // Quality Assurance Score (%)
+  practicalExamResult?: string; // Distinguished from research completion when applicable
+  certificationDate: string;
+  issuingOrganization: 'Akrmna';
+  verificationUrl: string;
+  status: 'Active' | 'Revoked' | 'PendingVerification';
+  verifiedByUid: string;
+  verifiedByName: string;
+  medicalDisclaimer?: string;
+  credentialDisclaimer: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 21 & 22. Test Subject Application System & Participation Karam Rewards
+// ---------------------------------------------------------------------------
+
+export type QaSubjectApplicationStatus = 'Pending' | 'Approved' | 'Rejected' | 'Withdrawn';
+
+export type QaSubjectRewardRuleApplied =
+  | 'ApplicationSubmitted'
+  | 'ApplicationApproved'
+  | 'SuccessfulTest'
+  | 'FailedTest'
+  | 'InconclusiveFulfilled'
+  | 'InconclusiveUnfulfilled'
+  | 'PartialParticipation'
+  | 'WithdrawalTerms';
+
+export interface QaSubjectApplication {
+  id: string;
+  applicationCode: string;
+  entryId: string;
+  entrySourceNumber: string;
+  entryName: string;
+  category: QaCategory;
+  projectId: string;
+  projectTitle: string;
+  testerUid: string;
+  applicantUid: string;
+  applicantUin: string;
+  applicationDate: string;
+  status: QaSubjectApplicationStatus;
+  consentAgreed: boolean;
+  healthcareMinimalDataConfirmed?: boolean;
+  rejectionReason?: string;
+  withdrawalReason?: string;
+  reviewedByUid?: string;
+  reviewedByUin?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  assignedSubjectId?: string;
+  assignedSubjectCode?: string;
+  agreedRewardKaram: number;
+  partialRewardPct: number;
+  withdrawalRewardPct: number;
+  ethicalRewardReviewed: boolean;
+  outcomeRecorded?: QaSubjectOutcome;
+  participationRequirementsFulfilled?: boolean;
+  awardedKaram: number;
+  rewardRuleApplied: QaSubjectRewardRuleApplied;
+  rewardClaimed: boolean;
+  rewardClaimedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 23. Private Direct Messages & User Mute Controls
+// ---------------------------------------------------------------------------
+
+export interface PrivateMessage {
+  id: string;
+  threadId: string; // sorted `${minUid}__${maxUid}`
+  participants: string[]; // exactly 2 uids
+  senderUid: string;
+  senderUin: string;
+  senderName: string;
+  receiverUid: string;
+  receiverUin: string;
+  receiverName: string;
+  text: string;
+  readByReceiver: boolean;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 24. The Travel: Travel Requests, Travel Agency Associations & Offers
+// ---------------------------------------------------------------------------
+
+export type TravelRequestStatus = 'Open' | 'Approved' | 'Completed' | 'Cancelled';
+export type TravelOfferStatus = 'Pending' | 'Approved' | 'Declined' | 'Withdrawn';
+
+export interface TravelRequest {
+  id: string;
+  requesterUid: string;
+  requesterUin: string;
+  requesterName: string;
+  origin?: string;
+  destination: string;
+  budgetKaram: number;
+  budgetUsd?: number;
+  periodStart: string; // YYYY-MM-DD
+  periodEnd: string; // YYYY-MM-DD
+  travelersCount: number;
+  requirements: string;
+  status: TravelRequestStatus;
+  acceptedOfferId?: string;
+  acceptedAgencyId?: string;
+  acceptedAgencyName?: string;
+  acceptedAgencyOwnerUid?: string;
+  acceptedAgencyOwnerUin?: string;
+  recognitionId?: string;
+  recognitionSentiment?: 'good' | 'bad';
+  recognitionComment?: string;
+  recognitionSubmittedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface TravelOffer {
+  id: string;
+  requestId: string;
+  requesterUid: string;
+  requesterUin: string;
+  requesterName: string;
+  agencyId: string;
+  agencyName: string;
+  agencyBin?: string;
+  agencyOwnerUid: string;
+  agencyOwnerUin: string;
+  agencyOwnerName: string;
+  quotedPriceKaram: number;
+  servicesSummary: string;
+  itineraryNotes?: string;
+  inclusions?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  officeAddress?: string;
+  websiteOrLink?: string;
+  status: TravelOfferStatus;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
 }
 

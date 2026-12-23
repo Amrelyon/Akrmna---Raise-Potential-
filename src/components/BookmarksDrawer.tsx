@@ -14,6 +14,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   health: 'Healthcare',
   associations: 'Associations',
   marketplace: 'Marketplace',
+  travel: 'The Travel',
   qa_services: 'QA & Services',
   bank: 'Akrmna Bank',
   guide: 'Akrmna Guide',

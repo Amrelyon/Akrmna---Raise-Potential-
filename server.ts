@@ -986,8 +986,7 @@ For EACH stage, find:
 2. Actual supplier shopping pages or product category URLs (e.g. McMaster-Carr, DigiKey, Mouser, SparkFun, Adafruit, Amazon, Home Depot, AliExpress, RobotShop) for the parts in that stage.
 3. The most relevant YouTube video tutorial (youtube.com/watch?v=... or youtu.be/...) covering that stage's core skill or assembly.
 
-ALSO perform a Patent & Intellectual Property Check for this exact build/mechanism:
-- Check USPTO / WIPO / EPO / Google Patents whether the core product/invention described is covered by an active, enforceable patent (and if so, identify the current patent owner/assignee and patent number), OR whether it relies on open-source/generic/expired prior art (unpatented).`,
+ALSO keep any patent review strictly internal to Akrmna — do NOT search or cite external patent offices (no USPTO, WIPO, EPO, SAIP, or Google Patents).`,
         tools: [{ type: 'google_search' }],
         store: false,
       });
@@ -1022,8 +1021,8 @@ Builder Skill Level: ${safeSkill}
 Preferred Region: ${safeRegion}
 ${budgetHint}
 
-${safePlatformPatents.length > 0 ? `Existing Akrmna Platform-Registered Patents (check if this build matches any):\n${JSON.stringify(safePlatformPatents)}\n` : ''}
-${groundedNotes ? `Grounded Web Research:\n${groundedNotes}\n` : ''}
+${safePlatformPatents.length > 0 ? `Existing Internal Akrmna Patent Registry (CHECK STRICTLY ONLY AGAINST THESE RECORDS):\n${JSON.stringify(safePlatformPatents)}\n` : 'Existing Internal Akrmna Patent Registry is empty — no internal patents match yet.\n'}
+${groundedNotes ? `Grounded Web Research (parts/tutorials only — ignore any external patents):\n${groundedNotes}\n` : ''}
 ${youtubeCitations.length ? `Verified Grounded YouTube URLs found:\n${JSON.stringify(youtubeCitations)}\n` : ''}
 ${shoppingCitations.length ? `Verified Grounded Supplier/Reference URLs found:\n${JSON.stringify(shoppingCitations)}\n` : ''}
 
@@ -1032,11 +1031,11 @@ Instructions:
 - Include realistic numeric stage costs in both estimatedCostUsd and estimatedCostKaram (use ~1 USD = 1 Karam baseline).
 - Each step MUST include concrete measurements, tools, materials, safety warnings, 1 to 3 actionable shoppingLinks ({ label, url }) for that stage's parts/tools, and 1 most related youtubeUrl + youtubeTitle for that step.
 - Only use grounded YouTube/shopping URLs from the research above or well-known direct supplier search/product URLs (never invent fake shortened or broken URLs).
-- REQUIRED PATENT ANALYSIS (patentInfo):
-  - Determine if this product/invention is ALREADY patented (either matching one of the Akrmna platform-registered patents above OR an active external patent found in patent search), OR if it is unpatented / eligible for a new patent.
+- REQUIRED INTERNAL-ONLY AKRMNA PATENT ANALYSIS (patentInfo):
+  - Check STRICTLY ONLY against the Existing Internal Akrmna Patent Registry list above. NEVER cite or check external registries (no SAIP, WIPO, USPTO, EPO, or Google Patents).
   - Under Akrmna platform rules:
-    * If isPatented is true: specify the exact patentOwnerName (company/inventor or Akrmna creator) and patentNumberOrRef, set royaltySharePct to 20, and state in patentSummary that the patent owner holds a 20% share of project net profit.
-    * If isPatented is false: set patentOwnerName to "Your Patent (Assigned on Save & Publish)", set royaltySharePct to 20, and state in patentSummary that it is unpatented so saving/publishing registers it as your patent, giving you 20% of net profit from anyone who commercializes it.`;
+    * If it clearly matches one of the internal Akrmna patents above: set isPatented=true, use that exact patentOwnerName and patentNumberOrRef, set royaltySharePct to 20, and state in patentSummary that the Akrmna patent owner holds a 20% share of project net profit.
+    * If no internal Akrmna patent matches: set isPatented=false, set patentOwnerName to "Your Akrmna Patent (Assigned on Save & Publish)", patentNumberOrRef to "AKRMNA-UNFILED", set royaltySharePct to 20, and state in patentSummary that no internal Akrmna patent conflicts, so saving/publishing registers it as your internal Akrmna patent earning you 20% of net profit from anyone who commercializes it.`;
 
     const jsonInteraction = await ai.interactions.create({
       model: 'gemini-4-hydrogen',
@@ -1209,31 +1208,39 @@ Instructions:
     const totalEstimatedCostKaram = Number(normalizedSteps.reduce((s, x) => s + x.estimatedCostKaram, 0).toFixed(2));
 
     const rawPatent = parsed.patentInfo || {};
-    const isPatented = Boolean(rawPatent.isPatented);
     const matchedPlatform = safePlatformPatents.find(
       (p) =>
         (rawPatent.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === rawPatent.patentNumberOrRef.toLowerCase()) ||
-        (rawPatent.patentOwnerName && p.patentOwnerName && rawPatent.patentOwnerName.toLowerCase().includes(p.patentOwnerName.toLowerCase()))
+        (rawPatent.patentOwnerName && p.patentOwnerName && p.patentOwnerName.length >= 3 && rawPatent.patentOwnerName.toLowerCase().includes(p.patentOwnerName.toLowerCase()))
     );
+    const isPatented = Boolean(rawPatent.isPatented && matchedPlatform);
 
     const patentInfo = {
       isPatented,
       patentStatusLabel:
-        (rawPatent.patentStatusLabel || (isPatented ? 'Existing Patent Identified' : 'Unpatented — Eligible as Your Patent')).trim().slice(0, 120),
+        (isPatented
+          ? (rawPatent.patentStatusLabel || 'Internal Akrmna Patent Match — 20% Royalty')
+          : 'Unpatented Inside Akrmna — Eligible as Your Patent'
+        ).trim().slice(0, 120),
       patentOwnerName:
-        (rawPatent.patentOwnerName || (isPatented ? 'Registered Patent Holder' : 'Your Patent (Assigned Upon 4 K Save & Publish)')).trim().slice(0, 140),
+        (isPatented
+          ? (matchedPlatform?.patentOwnerName || rawPatent.patentOwnerName || 'Akrmna Patent Holder')
+          : 'Your Akrmna Patent (Assigned Upon 4 K Save & Publish)'
+        ).trim().slice(0, 140),
       patentOwnerUid: isPatented ? matchedPlatform?.patentOwnerUid : undefined,
       patentOwnerUin: isPatented ? matchedPlatform?.patentOwnerUin : undefined,
       patentNumberOrRef:
-        (rawPatent.patentNumberOrRef || (isPatented ? 'VERIFIED-PATENT-REF' : 'AKRMNA-NEW-PATENT')).trim().slice(0, 80),
-      patentSummary: (
-        rawPatent.patentSummary ||
         (isPatented
-          ? 'Active patent detected. The patent owner receives a mandatory 20% share of project net profit from any commercialization.'
-          : 'No blocking active patent detected. Saving and publishing this build guide registers it as your patent, earning you 20% of net profit from anyone who commercializes it.')
+          ? (matchedPlatform?.patentNumberOrRef || rawPatent.patentNumberOrRef || 'AKRMNA-PAT-MATCH')
+          : 'AKRMNA-NEW-PATENT'
+        ).trim().slice(0, 80),
+      patentSummary: (
+        isPatented
+          ? `Matched internal Akrmna patent "${matchedPlatform?.title || ''}" held by ${matchedPlatform?.patentOwnerName || 'owner'}. Mandatory 20% share of project net profit routes to this Akrmna patent owner.`
+          : 'Internal Akrmna patent check clear — no matching Akrmna patent found. Saving and publishing this build guide registers it as your internal Akrmna patent, earning you 20% of net profit from anyone who commercializes it.'
       ).trim(),
       royaltySharePct: 20,
-      patentSource: isPatented ? (matchedPlatform ? 'creator_claimed' : 'external') : 'unpatented',
+      patentSource: isPatented ? 'creator_claimed' : 'unpatented',
       checkedAt: new Date().toISOString(),
     };
 
@@ -1257,7 +1264,57 @@ Instructions:
   }
 });
 
-// Server-side Marketplace & Commercialization Patent Checker (20% Net Profit Royalty Enforcement)
+// Server-side Marketplace & Commercialization INTERNAL Akrmna Patent Checker (20% Net Profit Royalty Enforcement)
+const STOP_WORDS_PATENT = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'your', 'using', 'based',
+  'system', 'device', 'product', 'service', 'unit', 'high', 'low', 'smart', 'auto', 'new',
+  'akrmna', 'version', 'kit', 'pack', 'set', 'plus', 'pro', 'mini', 'max', 'standard',
+]);
+
+function tokenizeForPatentMatch(text: string): Set<string> {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !STOP_WORDS_PATENT.has(w));
+  return new Set(words);
+}
+
+function findInternalPatentMatches(
+  title: string,
+  description: string,
+  platformPatents: Array<{
+    title: string;
+    description: string;
+    patentOwnerName: string;
+    patentOwnerUid?: string;
+    patentOwnerUin?: string;
+    patentNumberOrRef?: string;
+    patentSummary?: string;
+  }>
+) {
+  const qTokens = tokenizeForPatentMatch(`${title} ${description}`);
+  const titleTokens = tokenizeForPatentMatch(title);
+  if (qTokens.size === 0 || platformPatents.length === 0) return [];
+
+  return platformPatents
+    .map((p) => {
+      const pTokens = tokenizeForPatentMatch(`${p.title} ${p.description} ${p.patentSummary || ''}`);
+      const pTitleTokens = tokenizeForPatentMatch(p.title);
+      let sharedAll = 0;
+      let sharedTitle = 0;
+      for (const tok of qTokens) if (pTokens.has(tok)) sharedAll++;
+      for (const tok of titleTokens) if (pTitleTokens.has(tok)) sharedTitle++;
+      const denom = Math.max(1, Math.min(qTokens.size, pTokens.size));
+      const titleDenom = Math.max(1, Math.min(titleTokens.size, pTitleTokens.size));
+      const score = (sharedAll / denom) * 0.55 + (sharedTitle / titleDenom) * 0.45;
+      return { patent: p, sharedAll, sharedTitle, score };
+    })
+    .filter((m) => m.sharedTitle >= 2 || (m.sharedAll >= 3 && m.score >= 0.42))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+}
+
 app.post('/api/marketplace/patent-check', requireFirebaseAuth, aiRateLimiter, async (req, res) => {
   try {
     const {
@@ -1285,7 +1342,7 @@ app.post('/api/marketplace/patent-check', requireFirebaseAuth, aiRateLimiter, as
     };
 
     if (typeof title !== 'string' || title.trim().length < 2) {
-      res.status(400).json({ error: 'Provide a product or service title to check for patents.' });
+      res.status(400).json({ error: 'Provide a product or service title to check inside Akrmna.' });
       return;
     }
 
@@ -1294,7 +1351,7 @@ app.post('/api/marketplace/patent-check', requireFirebaseAuth, aiRateLimiter, as
     const safeCat = typeof category === 'string' ? category.trim().slice(0, 100) : 'General';
     const safeType = typeof listingType === 'string' ? listingType.trim().slice(0, 60) : 'ProductSupply';
     const safePlatformPatents = Array.isArray(platformPatents)
-      ? platformPatents.slice(0, 40).map((p) => ({
+      ? platformPatents.slice(0, 80).map((p) => ({
           title: String(p?.title || '').slice(0, 140),
           description: String(p?.description || '').slice(0, 260),
           patentOwnerName: String(p?.patentOwnerName || '').slice(0, 120),
@@ -1305,111 +1362,111 @@ app.post('/api/marketplace/patent-check', requireFirebaseAuth, aiRateLimiter, as
         }))
       : [];
 
-    if (!ai) {
-      res.status(503).json({
-        error: 'Gemini API key is not configured in Settings > Secrets. Please configure GEMINI_API_KEY.',
-      });
-      return;
-    }
+    // Strictly internal comparison against Akrmna platform patents only (no external search!)
+    const internalMatches = findInternalPatentMatches(safeTitle, safeDesc, safePlatformPatents);
+    let bestMatch: {
+      title: string;
+      description: string;
+      patentOwnerName: string;
+      patentOwnerUid?: string;
+      patentOwnerUin?: string;
+      patentNumberOrRef?: string;
+      patentSummary?: string;
+    } | undefined = internalMatches[0]?.patent;
+    let isPatented = Boolean(bestMatch && internalMatches[0].score >= 0.52);
+    let patentSummary = bestMatch
+      ? `Matched internal Akrmna patent "${bestMatch.title}" owned by ${bestMatch.patentOwnerName}. Mandatory 20% of net profit routes automatically to the Akrmna patent owner.`
+      : `Internal Akrmna Patent Registry checked (${safePlatformPatents.length} internal record(s) scanned). No matching internal Akrmna patent found (0% patent royalty).`;
+    let patentStatusLabel = isPatented
+      ? 'Internal Akrmna Patent Match — 20% Net Profit Royalty'
+      : 'Clear Inside Akrmna Patent Registry';
 
-    let searchSummary = '';
-    try {
-      const searchInteraction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: `Perform an intellectual property and patent search for this product or service in the marketplace:
-Title: "${safeTitle}"
+    if (ai && safePlatformPatents.length > 0 && internalMatches.length > 0) {
+      try {
+        const analysisInteraction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          input: `Perform an INTERNAL-ONLY Akrmna Patent Registry comparison (NO external patents, NO web search):
+Candidate Item Title: "${safeTitle}"
 Category: "${safeCat}" (${safeType})
-Description: "${safeDesc || safeTitle}"
-
-Determine whether there is an active, enforceable patent (or proprietary patented technology/method) covering this specific commercial product or service (check USPTO, WIPO, EPO, Google Patents), or whether it is generic/public-domain/unpatented.`,
-        tools: [{ type: 'google_search' }],
-        store: false,
-      });
-      searchSummary = (searchInteraction.output_text || '').slice(0, 6000);
-    } catch (searchErr) {
-      console.warn('Marketplace patent Google Search fallback:', searchErr instanceof Error ? searchErr.message : searchErr);
-    }
-
-    const analysisInteraction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
-      input: `Evaluate patent status for marketplace commercialization:
-Title: "${safeTitle}"
-Category: "${safeCat}"
-Listing Type: "${safeType}"
 Seller: "${String(sellerName || '').slice(0, 120)}"
 Description: "${safeDesc}"
 
-${safePlatformPatents.length > 0 ? `Akrmna Platform Claimed Patents (check carefully for commercialization overlap):\n${JSON.stringify(safePlatformPatents)}\n` : ''}
-${searchSummary ? `Patent Search Findings:\n${searchSummary}\n` : ''}
+Candidate Internal Akrmna Patents:
+${JSON.stringify(internalMatches.map((m) => m.patent))}
 
 Rules:
-- First check if this marketplace item commercializes or closely matches one of the Akrmna Platform Claimed Patents above. If yes, set isPatented=true and use that exact patentOwnerName and patentNumberOrRef.
-- Otherwise, use the patent search findings to determine if an active specific patent covers this product/service. Note that everyday commodity items (e.g., generic vegetables, simple tutoring, generic delivery) are typically unpatented (isPatented=false) unless a specific patented formulation/brand/device mechanism is named.
-- Whenever isPatented=true, royaltySharePct is 20 (20% of net profit goes to the patent owner).`,
-      system_instruction:
-        'You are the Akrmna Patent Clearing & Commercialization Auditor. Return concise, accurate patent checks so 20% of net profit can be routed to patent owners whenever patented goods or services are sold.',
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            isPatented: { type: 'boolean' },
-            patentStatusLabel: { type: 'string' },
-            patentOwnerName: { type: 'string' },
-            patentNumberOrRef: { type: 'string' },
-            patentSummary: { type: 'string' },
-            royaltySharePct: { type: 'number' },
+- Compare STRICTLY ONLY against the internal Akrmna patents above. Never cite USPTO, WIPO, EPO, SAIP, or Google Patents.
+- Set isPatented=true ONLY if this candidate genuinely commercializes or replicates one of the listed internal Akrmna patents.
+- If isPatented=true, copy the exact matched patentNumberOrRef and patentOwnerName.`,
+          system_instruction:
+            'You are the Akrmna Internal Patent Clearing Auditor. Compare strictly against internal Akrmna records only.',
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                isPatented: { type: 'boolean' },
+                patentStatusLabel: { type: 'string' },
+                patentOwnerName: { type: 'string' },
+                patentNumberOrRef: { type: 'string' },
+                patentSummary: { type: 'string' },
+              },
+              required: ['isPatented', 'patentStatusLabel', 'patentOwnerName', 'patentNumberOrRef', 'patentSummary'],
+            },
           },
-          required: ['isPatented', 'patentStatusLabel', 'patentOwnerName', 'patentNumberOrRef', 'patentSummary', 'royaltySharePct'],
-        },
-      },
-    });
-
-    const parsed = JSON.parse((analysisInteraction.output_text ?? '{}').trim()) as {
-      isPatented?: boolean;
-      patentStatusLabel?: string;
-      patentOwnerName?: string;
-      patentNumberOrRef?: string;
-      patentSummary?: string;
-      royaltySharePct?: number;
-    };
-
-    const isPatented = Boolean(parsed.isPatented);
-    const matchedPlatform = safePlatformPatents.find(
-      (p) =>
-        (parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()) ||
-        (parsed.patentOwnerName && p.patentOwnerName && parsed.patentOwnerName.toLowerCase().includes(p.patentOwnerName.toLowerCase()))
-    );
+        });
+        const parsed = JSON.parse((analysisInteraction.output_text ?? '{}').trim()) as {
+          isPatented?: boolean;
+          patentStatusLabel?: string;
+          patentOwnerName?: string;
+          patentNumberOrRef?: string;
+          patentSummary?: string;
+        };
+        const aiMatched = safePlatformPatents.find(
+          (p) =>
+            (parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()) ||
+            (parsed.patentOwnerName && p.patentOwnerName && parsed.patentOwnerName.toLowerCase() === p.patentOwnerName.toLowerCase())
+        );
+        if (parsed.isPatented && aiMatched) {
+          isPatented = true;
+          bestMatch = aiMatched;
+          patentStatusLabel = (parsed.patentStatusLabel || 'Internal Akrmna Patent Match — 20% Net Profit Royalty').slice(0, 120);
+          patentSummary = (parsed.patentSummary || patentSummary).slice(0, 600);
+        } else if (!parsed.isPatented) {
+          isPatented = false;
+          bestMatch = undefined;
+          patentStatusLabel = 'Clear Inside Akrmna Patent Registry';
+          patentSummary = (parsed.patentSummary || `Internal Akrmna check complete across ${safePlatformPatents.length} internal record(s). No blocking Akrmna patent overlap found.`).slice(0, 600);
+        }
+      } catch {
+        // Keep deterministic internal match result
+      }
+    }
 
     res.json({
       patentInfo: {
         isPatented,
-        patentStatusLabel: (
-          parsed.patentStatusLabel || (isPatented ? 'Patented — 20% Net Profit Royalty' : 'Patent-Free / Generic Market Item')
-        ).trim().slice(0, 120),
-        patentOwnerName: (
-          parsed.patentOwnerName || (isPatented ? 'Verified Patent Owner' : 'Public Domain / Unpatented')
-        ).trim().slice(0, 140),
-        patentOwnerUid: isPatented ? matchedPlatform?.patentOwnerUid : undefined,
-        patentOwnerUin: isPatented ? matchedPlatform?.patentOwnerUin : undefined,
-        patentNumberOrRef: (parsed.patentNumberOrRef || (isPatented ? 'PATENT-VERIFIED' : 'NONE')).trim().slice(0, 80),
-        patentSummary: (
-          parsed.patentSummary ||
-          (isPatented
-            ? 'Active patent confirmed. 20% of net profit from sales routes automatically to the patent owner.'
-            : 'No blocking active patent detected for this listing (0% patent royalty).')
-        ).trim(),
+        patentStatusLabel,
+        patentOwnerName: isPatented
+          ? (bestMatch?.patentOwnerName || 'Akrmna Patent Owner')
+          : 'Unpatented Inside Akrmna',
+        patentOwnerUid: isPatented ? bestMatch?.patentOwnerUid : undefined,
+        patentOwnerUin: isPatented ? bestMatch?.patentOwnerUin : undefined,
+        patentNumberOrRef: isPatented
+          ? (bestMatch?.patentNumberOrRef || 'AKRMNA-PAT-MATCH')
+          : 'AKRMNA-CLEAR',
+        patentSummary,
         royaltySharePct: 20,
-        patentSource: isPatented ? (matchedPlatform ? 'creator_claimed' : 'external') : 'unpatented',
+        patentSource: isPatented ? 'creator_claimed' : 'unpatented',
         checkedAt: new Date().toISOString(),
       },
     });
   } catch (err) {
-    console.error('Marketplace patent check error:', err);
+    console.error('Internal Akrmna patent check error:', err);
     res.status(500).json({
-      error: getSafePublicError(err, 'Failed to complete patent check for this marketplace listing.'),
+      error: getSafePublicError(err, 'Failed to complete internal Akrmna patent check.'),
     });
   }
 });
@@ -1553,7 +1610,7 @@ CRITICAL STRICT RESTRICTIONS (NEVER VIOLATE):
   }
 });
 
-// Akrmna QA & Hands-On Services: AI Patent Check (20% creator patent registration if unpatented)
+// Akrmna QA & Hands-On Services: STRICTLY INTERNAL Akrmna Patent & Originality Check
 app.post('/api/qa/patent-check', requireFirebaseAuth, aiRateLimiter, async (req, res) => {
   try {
     const {
@@ -1561,6 +1618,7 @@ app.post('/api/qa/patent-check', requireFirebaseAuth, aiRateLimiter, async (req,
       category = 'Engineering',
       name = '',
       summary = '',
+      noveltyClaims = '',
       authorName = '',
       platformPatents = [],
     } = req.body as {
@@ -1568,6 +1626,7 @@ app.post('/api/qa/patent-check', requireFirebaseAuth, aiRateLimiter, async (req,
       category?: string;
       name?: string;
       summary?: string;
+      noveltyClaims?: string;
       authorName?: string;
       platformPatents?: Array<{
         title?: string;
@@ -1581,23 +1640,17 @@ app.post('/api/qa/patent-check', requireFirebaseAuth, aiRateLimiter, async (req,
     };
 
     if (typeof name !== 'string' || name.trim().length < 3) {
-      res.status(400).json({ error: 'Provide an entry name (at least 3 characters) to run an AI patent check.' });
-      return;
-    }
-
-    if (!ai) {
-      res.status(503).json({
-        error: 'Gemini API key is not configured in Settings > Secrets. Please configure GEMINI_API_KEY.',
-      });
+      res.status(400).json({ error: 'Provide an invention or entry title (at least 3 characters) to run an internal Akrmna patent check.' });
       return;
     }
 
     const safeName = name.trim().slice(0, 180);
     const safeCat = String(category || 'Engineering').slice(0, 40);
     const safeSrc = String(sourceNumber || '').slice(0, 40);
-    const safeSummary = String(summary || safeName).slice(0, 2000);
+    const safeSummary = String(summary || safeName).slice(0, 2200);
+    const safeClaims = String(noveltyClaims || '').slice(0, 1200);
     const safePlatformPatents = Array.isArray(platformPatents)
-      ? platformPatents.slice(0, 40).map((p) => ({
+      ? platformPatents.slice(0, 80).map((p) => ({
           title: String(p?.title || '').slice(0, 140),
           description: String(p?.description || '').slice(0, 260),
           patentOwnerName: String(p?.patentOwnerName || '').slice(0, 120),
@@ -1608,106 +1661,142 @@ app.post('/api/qa/patent-check', requireFirebaseAuth, aiRateLimiter, async (req,
         }))
       : [];
 
-    let searchSummary = '';
-    try {
-      const searchInteraction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: `Search patent registries (USPTO, WIPO, EPO, Google Patents) for active enforceable patents covering:
-Category: ${safeCat}
-Research Title: "${safeName}"
-Technical Summary: "${safeSummary}"
+    // Internal-only matching strictly against Akrmna platform records (no external registries)
+    const internalMatches = findInternalPatentMatches(safeName, `${safeSummary} ${safeClaims}`, safePlatformPatents);
 
-Determine if any active, enforceable patent already claims this exact method, formulation, mechanism, or firmware architecture, OR whether no active patent claims it.`,
-        tools: [{ type: 'google_search' }],
-        store: false,
-      });
-      searchSummary = (searchInteraction.output_text || '').slice(0, 6000);
-    } catch (searchErr) {
-      console.warn('QA patent Google Search fallback:', searchErr instanceof Error ? searchErr.message : searchErr);
-    }
+    let patentStatus:
+      | 'Existing Invention'
+      | 'Potentially Original'
+      | 'Requires Examination'
+      | 'Patent Application Submitted'
+      | 'Patent Granted' =
+      internalMatches.length > 0 && internalMatches[0].score >= 0.58
+        ? 'Existing Invention'
+        : internalMatches.length > 0
+          ? 'Requires Examination'
+          : 'Potentially Original';
 
-    const evalInteraction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
-      input: `Assess patent status for Akrmna QA Research Entry:
+    let isPatented = patentStatus === 'Existing Invention';
+    let bestMatch = internalMatches[0]?.patent;
+    let originalityAssessment =
+      patentStatus === 'Existing Invention'
+        ? `Matched existing internal Akrmna record "${bestMatch?.title}" (${bestMatch?.patentNumberOrRef || 'AKRMNA-REF'}) owned by ${bestMatch?.patentOwnerName}. Mandatory 20% commercial net profit royalty policy applies internally inside Akrmna.`
+        : patentStatus === 'Requires Examination'
+          ? `Found ${internalMatches.length} partially similar internal Akrmna record(s) across ${safePlatformPatents.length} scanned entries. Independent internal Akrmna Reviewer examination is recommended before registration.`
+          : `Internal Akrmna Patent Registry scanned (${safePlatformPatents.length} internal record(s)). No matching internal Akrmna invention found — preliminary status only, subject to internal Akrmna Reviewer confirmation.`;
+
+    let similarInventions = internalMatches.map((m) => ({
+      title: m.patent.title,
+      referenceNumber: m.patent.patentNumberOrRef || 'AKRMNA-INTERNAL',
+      ownerOrAssignee: m.patent.patentOwnerName || 'Akrmna Creator',
+      sourceName: 'Internal Akrmna Patent Registry',
+      comparisonNote: `Internal similarity match (${Math.round(m.score * 100)}% lexical overlap): ${m.patent.description.slice(0, 180)}`,
+    }));
+
+    if (ai && internalMatches.length > 0) {
+      try {
+        const evalInteraction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          input: `Perform a STRICTLY INTERNAL Akrmna Patent & Originality Examination (NO external registries, NO web search):
 Source Number: ${safeSrc}
 Category: ${safeCat}
 Title: "${safeName}"
-Contributor: "${String(authorName || '').slice(0, 120)}"
-Summary: "${safeSummary}"
+Inventor: "${String(authorName || '').slice(0, 120)}"
+Technical Summary: "${safeSummary}"
+${safeClaims ? `Claimed Novelty: "${safeClaims}"\n` : ''}
+Matched Internal Akrmna Records:
+${JSON.stringify(internalMatches.map((m) => m.patent))}
 
-${safePlatformPatents.length > 0 ? `Existing Akrmna Platform Patents:\n${JSON.stringify(safePlatformPatents)}\n` : ''}
-${searchSummary ? `External Patent Search Notes:\n${searchSummary}\n` : ''}
-
-Decision Rules:
-- First check if Existing Akrmna Platform Patents already hold a match for this exact method/design. If yes, set isPatented=true and reference that owner & patentNumberOrRef.
-- Otherwise check External Patent Search Notes. If an active specific patent covers it, set isPatented=true and record that patent owner & ref (20% commercial share).
-- If NO active patent claims this specific contribution, set isPatented=false and explain that it is unpatented and eligible to be registered as the researcher's own 20% Akrmna Patent whenever anyone uses or commercializes it.`,
-      system_instruction:
-        'You are the Akrmna Intellectual Property & 20% Royalty Examiner. Do not invent fake patent IDs; return UNPATENTED when no active blocking patent is found.',
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            isPatented: { type: 'boolean' },
-            patentStatusLabel: { type: 'string' },
-            patentOwnerName: { type: 'string' },
-            patentNumberOrRef: { type: 'string' },
-            patentSummary: { type: 'string' },
+Rules:
+1. Evaluate STRICTLY ONLY against the internal Akrmna records listed above. NEVER mention SAIP, WIPO, USPTO, EPO, or Google Patents.
+2. Classify patentStatus as "Existing Invention", "Potentially Original", or "Requires Examination".
+3. Set isPatented=true ONLY if it clearly duplicates an existing internal Akrmna patent above.`,
+          system_instruction:
+            'You are the Akrmna Internal Patent & Originality Examiner. Never cite or search external patent offices.',
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                patentStatus: {
+                  type: 'string',
+                  enum: ['Existing Invention', 'Potentially Original', 'Requires Examination'],
+                },
+                isPatented: { type: 'boolean' },
+                patentOwnerName: { type: 'string' },
+                patentNumberOrRef: { type: 'string' },
+                originalityAssessment: { type: 'string' },
+              },
+              required: ['patentStatus', 'isPatented', 'patentOwnerName', 'patentNumberOrRef', 'originalityAssessment'],
+            },
           },
-          required: ['isPatented', 'patentStatusLabel', 'patentOwnerName', 'patentNumberOrRef', 'patentSummary'],
-        },
+        });
+        const parsed = JSON.parse((evalInteraction.output_text ?? '{}').trim()) as {
+          patentStatus?: 'Existing Invention' | 'Potentially Original' | 'Requires Examination';
+          isPatented?: boolean;
+          patentOwnerName?: string;
+          patentNumberOrRef?: string;
+          originalityAssessment?: string;
+        };
+        if (parsed.patentStatus) patentStatus = parsed.patentStatus;
+        const aiMatched = safePlatformPatents.find(
+          (p) =>
+            (parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()) ||
+            (parsed.patentOwnerName && p.patentOwnerName && parsed.patentOwnerName.toLowerCase() === p.patentOwnerName.toLowerCase())
+        );
+        if (parsed.isPatented && patentStatus === 'Existing Invention' && aiMatched) {
+          isPatented = true;
+          bestMatch = aiMatched;
+        } else if (patentStatus !== 'Existing Invention') {
+          isPatented = false;
+        }
+        if (parsed.originalityAssessment) {
+          originalityAssessment = parsed.originalityAssessment.slice(0, 1400);
+        }
+      } catch {
+        // Keep deterministic internal result
+      }
+    }
+
+    const supportingReferences = [
+      {
+        title: `Internal Akrmna Patent Registry Scan (${safePlatformPatents.length} internal record(s))`,
+        source: 'Internal Akrmna Patent Registry',
       },
-    });
-
-    const parsed = JSON.parse((evalInteraction.output_text ?? '{}').trim()) as {
-      isPatented?: boolean;
-      patentStatusLabel?: string;
-      patentOwnerName?: string;
-      patentNumberOrRef?: string;
-      patentSummary?: string;
-    };
-
-    const isPatented = Boolean(parsed.isPatented);
-    const matchedPlatform = safePlatformPatents.find(
-      (p) =>
-        (parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()) ||
-        (parsed.patentOwnerName && p.patentOwnerName && parsed.patentOwnerName.toLowerCase().includes(p.patentOwnerName.toLowerCase()))
-    );
+    ];
 
     res.json({
       patentInfo: {
         checkedAt: new Date().toISOString(),
+        patentStatus,
         isPatented,
-        patentStatusLabel: String(
-          parsed.patentStatusLabel ||
-            (isPatented
-              ? 'Existing Patent Identified (20% Share)'
-              : 'Unpatented — Eligible as Your 20% Akrmna Patent')
-        ).slice(0, 120),
-        patentOwnerName: String(
-          parsed.patentOwnerName ||
-            (isPatented ? 'Registered Patent Holder' : authorName || 'Contributor (Claim Your 20% Patent)')
-        ).slice(0, 140),
-        patentOwnerUid: isPatented ? matchedPlatform?.patentOwnerUid : undefined,
-        patentOwnerUin: isPatented ? matchedPlatform?.patentOwnerUin : undefined,
-        patentNumberOrRef: String(parsed.patentNumberOrRef || (isPatented ? 'PATENT-REF' : 'UNPATENTED')).slice(0, 80),
-        patentSummary: String(
-          parsed.patentSummary ||
-            (isPatented
-              ? 'An active patent covers this method. Anyone commercializing it routes 20% of net profit to the patent holder.'
-              : 'No active blocking patent found. Claiming this discovery as your Akrmna Patent entitles you to 20% from anyone who uses or commercializes it.')
-        ).slice(0, 600),
+        patentStatusLabel: isPatented
+          ? 'Existing Invention — Internal Akrmna Patent Match (20% Royalty)'
+          : `${patentStatus} — Internal Akrmna Registry Check`,
+        patentOwnerName: isPatented
+          ? (bestMatch?.patentOwnerName || 'Akrmna Patent Holder')
+          : (authorName || 'Submitted Creator (Unpatented Inside Akrmna)'),
+        patentOwnerUid: isPatented ? bestMatch?.patentOwnerUid : undefined,
+        patentOwnerUin: isPatented ? bestMatch?.patentOwnerUin : undefined,
+        patentNumberOrRef: isPatented
+          ? (bestMatch?.patentNumberOrRef || 'AKRMNA-PRIOR-ART')
+          : 'AKRMNA-PRELIMINARY',
+        patentSummary: originalityAssessment.slice(0, 600),
+        originalityAssessment,
+        similarInventions,
+        supportingReferences,
+        saipSearchQueryUrl: '',
+        saipChecked: true,
         royaltySharePct: 20,
-        patentSource: isPatented ? (matchedPlatform ? 'creator_claimed' : 'external') : 'unpatented',
+        patentSource: isPatented ? 'creator_claimed' : 'unpatented',
       },
     });
   } catch (err) {
-    console.error('QA patent check error:', err);
+    console.error('Internal QA patent check error:', err);
     res.status(500).json({
-      error: getSafePublicError(err, 'Failed to run AI patent check for this research entry.'),
+      error: getSafePublicError(err, 'Failed to run internal Akrmna patent check for this research entry.'),
     });
   }
 });

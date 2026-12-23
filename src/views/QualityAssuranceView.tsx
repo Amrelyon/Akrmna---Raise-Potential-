@@ -15,6 +15,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  UserCheck,
   Wrench,
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
@@ -23,12 +24,19 @@ import { QaEntryFormModal } from '../components/qa/QaEntryFormModal';
 import { QaEntryDetailModal } from '../components/qa/QaEntryDetailModal';
 import {
   QA_CATEGORY_DESCRIPTIONS,
+  QA_CERTIFICATE_CATEGORIES,
+  QA_KARAM_CRITERIA_DEFS,
   aggregateEntryQaSummary,
+  calculateEntryCompleteness,
   calculateQaMetrics,
+  computeApplicationDashboardStats,
   computeDashboardMetrics,
 } from '../lib/qaCalculations';
 import type {
   QaCategory,
+  QaCertificateCategory,
+  QaCertificateDistinction,
+  QaKaramCriterionKey,
   QaResearchEntry,
   QaRole,
   QaTestingStatus,
@@ -39,6 +47,9 @@ type QaSubTab =
   | 'library'
   | 'implementation'
   | 'testing'
+  | 'applications'
+  | 'innovations'
+  | 'certificates'
   | 'search'
   | 'references'
   | 'admin';
@@ -61,16 +72,30 @@ export const QualityAssuranceView: React.FC = () => {
     qaEntries,
     qaProjects,
     qaSubjects,
+    qaSubjectApplications,
+    qaSubjectContacts,
     qaResults,
     qaTestimonies,
     qaRevisions,
     qaAuditLogs,
     qaPermissions,
     qaCompletions,
+    qaKaramConfig,
+    qaContributions,
+    qaInventions,
+    qaLicenses,
+    qaRoyaltyPayouts,
+    qaCertificates,
     qaFocusEntryId,
     setQaFocusEntryId,
     assignQaRoles,
     openProfileModal,
+    openQaCertificateModal,
+    updateQaKaramConfig,
+    authorizeQaLicenseAgreement,
+    issueQaCertificate,
+    configureQaExamSubjectReward,
+    reviewQaSubjectApplication,
   } = useAkrmna();
 
   const [subTab, setSubTab] = useState<QaSubTab>('dashboard');
@@ -81,7 +106,35 @@ export const QualityAssuranceView: React.FC = () => {
 
   // Library quick filter
   const [libCategory, setLibCategory] = useState<QaCategory | 'All'>('All');
-  const [libStatusFilter, setLibStatusFilter] = useState<'All' | 'Tested' | 'Untested' | 'PendingReview' | 'Recent'>('All');
+  const [libStatusFilter, setLibStatusFilter] = useState<
+    'All' | 'Incomplete' | 'Tested' | 'Untested' | 'PendingReview' | 'Recent'
+  >('All');
+
+  // Certificate Lookup & Reviewer issuance state
+  const [certLookupQuery, setCertLookupQuery] = useState('');
+  const [certFilterCategory, setCertFilterCategory] = useState<QaCertificateCategory | 'All'>('All');
+  const [issueCertStudentUid, setIssueCertStudentUid] = useState('');
+  const [issueCertCategory, setIssueCertCategory] = useState<QaCertificateCategory>('Materials Research Certificate');
+  const [issueCertDistinction, setIssueCertDistinction] = useState<QaCertificateDistinction>('Research Completion');
+  const [issueCertEntryId, setIssueCertEntryId] = useState('');
+  const [issueCertScore, setIssueCertScore] = useState(90);
+  const [issueCertPractical, setIssueCertPractical] = useState('Research Verification Completed');
+  const [issueCertDesc, setIssueCertDesc] = useState('');
+
+  // Admin Karam Rules state
+  const [ruleWeights, setRuleWeights] = useState<Record<QaKaramCriterionKey, number>>(qaKaramConfig.weights);
+  const [ruleMinKaram, setRuleMinKaram] = useState<number>(qaKaramConfig.minRewardKaram);
+  const [ruleMaxKaram, setRuleMaxKaram] = useState<number>(qaKaramConfig.maxRewardKaram);
+  const [ruleMinScore, setRuleMinScore] = useState<number>(qaKaramConfig.minWeightedScoreToApprove);
+  const [rulePracBonus, setRulePracBonus] = useState<number>(qaKaramConfig.practicalCompetencyBonusKaram);
+
+  useEffect(() => {
+    setRuleWeights(qaKaramConfig.weights);
+    setRuleMinKaram(qaKaramConfig.minRewardKaram);
+    setRuleMaxKaram(qaKaramConfig.maxRewardKaram);
+    setRuleMinScore(qaKaramConfig.minWeightedScoreToApprove);
+    setRulePracBonus(qaKaramConfig.practicalCompetencyBonusKaram);
+  }, [qaKaramConfig]);
 
   // Search Research (all 11 required filters)
   const [fCategory, setFCategory] = useState<QaCategory | ''>('');
@@ -99,6 +152,16 @@ export const QualityAssuranceView: React.FC = () => {
   // Role editor state (Admin)
   const [roleTargetUid, setRoleTargetUid] = useState<string>('');
   const [roleSelection, setRoleSelection] = useState<QaRole[]>(['Contributor', 'Tester']);
+
+  // Section 21 & 22: Applications Review & Admin Subject Reward Config state
+  const [appQueueRejectMap, setAppQueueRejectMap] = useState<Record<string, string>>({});
+  const [examConfigId, setExamConfigId] = useState<string>('');
+  const [examConfigOpen, setExamConfigOpen] = useState<boolean>(true);
+  const [examConfigRewardK, setExamConfigRewardK] = useState<number>(10);
+  const [examConfigPartialPct, setExamConfigPartialPct] = useState<number>(50);
+  const [examConfigWdPct, setExamConfigWdPct] = useState<number>(25);
+  const [examConfigTerms, setExamConfigTerms] = useState<string>('');
+  const [examConfigEthical, setExamConfigEthical] = useState<boolean>(true);
 
   useEffect(() => {
     if (qaFocusEntryId) {
@@ -130,6 +193,11 @@ export const QualityAssuranceView: React.FC = () => {
     [qaEntries, qaProjects, qaResults, qaSubjects, qaTestimonies]
   );
 
+  const appDashboardStats = useMemo(
+    () => computeApplicationDashboardStats({ applications: qaSubjectApplications, subjects: qaSubjects }),
+    [qaSubjectApplications, qaSubjects]
+  );
+
   const summaryByEntryId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof aggregateEntryQaSummary>>();
     for (const e of qaEntries) {
@@ -148,6 +216,9 @@ export const QualityAssuranceView: React.FC = () => {
       if (!isApproved && !isMineOrReviewer) return false;
 
       if (libCategory !== 'All' && e.category !== libCategory) return false;
+      if (libStatusFilter === 'Incomplete' && !calculateEntryCompleteness(e).isIncomplete) {
+        return false;
+      }
       const sum = summaryByEntryId.get(e.id);
       if (libStatusFilter === 'Tested' && (!sum || (sum.metrics.evaluatedCount === 0 && sum.metrics.registeredCount === 0))) {
         return false;
@@ -251,9 +322,30 @@ export const QualityAssuranceView: React.FC = () => {
   };
 
   const totalKaramFundedAcrossPlatform = useMemo(
-    () => Number(qaEntries.reduce((acc, e) => acc + (e.totalFundedKaram || 0), 0).toFixed(2)),
-    [qaEntries]
+    () =>
+      Number(
+        (
+          qaEntries.reduce((acc, e) => acc + (e.totalFundedKaram || 0), 0) +
+          qaContributions
+            .filter((c) => c.status === 'Approved')
+            .reduce((acc, c) => acc + (c.rewardKaram || 0), 0)
+        ).toFixed(2)
+      ),
+    [qaContributions, qaEntries]
   );
+
+  const pendingContribQueue = useMemo(
+    () =>
+      qaContributions.filter(
+        (c) => c.status === 'SubmittedForReview' || c.status === 'ChangesRequested'
+      ),
+    [qaContributions]
+  );
+
+  const canReviewOrAdmin =
+    isAdminUser ||
+    currentUserQaRoles.includes('Reviewer') ||
+    currentUserQaRoles.includes('Administrator');
 
   // If viewing dedicated 5-section Research Entry Page
   if (selectedEntry) {
@@ -326,9 +418,12 @@ export const QualityAssuranceView: React.FC = () => {
           { id: 'library' as const, label: `Knowledge Library (${visibleEntries.length})`, icon: BookOpen },
           { id: 'implementation' as const, label: 'Practical Implementation', icon: Wrench },
           { id: 'testing' as const, label: `QA Testing Records (${qaProjects.length})`, icon: ClipboardCheck },
+          { id: 'applications' as const, label: `Subject Applications (${qaSubjectApplications.length})`, icon: UserCheck },
+          { id: 'innovations' as const, label: `Akrmna Patents & 20% (${qaInventions.length})`, icon: ShieldCheck },
+          { id: 'certificates' as const, label: `Certificates (${qaCertificates.length})`, icon: Award },
           { id: 'search' as const, label: 'Search Research (11 Filters)', icon: Search },
           { id: 'references' as const, label: 'Source Number Registry', icon: Link2 },
-          { id: 'admin' as const, label: 'Workflow, Roles & Audit', icon: ShieldCheck },
+          { id: 'admin' as const, label: 'Workflow, Roles & Karam Rules', icon: ShieldCheck },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;
@@ -477,6 +572,86 @@ export const QualityAssuranceView: React.FC = () => {
               *Footnote: Cross-study ratios summarize evaluated counts strictly for high-level navigation; always evaluate individual methodologies and cohorts inside each Research Entry before drawing conclusions.
             </p>
           </section>
+
+          {/* SECTION 21 & 22: 7-METRIC TEST SUBJECT APPLICATION & PARTICIPATION REWARDS DASHBOARD */}
+          <section className="ak-surface rounded-2xl border border-[#C5A059]/60 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-cinzel text-base font-bold">
+                  Test Subject Application &amp; Participation Rewards Dashboard (7 Metrics)
+                </h2>
+                <p className="text-xs ak-text-muted">
+                  Tracks every subject application across all 4 categories with No Subject Exclusion. Test Subject Participation Karam is strictly independent of Researcher Karam rewards and positive outcomes.
+                </p>
+              </div>
+              <div className="text-xs font-mono-num text-[#B89246] font-bold">
+                Subject Karam Awarded: {appDashboardStats.totalAwardedKaram} K · Researcher Karam: {totalKaramFundedAcrossPlatform} K
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+              {[
+                { label: 'Total Applications', value: appDashboardStats.totalApplications },
+                { label: 'Pending Applications', value: appDashboardStats.pendingApplications },
+                { label: 'Approved Applications', value: appDashboardStats.approvedApplications },
+                { label: 'Rejected Applications', value: appDashboardStats.rejectedApplications },
+                { label: 'Withdrawn Applications', value: appDashboardStats.withdrawnApplications },
+                { label: 'Registered Test Subjects', value: appDashboardStats.registeredTestSubjects },
+                { label: 'Completed Tests', value: appDashboardStats.completedTests },
+              ].map((m) => (
+                <button
+                  key={m.label}
+                  type="button"
+                  onClick={() => setSubTab('applications')}
+                  className="p-3 rounded-xl border border-[var(--ak-border)] hover:border-[#C5A059] text-left space-y-1 cursor-pointer transition-colors"
+                >
+                  <div className="text-[11px] ak-text-muted">{m.label}</div>
+                  <div className="font-mono-num font-bold text-base text-[#B89246]">{m.value}</div>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* SECTION 20: COMBINED 9-STAGE STUDENT RESEARCH LIFECYCLE */}
+          <section className="ak-surface rounded-2xl border border-[var(--ak-border)] p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-cinzel text-base font-bold">
+                  Combined Student Research Process (9 Verified Stages)
+                </h2>
+                <p className="text-xs ak-text-muted">
+                  Safeguards prevent awarding Karam, certificates, patent status, or 20% payouts without verification, independent review, or formal licensing confirmation.
+                </p>
+              </div>
+              <div className="text-xs font-mono-num font-bold text-[#B89246]">
+                {qaContributions.filter((c) => c.status === 'Approved').length} Contrib Approved · {qaCertificates.filter((c) => c.status === 'Active').length} Active Certs · {qaLicenses.filter((l) => l.status === 'Active').length} Active Licenses
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-9 gap-2 text-xs">
+              {[
+                { step: '1. Learn', desc: 'Study verified guides & QA records', action: () => drillToLibrary('All', 'All') },
+                { step: '2. Research', desc: 'Contribute missing data & testing evidence', action: () => drillToLibrary('All', 'Incomplete') },
+                { step: '3. Verify', desc: 'Pass independent QA quality & safety audit', action: () => setSubTab('admin') },
+                { step: '4. Reward', desc: 'Earn Karam across 7 admin value criteria', action: () => setSubTab('admin') },
+                { step: '5. Certify', desc: 'Receive verifiable Akrmna credentials', action: () => setSubTab('certificates') },
+                { step: '6. Innovate', desc: 'Submit novel inventions with co-inventors', action: () => setSubTab('innovations') },
+                { step: '7. Protect', desc: 'Run internal Akrmna patent check & lock confidentiality', action: () => setSubTab('innovations') },
+                { step: '8. Commercialize', desc: 'Register 20% contractual commercial license', action: () => setSubTab('innovations') },
+                { step: '9. Earn', desc: 'Distribute 20% commercial Karam payouts', action: () => openProfileModal(currentUser.uid) },
+              ].map((st) => (
+                <button
+                  key={st.step}
+                  type="button"
+                  onClick={st.action}
+                  className="p-2.5 rounded-xl border border-[var(--ak-border)] hover:border-[#C5A059] text-left space-y-1 cursor-pointer transition-colors"
+                >
+                  <div className="font-bold text-[#B89246]">{st.step}</div>
+                  <div className="text-[11px] ak-text-muted leading-snug">{st.desc}</div>
+                </button>
+              ))}
+            </div>
+          </section>
         </div>
       )}
 
@@ -499,7 +674,7 @@ export const QualityAssuranceView: React.FC = () => {
               ))}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {(['All', 'Tested', 'Untested', 'PendingReview', 'Recent'] as const).map((st) => (
+              {(['All', 'Incomplete', 'Tested', 'Untested', 'PendingReview', 'Recent'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -508,7 +683,7 @@ export const QualityAssuranceView: React.FC = () => {
                     libStatusFilter === st ? 'border-[#C5A059] text-[#B89246] font-bold' : 'border-[var(--ak-border)]'
                   }`}
                 >
-                  {st === 'PendingReview' ? 'Pending Review' : st}
+                  {st === 'PendingReview' ? 'Pending Review' : st === 'Incomplete' ? 'Incomplete (Need Student Help)' : st}
                 </button>
               ))}
             </div>
@@ -517,6 +692,7 @@ export const QualityAssuranceView: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {visibleEntries.map((entry) => {
               const sum = summaryByEntryId.get(entry.id);
+              const comp = calculateEntryCompleteness(entry);
               return (
                 <article
                   key={entry.id}
@@ -541,6 +717,16 @@ export const QualityAssuranceView: React.FC = () => {
                   </div>
                   <h3 className="font-cinzel text-sm font-bold leading-snug">{entry.name}</h3>
                   <p className="text-xs ak-text-muted line-clamp-2">{entry.usageSummary}</p>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-mono-num">
+                      Completeness: <strong>{comp.filledCount}/{comp.totalCount} ({comp.completenessPct}%)</strong>
+                    </span>
+                    {comp.isIncomplete && (
+                      <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                        {comp.missingFieldLabels.length} Missing · Open to Contribute
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] border-t border-[var(--ak-border)]">
                     <div>
                       <span className="ak-text-muted">Success Rate: </span>
@@ -684,6 +870,397 @@ export const QualityAssuranceView: React.FC = () => {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* TAB: TEST SUBJECT APPLICATIONS & PARTICIPATION KARAM REWARDS (SECTIONS 21 & 22) */}
+      {subTab === 'applications' && (
+        <div className="space-y-4 text-xs">
+          <div className="ak-surface rounded-2xl border border-[#C5A059]/60 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-cinzel text-base font-bold flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-[#B89246]" />
+                <span>Test Subject Application Portal &amp; Participation Karam Rewards</span>
+              </h2>
+              <div className="font-mono-num font-bold text-[#B89246]">
+                {appDashboardStats.totalApplications} Total · {appDashboardStats.pendingApplications} Pending · {appDashboardStats.totalAwardedKaram} K Subject Rewards
+              </div>
+            </div>
+            <p className="ak-text-muted">
+              Apply to participate in testing across Materials, Engineering, Programming, or Healthcare. Participation rewards depend solely on verified participation and pre-agreed rules — never on test success or favorable testimonies.
+            </p>
+          </div>
+
+          {/* Open Research Studies Accepting Test Subject Applications */}
+          <div className="ak-surface rounded-2xl border border-[var(--ak-border)] p-4 space-y-3">
+            <h3 className="font-cinzel text-sm font-bold">
+              Open Studies Accepting Test Subjects ({qaProjects.filter((p) => p.applicationsOpen !== false && !p.preRegistrationLocked).length})
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {qaProjects
+                .filter((p) => p.applicationsOpen !== false && !p.preRegistrationLocked)
+                .map((proj) => (
+                  <div
+                    key={proj.id}
+                    className="p-3.5 rounded-xl border border-[var(--ak-border)] hover:border-[#C5A059] space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-mono-num text-[11px] font-bold text-[#B89246]">
+                          {proj.entrySourceNumber} · {proj.category}
+                        </div>
+                        <div className="font-bold text-sm">{proj.title}</div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg ak-gold-container font-mono-num font-bold">
+                        {proj.subjectRewardKaram ?? 0} K Reward
+                      </span>
+                    </div>
+                    <p className="ak-text-muted">{proj.eligibilityCriteria}</p>
+                    <div className="text-[11px] ak-text-muted">
+                      Partial Participation: <strong>{proj.partialRewardPct ?? 50}%</strong> · Withdrawal Terms: <strong>{proj.withdrawalRewardPct ?? 0}%</strong>
+                      {proj.category === 'Healthcare' && (
+                        <span> · Ethics Review: <strong>{proj.rewardEthicallyReviewed ? 'Verified' : 'Pending'}</strong></span>
+                      )}
+                    </div>
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEntry(proj.entryId)}
+                        className="px-3 py-1.5 rounded-lg ak-gold-container font-semibold cursor-pointer"
+                      >
+                        Apply as Test Subject →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+
+          {/* Reviewer & Tester Pending Applications Queue */}
+          {(canReviewOrAdmin || qaProjects.some((p) => p.testerUid === currentUser.uid)) && (
+            <div className="ak-surface rounded-2xl border border-[#C5A059]/60 p-4 space-y-2.5">
+              <h3 className="font-cinzel text-sm font-bold">
+                Pending Application Review Queue ({qaSubjectApplications.filter((a) => a.status === 'Pending').length})
+              </h3>
+              {qaSubjectApplications.filter((a) => a.status === 'Pending').length === 0 ? (
+                <p className="ak-text-muted italic">No pending test subject applications awaiting review.</p>
+              ) : (
+                qaSubjectApplications
+                  .filter((a) => a.status === 'Pending')
+                  .map((app) => {
+                    const pContact = qaSubjectContacts.find((c) => c.applicationId === app.id);
+                    return (
+                      <div key={app.id} className="p-3 rounded-xl border border-[var(--ak-border)] space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-mono-num font-bold text-[#B89246] mr-2">{app.applicationCode}</span>
+                            <strong>{app.entrySourceNumber} · {app.projectTitle}</strong> · Applicant: {app.applicantUin}
+                          </div>
+                          <span className="font-mono-num font-semibold text-[#B89246]">
+                            {app.agreedRewardKaram} K Agreed
+                          </span>
+                        </div>
+                        {pContact && (
+                          <div className="p-2 rounded-lg border border-amber-500/40 bg-amber-500/5 text-[11px]">
+                            <strong>Vault Contact:</strong> {pContact.fullName} · {pContact.contactChannel}
+                            {pContact.eligibilityInfo ? ` · Eligibility: ${pContact.eligibilityInfo}` : ''}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => reviewQaSubjectApplication({ applicationId: app.id, decision: 'Approved' })}
+                            className="px-3 py-1.5 rounded-lg ak-gold-container font-semibold cursor-pointer"
+                          >
+                            Approve &amp; Assign Coded ID
+                          </button>
+                          <input
+                            type="text"
+                            value={appQueueRejectMap[app.id] || ''}
+                            onChange={(e) => setAppQueueRejectMap((prev) => ({ ...prev, [app.id]: e.target.value }))}
+                            placeholder="Documented rejection reason..."
+                            className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              reviewQaSubjectApplication({
+                                applicationId: app.id,
+                                decision: 'Rejected',
+                                rejectionReason: appQueueRejectMap[app.id],
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-lg border border-rose-500/60 text-rose-600 dark:text-rose-400 font-semibold cursor-pointer"
+                          >
+                            Reject w/ Reason
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEntry(app.entryId)}
+                            className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] cursor-pointer"
+                          >
+                            Open Entry
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+          )}
+
+          {/* Complete No-Exclusion Applications Log */}
+          <div className="ak-surface rounded-2xl border border-[var(--ak-border)] p-4 space-y-2.5">
+            <h3 className="font-cinzel text-sm font-bold">
+              All Documented Applications Across Categories ({qaSubjectApplications.length})
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr className="border-b border-[var(--ak-border)] ak-text-muted">
+                    <th className="py-2 pr-3">App Code</th>
+                    <th className="py-2 pr-3">Category / Entry</th>
+                    <th className="py-2 pr-3">Applicant ID</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 pr-3">Subject ID</th>
+                    <th className="py-2 pr-3">Agreed → Awarded</th>
+                    <th className="py-2">Outcome / Rejection Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {qaSubjectApplications.map((a) => (
+                    <tr
+                      key={a.id}
+                      onClick={() => handleOpenEntry(a.entryId)}
+                      className="border-b border-[var(--ak-border)]/50 hover:bg-[#C5A059]/5 cursor-pointer"
+                    >
+                      <td className="py-2 pr-3 font-mono-num font-bold text-[#B89246]">{a.applicationCode}</td>
+                      <td className="py-2 pr-3">
+                        <span className="font-semibold">{a.category}</span> · {a.entrySourceNumber}
+                      </td>
+                      <td className="py-2 pr-3 font-mono-num">{a.applicantUin}</td>
+                      <td className="py-2 pr-3 font-semibold">{a.status}</td>
+                      <td className="py-2 pr-3 font-mono-num">{a.assignedSubjectCode || '—'}</td>
+                      <td className="py-2 pr-3 font-mono-num">
+                        {a.agreedRewardKaram} K → <strong>{a.awardedKaram} K</strong>
+                      </td>
+                      <td className="py-2 ak-text-muted">
+                        {a.rejectionReason || a.withdrawalReason || a.outcomeRecorded || 'Consented'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: INTERNAL AKRMNA PATENTS, INNOVATIONS & 20% COMMERCIAL LICENSING */}
+      {subTab === 'innovations' && (
+        <div className="space-y-4 text-xs">
+          <div className="ak-surface rounded-2xl border border-[#C5A059]/60 p-4 space-y-1.5">
+            <h2 className="font-cinzel text-base font-bold">
+              Internal Akrmna Patent Registry, Innovation Protection &amp; 20% Commercial Policy
+            </h2>
+            <p className="ak-text-muted">
+              All patent checks run strictly internally inside Akrmna — no external registries are queried or linked. Confidential pre-publication records remain visible strictly to co-inventors and authorized QA Reviewers until formal disclosure.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {qaInventions.map((inv) => (
+              <div
+                key={inv.id}
+                className="ak-surface rounded-2xl border border-[var(--ak-border)] hover:border-[#C5A059] p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="font-mono-num text-[11px] font-bold text-[#B89246]">
+                      {inv.entrySourceNumber} · {inv.category}
+                    </div>
+                    <h3 className="font-cinzel text-sm font-bold">{inv.title}</h3>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {inv.isConfidential && (
+                      <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-semibold inline-flex items-center gap-1">
+                        <Lock className="w-3 h-3" /> Confidential
+                      </span>
+                    )}
+                    <span className="px-2.5 py-1 rounded-lg ak-gold-container font-bold text-[11px]">
+                      {inv.patentStatus}
+                    </span>
+                  </div>
+                </div>
+                <p className="ak-text-muted">{inv.technicalSummary}</p>
+                <div className="text-[11px]">
+                  <strong>Co-Inventors:</strong> {inv.coInventors.map((c) => `${c.name} (${c.sharePct}%)`).join(', ')}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--ak-border)]">
+                  <span className="text-[#B89246] font-semibold inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Internal Akrmna Registry
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEntry(inv.entryId)}
+                    className="px-3 py-1 rounded-lg ak-gold-container font-semibold cursor-pointer"
+                  >
+                    Open Entry &amp; Licensing Controls
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Commercial Licenses & Royalty Transparency Table */}
+          <div className="ak-surface rounded-2xl border border-[var(--ak-border)] p-4 space-y-3">
+            <h3 className="font-cinzel text-sm font-bold">
+              Active 20% Commercial License Agreements ({qaLicenses.length}) &amp; Payouts ({qaRoyaltyPayouts.length})
+            </h3>
+            {qaLicenses.length === 0 ? (
+              <p className="ak-text-muted italic">No commercial license agreements recorded yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {qaLicenses.map((lic) => (
+                  <div key={lic.id} className="p-3 rounded-xl border border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div>
+                        <span className="font-mono-num font-bold text-[#B89246] mr-2">{lic.agreementRef}</span>
+                        <strong>{lic.inventionTitle}</strong> · Licensee: {lic.licenseeName} ({lic.licenseeUin})
+                      </div>
+                      <div className="text-[11px] ak-text-muted">
+                        Eligible Revenue Scope: {lic.eligibleRevenueDefinition} · Status: <strong>{lic.status}</strong>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 font-mono-num">
+                      <div className="text-right">
+                        <div className="font-bold text-emerald-600 dark:text-emerald-400">
+                          {lic.totalInventor20PctKaram} K (20%)
+                        </div>
+                        <div className="text-[11px] ak-text-muted">
+                          of {lic.totalEligibleRevenueKaram} K eligible rev
+                        </div>
+                      </div>
+                      {lic.status === 'PendingAuthorization' && canReviewOrAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => authorizeQaLicenseAgreement(lic.id, 'Active')}
+                          className="px-2.5 py-1 rounded-lg ak-gold-container font-semibold cursor-pointer"
+                        >
+                          Authorize Active
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEntry(lic.entryId)}
+                        className="px-2.5 py-1 rounded-lg border border-[#C5A059] font-semibold cursor-pointer"
+                      >
+                        Pay / Inspect
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: STUDENT CERTIFICATIONS & CREDENTIAL VERIFICATION */}
+      {subTab === 'certificates' && (
+        <div className="space-y-4 text-xs">
+          {/* Verification Search Bar */}
+          <div className="ak-surface rounded-2xl border border-[#C5A059]/60 p-4 space-y-3">
+            <h2 className="font-cinzel text-base font-bold">
+              Akrmna Student Certification Registry &amp; Verification Lookup
+            </h2>
+            <p className="ak-text-muted">
+              Verify any student certificate by Certificate Number (e.g. <span className="font-mono-num font-bold">AKR-CERT-2026-MAT-101</span>). Certificates clearly distinguish Research Completion from evaluated Practical Competency.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={certLookupQuery}
+                onChange={(e) => setCertLookupQuery(e.target.value)}
+                placeholder="Enter Certificate Number (AKR-CERT-...)"
+                className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-[var(--ak-border)] bg-transparent font-mono-num"
+              />
+              <button
+                type="button"
+                disabled={!certLookupQuery.trim()}
+                onClick={() => openQaCertificateModal(certLookupQuery.trim())}
+                className="px-4 py-2 rounded-xl ak-gold-container font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Verify Certificate Number
+              </button>
+            </div>
+          </div>
+
+          {/* 6 Certificate Categories + Disclaimers */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {QA_CERTIFICATE_CATEGORIES.map((meta) => (
+              <button
+                key={meta.category}
+                type="button"
+                onClick={() =>
+                  setCertFilterCategory((prev) => (prev === meta.category ? 'All' : meta.category))
+                }
+                className={`p-3.5 rounded-2xl border text-left space-y-1 cursor-pointer transition-colors ${
+                  certFilterCategory === meta.category
+                    ? 'ak-gold-container border-[#C5A059]'
+                    : 'ak-surface border-[var(--ak-border)] hover:border-[#C5A059]/70'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-cinzel font-bold">{meta.category}</span>
+                  <span className="text-[11px] font-semibold text-[#B89246]">{meta.distinctionType}</span>
+                </div>
+                <p className="text-[11px] ak-text-muted">{meta.requirementSummary}</p>
+              </button>
+            ))}
+          </div>
+
+          {/* Issued Certificates Gallery */}
+          <div className="ak-surface rounded-2xl border border-[var(--ak-border)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-cinzel text-sm font-bold">
+                Issued Certificates ({qaCertificates.filter((c) => certFilterCategory === 'All' || c.certificateCategory === certFilterCategory).length})
+              </h3>
+              {certFilterCategory !== 'All' && (
+                <button
+                  type="button"
+                  onClick={() => setCertFilterCategory('All')}
+                  className="text-[11px] text-[#B89246] hover:underline cursor-pointer"
+                >
+                  Show All Categories
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {qaCertificates
+                .filter((c) => certFilterCategory === 'All' || c.certificateCategory === certFilterCategory)
+                .map((cert) => (
+                  <button
+                    key={cert.id}
+                    type="button"
+                    onClick={() => openQaCertificateModal(cert.certificateNumber)}
+                    className="p-3.5 rounded-xl border border-[var(--ak-border)] hover:border-[#C5A059] text-left space-y-1.5 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-mono-num font-bold text-[#B89246]">{cert.certificateNumber}</span>
+                      <span className="font-semibold">
+                        {cert.status} · QA {cert.qaScore}%
+                      </span>
+                    </div>
+                    <div className="font-cinzel font-bold text-sm">{cert.certificateCategory}</div>
+                    <div className="text-[11px]">
+                      <strong>{cert.studentName}</strong> ({cert.studentUin}) · {cert.sourceNumber} ({cert.entryName})
+                    </div>
+                    <div className="text-[11px] ak-text-muted">{cert.distinctionType} · {cert.certificationDate}</div>
+                  </button>
+                ))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -917,9 +1494,35 @@ export const QualityAssuranceView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 7: WORKFLOW, ROLES & IMMUTABLE AUDIT LOGS */}
+      {/* TAB 7: WORKFLOW, ROLES, KARAM RULES & IMMUTABLE AUDIT LOGS */}
       {subTab === 'admin' && (
         <div className="space-y-4 text-xs">
+          {/* Pending Student Research Contributions Queue */}
+          <div className="ak-surface rounded-2xl border border-[#C5A059]/60 p-4 space-y-2.5">
+            <h2 className="font-cinzel text-sm font-bold flex items-center gap-1.5">
+              <Award className="w-4 h-4 text-[#B89246]" />
+              <span>Pending Student Research Contributions Queue ({pendingContribQueue.length})</span>
+            </h2>
+            {pendingContribQueue.length === 0 ? (
+              <p className="ak-text-muted italic">No student contributions currently awaiting QA Karam evaluation.</p>
+            ) : (
+              pendingContribQueue.map((c) => (
+                <div
+                  key={c.id}
+                  onClick={() => handleOpenEntry(c.entryId)}
+                  className="p-3 rounded-xl border border-[var(--ak-border)] hover:border-[#C5A059] flex flex-wrap items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div>
+                    <span className="font-mono-num font-bold text-[#B89246] mr-2">{c.entrySourceNumber}</span>
+                    <span className="font-semibold">{c.title}</span>
+                    <span className="ml-2 ak-text-muted">by {c.contributorName} ({c.contributorUin}) · {c.contributionKind}</span>
+                  </div>
+                  <span className="font-semibold text-[#B89246]">Evaluate in Entry →</span>
+                </div>
+              ))
+            )}
+          </div>
+
           {/* Pending Review Queue */}
           <div className="ak-surface rounded-2xl border border-[var(--ak-border)] p-4 space-y-2.5">
             <h2 className="font-cinzel text-sm font-bold flex items-center gap-1.5">
@@ -947,6 +1550,328 @@ export const QualityAssuranceView: React.FC = () => {
                 ))
             )}
           </div>
+
+          {/* Administrator 7-Criterion Karam Evaluation Rules */}
+          {isAdminUser && (
+            <div className="ak-surface rounded-2xl border border-[#C5A059]/60 p-4 space-y-3">
+              <h3 className="font-cinzel text-sm font-bold flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-[#B89246]" />
+                <span>Administrator Karam Evaluation Rules (7 Weighted Criteria — Never Text Length)</span>
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {QA_KARAM_CRITERIA_DEFS.map((def) => (
+                  <label key={def.key} className="p-2.5 rounded-xl border border-[var(--ak-border)] space-y-1">
+                    <div className="font-semibold">{def.label} Weight (%)</div>
+                    <div className="text-[11px] ak-text-muted">{def.purpose}</div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={ruleWeights[def.key]}
+                      onChange={(e) =>
+                        setRuleWeights((prev) => ({ ...prev, [def.key]: Number(e.target.value) }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <label className="space-y-1">
+                  <span className="text-[11px] ak-text-muted">Min Reward (Karam)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={ruleMinKaram}
+                    onChange={(e) => setRuleMinKaram(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] ak-text-muted">Max Cap (Karam)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={ruleMaxKaram}
+                    onChange={(e) => setRuleMaxKaram(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] ak-text-muted">Min Weighted Score (0–10)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    step={0.5}
+                    value={ruleMinScore}
+                    onChange={(e) => setRuleMinScore(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[11px] ak-text-muted">Practical Competency Bonus (K)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={rulePracBonus}
+                    onChange={(e) => setRulePracBonus(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  updateQaKaramConfig({
+                    weights: ruleWeights,
+                    minRewardKaram: ruleMinKaram,
+                    maxRewardKaram: ruleMaxKaram,
+                    minWeightedScoreToApprove: ruleMinScore,
+                    practicalCompetencyBonusKaram: rulePracBonus,
+                  })
+                }
+                className="px-4 py-1.5 rounded-lg ak-gold-container font-semibold cursor-pointer"
+              >
+                Save Karam Evaluation Rules
+              </button>
+            </div>
+          )}
+
+          {/* Administrator Per-Examination Test Subject Karam Configuration */}
+          {(isAdminUser || currentUserQaRoles.includes('Administrator')) && qaProjects.length > 0 && (
+            <div className="ak-surface rounded-2xl border border-[#C5A059]/60 p-4 space-y-3">
+              <h3 className="font-cinzel text-sm font-bold flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-[#B89246]" />
+                <span>Administrator Test Subject Karam Reward Config (Per Examination)</span>
+              </h3>
+              {(() => {
+                const chosenExam = qaProjects.find((p) => p.id === examConfigId) || qaProjects[0];
+                return (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <label className="space-y-1">
+                        <span className="text-[11px] ak-text-muted">Select Examination</span>
+                        <select
+                          value={chosenExam.id}
+                          onChange={(e) => {
+                            const next = qaProjects.find((p) => p.id === e.target.value);
+                            setExamConfigId(e.target.value);
+                            if (next) {
+                              setExamConfigOpen(next.applicationsOpen !== false);
+                              setExamConfigRewardK(next.subjectRewardKaram ?? 10);
+                              setExamConfigPartialPct(next.partialRewardPct ?? 50);
+                              setExamConfigWdPct(next.withdrawalRewardPct ?? 25);
+                              setExamConfigTerms(next.rewardTermsSummary || '');
+                              setExamConfigEthical(Boolean(next.rewardEthicallyReviewed));
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] ak-surface"
+                        >
+                          {qaProjects.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.entrySourceNumber} · {p.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] ak-text-muted">Full Participation Reward (K)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000}
+                          value={examConfigRewardK}
+                          onChange={(e) => setExamConfigRewardK(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] ak-text-muted">Partial Participation (%)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={examConfigPartialPct}
+                          onChange={(e) => setExamConfigPartialPct(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[11px] ak-text-muted">Withdrawal Terms (%)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={examConfigWdPct}
+                          onChange={(e) => setExamConfigWdPct(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                        />
+                      </label>
+                    </div>
+                    <input
+                      type="text"
+                      value={examConfigTerms}
+                      onChange={(e) => setExamConfigTerms(e.target.value)}
+                      placeholder="Examination subject reward terms & participation expectations..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-4 text-[11px]">
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={examConfigOpen}
+                            onChange={(e) => setExamConfigOpen(e.target.checked)}
+                            className="accent-[#C5A059]"
+                          />
+                          <span>Applications Open</span>
+                        </label>
+                        {chosenExam.category === 'Healthcare' && (
+                          <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={examConfigEthical}
+                              onChange={(e) => setExamConfigEthical(e.target.checked)}
+                              className="accent-[#C5A059]"
+                            />
+                            <span>Healthcare Ethical Review Passed (No Undue Risk Influence)</span>
+                          </label>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          configureQaExamSubjectReward({
+                            projectId: chosenExam.id,
+                            applicationsOpen: examConfigOpen,
+                            subjectRewardKaram: examConfigRewardK,
+                            partialRewardPct: examConfigPartialPct,
+                            withdrawalRewardPct: examConfigWdPct,
+                            rewardTermsSummary: examConfigTerms,
+                            rewardEthicallyReviewed: examConfigEthical,
+                          })
+                        }
+                        className="px-4 py-1.5 rounded-lg ak-gold-container font-semibold cursor-pointer"
+                      >
+                        Save Examination Subject Reward
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Reviewer / Admin Manual Verified Certificate Issuance */}
+          {canReviewOrAdmin && (
+            <div className="ak-surface rounded-2xl border border-[var(--ak-border)] p-4 space-y-3">
+              <h3 className="font-cinzel text-sm font-bold flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-[#B89246]" />
+                <span>Issue Verified Student Certificate (All 6 Categories)</span>
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={issueCertStudentUid}
+                  onChange={(e) => setIssueCertStudentUid(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] ak-surface"
+                >
+                  <option value="">Select Verified Student...</option>
+                  {users
+                    .filter((u) => !u.isBlocked && u.uid !== 'guest')
+                    .map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} ({u.uin})
+                      </option>
+                    ))}
+                </select>
+                <select
+                  value={issueCertCategory}
+                  onChange={(e) => setIssueCertCategory(e.target.value as QaCertificateCategory)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] ak-surface"
+                >
+                  {QA_CERTIFICATE_CATEGORIES.map((meta) => (
+                    <option key={meta.category} value={meta.category}>
+                      {meta.category}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={issueCertDistinction}
+                  onChange={(e) => setIssueCertDistinction(e.target.value as QaCertificateDistinction)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] ak-surface"
+                >
+                  <option value="Research Completion">Research Completion</option>
+                  <option value="Practical Competency">Practical Competency</option>
+                  <option value="Original Innovation">Original Innovation</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={issueCertEntryId}
+                  onChange={(e) => setIssueCertEntryId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] ak-surface"
+                >
+                  <option value="">Select Verified Research Entry...</option>
+                  {qaEntries
+                    .filter((e) => e.workflowStatus === 'Approved')
+                    .map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.sourceNumber} · {e.name}
+                      </option>
+                    ))}
+                </select>
+                <input
+                  type="number"
+                  min={50}
+                  max={100}
+                  value={issueCertScore}
+                  onChange={(e) => setIssueCertScore(Number(e.target.value))}
+                  placeholder="QA Score (%)"
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent font-mono-num"
+                />
+                <input
+                  type="text"
+                  value={issueCertPractical}
+                  onChange={(e) => setIssueCertPractical(e.target.value)}
+                  placeholder="Practical Exam Result (optional)"
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={issueCertDesc}
+                  onChange={(e) => setIssueCertDesc(e.target.value)}
+                  placeholder="Verified contribution or practical achievement description..."
+                  className="flex-1 min-w-[240px] px-2.5 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent"
+                />
+                <button
+                  type="button"
+                  disabled={!issueCertStudentUid || !issueCertEntryId}
+                  onClick={async () => {
+                    const created = await issueQaCertificate({
+                      studentUid: issueCertStudentUid,
+                      certificateCategory: issueCertCategory,
+                      distinctionType: issueCertDistinction,
+                      entryId: issueCertEntryId,
+                      contributionDescription:
+                        issueCertDesc || 'Verified student research contribution & QA evaluation.',
+                      qaScore: issueCertScore,
+                      practicalExamResult: issueCertPractical,
+                    });
+                    if (created) {
+                      setIssueCertDesc('');
+                      openQaCertificateModal(created.certificateNumber);
+                    }
+                  }}
+                  className="px-4 py-1.5 rounded-lg ak-gold-container font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Issue &amp; Preview Certificate
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Administrator Role Assignment */}
           {isAdminUser && (

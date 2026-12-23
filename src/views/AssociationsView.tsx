@@ -93,6 +93,9 @@ export const AssociationsView: React.FC = () => {
     associations,
     setAssociations,
     physicalProducts,
+    qaEntries,
+    qaInventions,
+    marketplaceListings,
     payKaram,
     addOrUpdateMapPin,
     submitReport,
@@ -106,6 +109,13 @@ export const AssociationsView: React.FC = () => {
   const [showCreateAssoc, setShowCreateAssoc] = useState(false);
   const [newAssocName, setNewAssocName] = useState('');
   const [newAssocCat, setNewAssocCat] = useState<Association['entityCategory']>('Work');
+  const [travelPhone, setTravelPhone] = useState('');
+  const [travelEmail, setTravelEmail] = useState('');
+  const [travelAddress, setTravelAddress] = useState('');
+  const [travelWebsite, setTravelWebsite] = useState('');
+  const [travelServices, setTravelServices] = useState('');
+  const [travelRegions, setTravelRegions] = useState('');
+  const [travelLicenseRef, setTravelLicenseRef] = useState('');
 
   // Create Project / Function / Multi-Step Guide / Investment / Expense states
   const [showNewProj, setShowNewProj] = useState(false);
@@ -195,6 +205,19 @@ export const AssociationsView: React.FC = () => {
       bin: binCode,
       name: newAssocName.trim(),
       entityCategory: newAssocCat,
+      ...(newAssocCat === 'Travel Agency'
+        ? {
+            travelAgencyInfo: {
+              contactPhone: travelPhone.trim(),
+              contactEmail: travelEmail.trim() || currentUser.email || '',
+              officeAddress: travelAddress.trim() || `${currentUser.district}, ${currentUser.city}, ${currentUser.country}`,
+              websiteOrLink: travelWebsite.trim() || undefined,
+              servicesOffered: travelServices.trim() || 'Flight booking, hotels, visas, ground transfers & itinerary planning',
+              operatingRegions: travelRegions.trim() || `${currentUser.country} & International`,
+              licenseRef: travelLicenseRef.trim() || undefined,
+            },
+          }
+        : {}),
       country: currentUser.country,
       city: currentUser.city,
       district: currentUser.district,
@@ -264,6 +287,13 @@ export const AssociationsView: React.FC = () => {
       linkedEntityId: id,
     });
     setNewAssocName('');
+    setTravelPhone('');
+    setTravelEmail('');
+    setTravelAddress('');
+    setTravelWebsite('');
+    setTravelServices('');
+    setTravelRegions('');
+    setTravelLicenseRef('');
     setShowCreateAssoc(false);
     showToast(`Created Association "${created.name}" (${binCode}) & pinned as Entity on Front Map.`, 'success');
   };
@@ -362,17 +392,52 @@ export const AssociationsView: React.FC = () => {
     if (!selected) return;
     setDistCheckingPatent(true);
     try {
-      const platformPatents = physicalProducts
-        .filter((p) => p.patentInfo)
-        .map((p) => ({
-          title: p.title,
-          description: p.description,
-          patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
-          patentOwnerUid: p.patentInfo?.patentOwnerUid || p.engineerUid,
-          patentOwnerUin: p.patentInfo?.patentOwnerUin || p.engineerUin,
-          patentNumberOrRef: p.patentInfo?.patentNumberOrRef || p.id,
-          isPatented: Boolean(p.patentInfo?.isPatented),
-        }));
+      const platformPatents = [
+        ...physicalProducts
+          .filter((p) => p.patentInfo?.isPatented)
+          .map((p) => ({
+            title: p.title,
+            description: p.description,
+            patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
+            patentOwnerUid: p.patentInfo?.patentOwnerUid || p.engineerUid,
+            patentOwnerUin: p.patentInfo?.patentOwnerUin || p.engineerUin,
+            patentNumberOrRef: p.patentInfo?.patentNumberOrRef || p.id,
+            isPatented: true,
+          })),
+        ...qaEntries
+          .filter((q) => q.patentInfo?.isPatented)
+          .map((q) => ({
+            title: q.name,
+            description: q.usageSummary,
+            patentOwnerName: q.patentInfo?.patentOwnerName || q.authorName,
+            patentOwnerUid: q.patentInfo?.patentOwnerUid || q.authorUid,
+            patentOwnerUin: q.patentInfo?.patentOwnerUin || q.authorUin,
+            patentNumberOrRef: q.patentInfo?.patentNumberOrRef || q.sourceNumber,
+            isPatented: true,
+          })),
+        ...qaInventions
+          .filter((inv) => !inv.isConfidential)
+          .map((inv) => ({
+            title: inv.title,
+            description: inv.technicalSummary,
+            patentOwnerName: inv.inventorName,
+            patentOwnerUid: inv.inventorUid,
+            patentOwnerUin: inv.inventorUin,
+            patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+            isPatented: true,
+          })),
+        ...marketplaceListings
+          .filter((l) => l.patentInfo?.isPatented)
+          .map((l) => ({
+            title: l.title,
+            description: l.description,
+            patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
+            patentOwnerUid: l.patentInfo?.patentOwnerUid || l.ownerUid,
+            patentOwnerUin: l.patentInfo?.patentOwnerUin || l.ownerUin,
+            patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
+            isPatented: true,
+          })),
+      ];
       const res = await authFetch('/api/marketplace/patent-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -923,8 +988,63 @@ export const AssociationsView: React.FC = () => {
               <option value="Govern">Govern</option>
               <option value="Educate">Educate</option>
               <option value="Social">Social</option>
+              <option value="Travel Agency">Travel Agency</option>
             </select>
           </div>
+          {newAssocCat === 'Travel Agency' && (
+            <div className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-[#C5A059]/40">
+              <input
+                type="text"
+                required
+                value={travelPhone}
+                onChange={(e) => setTravelPhone(e.target.value)}
+                placeholder="Agency Contact Phone *"
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
+              />
+              <input
+                type="email"
+                value={travelEmail}
+                onChange={(e) => setTravelEmail(e.target.value)}
+                placeholder="Agency Contact Email"
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
+              />
+              <input
+                type="text"
+                value={travelAddress}
+                onChange={(e) => setTravelAddress(e.target.value)}
+                placeholder="Office Address"
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
+              />
+              <input
+                type="text"
+                value={travelRegions}
+                onChange={(e) => setTravelRegions(e.target.value)}
+                placeholder="Operating Regions (e.g. MENA, Europe, Global)"
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
+              />
+              <input
+                type="text"
+                value={travelWebsite}
+                onChange={(e) => setTravelWebsite(e.target.value)}
+                placeholder="Website or Social Link (optional)"
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
+              />
+              <input
+                type="text"
+                value={travelLicenseRef}
+                onChange={(e) => setTravelLicenseRef(e.target.value)}
+                placeholder="License / Registration Ref (optional)"
+                className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
+              />
+              <input
+                type="text"
+                value={travelServices}
+                onChange={(e) => setTravelServices(e.target.value)}
+                placeholder="Services Offered (flights, hotels, visas, tours, transfers...)"
+                className="sm:col-span-2 lg:col-span-3 px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
+              />
+            </div>
+          )}
           <button type="submit" className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">
             Launch & Pin Entity
           </button>

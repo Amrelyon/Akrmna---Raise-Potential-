@@ -56,6 +56,7 @@
         "notifications": { "type": "array", "maxLength": 100 },
         "masteryHours": { "type": "object" },
         "leadershipHours": { "type": "object" },
+        "mutedChatUids": { "type": "array", "maxLength": 200 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "uin", "email", "balanceKaram"]
@@ -129,7 +130,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "claimantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "sourceType": { "type": "string", "enum": ["recognition", "ledger_transfer", "p2p_release", "p2p_refund", "engineering_release", "forces_reward", "printed_karam_redeem"] },
+        "sourceType": { "type": "string", "enum": ["recognition", "ledger_transfer", "p2p_release", "p2p_refund", "engineering_release", "forces_reward", "printed_karam_redeem", "qa_contribution_reward", "qa_subject_reward"] },
         "sourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "amountKaram": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -233,6 +234,145 @@
         "consentGiven": { "type": "boolean" }
       },
       "required": ["id", "subjectId", "subjectCode", "projectId", "testerUid", "consentGiven"]
+    },
+    "QaResearchContribution": {
+      "title": "QaResearchContribution",
+      "description": "Individual student research contribution linked to an entry, evaluated by QA reviewers on 7 value-based criteria to earn spendable Karam.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "entryId": { "type": "string", "maxLength": 128 },
+        "entrySourceNumber": { "type": "string", "maxLength": 64 },
+        "contributorUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["SubmittedForReview", "ChangesRequested", "Approved", "Rejected"] },
+        "rewardKaram": { "type": "number" },
+        "rewardClaimed": { "type": "boolean" }
+      },
+      "required": ["id", "entryId", "contributorUid", "status", "rewardKaram", "rewardClaimed"]
+    },
+    "QaInventionRecord": {
+      "title": "QaInventionRecord",
+      "description": "Student/researcher invention submission with internal Akrmna patent check results, co-inventor ownership splits, optional pre-publication confidentiality, and formal verification status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "entryId": { "type": "string", "maxLength": 128 },
+        "inventorUid": { "type": "string", "maxLength": 128 },
+        "isConfidential": { "type": "boolean" },
+        "patentStatus": { "type": "string", "enum": ["Existing Invention", "Potentially Original", "Requires Examination", "Patent Application Submitted", "Patent Granted"] },
+        "independentVerified": { "type": "boolean" }
+      },
+      "required": ["id", "entryId", "inventorUid", "isConfidential", "patentStatus", "independentVerified"]
+    },
+    "QaLicenseAgreement": {
+      "title": "QaLicenseAgreement",
+      "description": "Commercial licensing contract defining eligible revenue and Akrmna's contractual 20% inventor innovation royalty policy.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "inventionId": { "type": "string", "maxLength": 128 },
+        "entryId": { "type": "string", "maxLength": 128 },
+        "royaltyRatePct": { "type": "number" },
+        "status": { "type": "string", "enum": ["PendingAuthorization", "Active", "Suspended", "Terminated"] }
+      },
+      "required": ["id", "inventionId", "entryId", "royaltyRatePct", "status"]
+    },
+    "QaRoyaltyPayout": {
+      "title": "QaRoyaltyPayout",
+      "description": "Append-only commercial revenue and 20% co-inventor Karam royalty payout log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "licenseId": { "type": "string", "maxLength": 128 },
+        "inventionId": { "type": "string", "maxLength": 128 },
+        "payerUid": { "type": "string", "maxLength": 128 },
+        "royaltySharePct": { "type": "number" },
+        "totalInventor20PctKaram": { "type": "number" }
+      },
+      "required": ["id", "licenseId", "inventionId", "payerUid", "royaltySharePct", "totalInventor20PctKaram"]
+    },
+    "QaCertificate": {
+      "title": "QaCertificate",
+      "description": "Verified Akrmna research completion, practical competency, or innovation certificate with public verification URL and disclaimers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "certificateNumber": { "type": "string", "maxLength": 80 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "certificateCategory": { "type": "string", "enum": ["Materials Research Certificate", "Engineering Research Certificate", "Programming Research Certificate", "Healthcare Research Certificate", "Practical Implementation Certificate", "Research Innovation Certificate"] },
+        "status": { "type": "string", "enum": ["Active", "Revoked", "PendingVerification"] }
+      },
+      "required": ["id", "certificateNumber", "studentUid", "certificateCategory", "status"]
+    },
+    "QaSubjectApplication": {
+      "title": "QaSubjectApplication",
+      "description": "Coded test subject application record preserving full transparency (Pending, Approved, Rejected with reason, Withdrawn) and Admin-determined participation Karam reward without exposing applicant PII publicly.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationCode": { "type": "string", "maxLength": 64 },
+        "entryId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Rejected", "Withdrawn"] },
+        "consentAgreed": { "type": "boolean" },
+        "rejectionReason": { "type": "string", "maxLength": 600 },
+        "withdrawalReason": { "type": "string", "maxLength": 600 },
+        "agreedRewardKaram": { "type": "number" },
+        "awardedKaram": { "type": "number" },
+        "rewardClaimed": { "type": "boolean" }
+      },
+      "required": ["id", "applicationCode", "entryId", "projectId", "applicantUid", "status", "consentAgreed", "agreedRewardKaram", "awardedKaram", "rewardClaimed"]
+    },
+    "PrivateMessage": {
+      "title": "PrivateMessage",
+      "description": "Participant-only direct private message between two Akrmna members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "threadId": { "type": "string", "maxLength": 260 },
+        "participants": { "type": "array", "maxLength": 2 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "receiverUid": { "type": "string", "maxLength": 128 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "readByReceiver": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "threadId", "participants", "senderUid", "receiverUid", "text", "readByReceiver", "createdAt"]
+    },
+    "TravelRequest": {
+      "title": "TravelRequest",
+      "description": "Member travel request specifying destination, budget, period, requirements, approved agency metadata, and post-period Good/Bad recognition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "destination": { "type": "string", "maxLength": 200 },
+        "budgetKaram": { "type": "number" },
+        "periodStart": { "type": "string", "maxLength": 32 },
+        "periodEnd": { "type": "string", "maxLength": 32 },
+        "travelersCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Open", "Approved", "Completed", "Cancelled"] },
+        "recognitionSentiment": { "type": "string", "enum": ["good", "bad"] }
+      },
+      "required": ["id", "requesterUid", "destination", "budgetKaram", "periodStart", "periodEnd", "travelersCount", "status"]
+    },
+    "TravelOffer": {
+      "title": "TravelOffer",
+      "description": "Private Travel Agency Association quote and service commitment restricted to the requester and submitting agency owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "agencyId": { "type": "string", "maxLength": 128 },
+        "agencyOwnerUid": { "type": "string", "maxLength": 128 },
+        "quotedPriceKaram": { "type": "number" },
+        "servicesSummary": { "type": "string", "maxLength": 2500 },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Declined", "Withdrawn"] }
+      },
+      "required": ["id", "requestId", "requesterUid", "agencyId", "agencyOwnerUid", "quotedPriceKaram", "servicesSummary", "status"]
     }
   },
   "firestore": {
@@ -323,6 +463,42 @@
     "/qa_completions/{completionId}": {
       "schema": { "$ref": "#/entities/PlatformRecord" },
       "description": "Student research completion records triggering proportional Karam funding for researchers."
+    },
+    "/qa_contributions/{contributionId}": {
+      "schema": { "$ref": "#/entities/QaResearchContribution" },
+      "description": "Student research contributions evaluated on 7 value-based criteria for Karam rewards."
+    },
+    "/qa_inventions/{inventionId}": {
+      "schema": { "$ref": "#/entities/QaInventionRecord" },
+      "description": "Internal Akrmna patent check results, ownership splits, and confidentiality-protected invention filings."
+    },
+    "/qa_licenses/{licenseId}": {
+      "schema": { "$ref": "#/entities/QaLicenseAgreement" },
+      "description": "Contractual 20% innovation licensing agreements linked to inventions and research entries."
+    },
+    "/qa_royalty_payouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/QaRoyaltyPayout" },
+      "description": "Append-only 20% innovation revenue payout distributions across co-inventors."
+    },
+    "/qa_certificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/QaCertificate" },
+      "description": "Publicly verifiable Akrmna Student Research, Practical Implementation, and Innovation Certificates."
+    },
+    "/qa_subject_applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/QaSubjectApplication" },
+      "description": "Non-PII test subject applications tracking Pending/Approved/Rejected/Withdrawn status, documented exclusion reasons, pre-agreed participation Karam, and atomic reward claim flags."
+    },
+    "/private_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/PrivateMessage" },
+      "description": "Participant-only direct private messages between Akrmna members."
+    },
+    "/travel_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/TravelRequest" },
+      "description": "Publicly browsable member travel requests with destination, budget, travel period, and post-period Good/Bad recognition."
+    },
+    "/travel_offers/{offerId}": {
+      "schema": { "$ref": "#/entities/TravelOffer" },
+      "description": "Private Travel Agency Association replies and contact details visible only to the requester and submitting agency owner."
     }
   }
 }

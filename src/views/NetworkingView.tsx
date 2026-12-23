@@ -64,6 +64,8 @@ export const NetworkingView: React.FC = () => {
     clearFocusedShareItem,
     showToast,
     globalSearch,
+    openPrivateChat,
+    unreadPrivateCount,
   } = useAkrmna();
 
   const [tab, setTab] = useState<NetTab>('feed');
@@ -883,6 +885,19 @@ export const NetworkingView: React.FC = () => {
               <Plus className="w-4 h-4" /> Post Interest
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => openPrivateChat()}
+            className="px-3 py-2 rounded-lg text-xs sm:text-sm font-medium border border-[#C5A059] bg-[#C5A059]/10 hover:bg-[#C5A059]/20 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <MessageCircle className="w-4 h-4 text-[#B89246]" />
+            <span>Private Messages</span>
+            {unreadPrivateCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold font-mono-num">
+                {unreadPrivateCount}
+              </span>
+            )}
+          </button>
           <SectionGuideButton section="networking" />
         </div>
       </div>

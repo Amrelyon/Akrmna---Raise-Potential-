@@ -46,6 +46,8 @@ export const MarketplaceLogisticsView: React.FC = () => {
     associations,
     setAssociations,
     physicalProducts,
+    qaEntries,
+    qaInventions,
     payKaram,
     addOrUpdateMapPin,
     submitReport,
@@ -171,7 +173,29 @@ export const MarketplaceLogisticsView: React.FC = () => {
         patentNumberOrRef: m.patentInfo!.patentNumberOrRef,
         patentSummary: m.patentInfo!.patentSummary,
       }));
-    return [...engPatents, ...marketPatents];
+    const qaPatents = qaEntries
+      .filter((e) => e.patentInfo?.isPatented)
+      .map((e) => ({
+        title: e.name,
+        description: e.usageSummary,
+        patentOwnerName: e.patentInfo!.patentOwnerName,
+        patentOwnerUid: e.patentInfo!.patentOwnerUid || e.authorUid,
+        patentOwnerUin: e.patentInfo!.patentOwnerUin || e.authorUin,
+        patentNumberOrRef: e.patentInfo!.patentNumberOrRef,
+        patentSummary: e.patentInfo!.patentSummary,
+      }));
+    const qaInvPatents = qaInventions
+      .filter((inv) => !inv.isConfidential && (inv.patentStatus === 'Existing Invention' || inv.patentStatus === 'Patent Granted'))
+      .map((inv) => ({
+        title: inv.title,
+        description: inv.technicalSummary,
+        patentOwnerName: inv.inventorName,
+        patentOwnerUid: inv.inventorUid,
+        patentOwnerUin: inv.inventorUin,
+        patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+        patentSummary: inv.originalityAssessment,
+      }));
+    return [...engPatents, ...marketPatents, ...qaPatents, ...qaInvPatents];
   };
 
   const runPatentCheckRequest = async (params: {
@@ -832,7 +856,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
                           <ShieldCheck className="w-4 h-4 text-[#9C7A35]" /> Mandatory Market Patent Check (20% Net Profit Royalty)
                         </span>
                         <p className="opacity-75 mt-0.5">
-                          Every product or service is checked against USPTO/WIPO &amp; Akrmna Patents. Est. Net Profit:{' '}
+                          Every product or service is checked strictly inside the Internal Akrmna Patent Registry. Est. Net Profit:{' '}
                           <strong className="font-mono-num">
                             {Math.max(0, Number(newForm.priceKaram || 0) - Number(newForm.unitCostKaram || 0)).toFixed(2)} K
                           </strong>

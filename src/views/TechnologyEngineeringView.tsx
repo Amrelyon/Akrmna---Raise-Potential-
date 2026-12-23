@@ -235,6 +235,9 @@ export const TechnologyEngineeringView: React.FC = () => {
     setAiFunctions,
     physicalProducts,
     setPhysicalProducts,
+    qaEntries,
+    qaInventions,
+    marketplaceListings,
     engineeringOrders,
     placeEngineeringOrder,
     markEngineeringOrderDelivered,
@@ -1133,17 +1136,52 @@ export const TechnologyEngineeringView: React.FC = () => {
     setAiPhysLoading(true);
     try {
       const parsedBudget = Number(aiPhysBudget);
-      const existingPlatformPatents = physicalProducts
-        .filter((p) => p.patentInfo?.isPatented)
-        .map((p) => ({
-          title: p.title,
-          description: p.description,
-          patentOwnerName: p.patentInfo!.patentOwnerName,
-          patentOwnerUid: p.patentInfo!.patentOwnerUid,
-          patentOwnerUin: p.patentInfo!.patentOwnerUin,
-          patentNumberOrRef: p.patentInfo!.patentNumberOrRef,
-          patentSummary: p.patentInfo!.patentSummary,
-        }));
+      const existingPlatformPatents = [
+        ...physicalProducts
+          .filter((p) => p.patentInfo?.isPatented)
+          .map((p) => ({
+            title: p.title,
+            description: p.description,
+            patentOwnerName: p.patentInfo!.patentOwnerName,
+            patentOwnerUid: p.patentInfo!.patentOwnerUid,
+            patentOwnerUin: p.patentInfo!.patentOwnerUin,
+            patentNumberOrRef: p.patentInfo!.patentNumberOrRef,
+            patentSummary: p.patentInfo!.patentSummary,
+          })),
+        ...qaEntries
+          .filter((q) => q.patentInfo?.isPatented)
+          .map((q) => ({
+            title: q.name,
+            description: q.usageSummary,
+            patentOwnerName: q.patentInfo!.patentOwnerName || q.authorName,
+            patentOwnerUid: q.patentInfo!.patentOwnerUid || q.authorUid,
+            patentOwnerUin: q.patentInfo!.patentOwnerUin || q.authorUin,
+            patentNumberOrRef: q.patentInfo!.patentNumberOrRef || q.sourceNumber,
+            patentSummary: q.patentInfo!.patentSummary,
+          })),
+        ...qaInventions
+          .filter((inv) => !inv.isConfidential)
+          .map((inv) => ({
+            title: inv.title,
+            description: inv.technicalSummary,
+            patentOwnerName: inv.inventorName,
+            patentOwnerUid: inv.inventorUid,
+            patentOwnerUin: inv.inventorUin,
+            patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+            patentSummary: inv.originalityAssessment,
+          })),
+        ...marketplaceListings
+          .filter((l) => l.patentInfo?.isPatented)
+          .map((l) => ({
+            title: l.title,
+            description: l.description,
+            patentOwnerName: l.patentInfo!.patentOwnerName || l.ownerName,
+            patentOwnerUid: l.patentInfo!.patentOwnerUid || l.ownerUid,
+            patentOwnerUin: l.patentInfo!.patentOwnerUin || l.ownerUin,
+            patentNumberOrRef: l.patentInfo!.patentNumberOrRef || l.id,
+            patentSummary: l.patentInfo!.patentSummary,
+          })),
+      ];
 
       const res = await authFetch('/api/engineering/ai-build-guide', {
         method: 'POST',
@@ -1178,17 +1216,52 @@ export const TechnologyEngineeringView: React.FC = () => {
     if (!requireAuth('run a patent verification check')) return;
     setCheckingPhysPatentId(prod.id);
     try {
-      const existingPlatformPatents = physicalProducts
-        .filter((p) => p.id !== prod.id && p.patentInfo?.isPatented)
-        .map((p) => ({
-          title: p.title,
-          description: p.description,
-          patentOwnerName: p.patentInfo!.patentOwnerName,
-          patentOwnerUid: p.patentInfo!.patentOwnerUid,
-          patentOwnerUin: p.patentInfo!.patentOwnerUin,
-          patentNumberOrRef: p.patentInfo!.patentNumberOrRef,
-          patentSummary: p.patentInfo!.patentSummary,
-        }));
+      const existingPlatformPatents = [
+        ...physicalProducts
+          .filter((p) => p.id !== prod.id && p.patentInfo?.isPatented)
+          .map((p) => ({
+            title: p.title,
+            description: p.description,
+            patentOwnerName: p.patentInfo!.patentOwnerName,
+            patentOwnerUid: p.patentInfo!.patentOwnerUid,
+            patentOwnerUin: p.patentInfo!.patentOwnerUin,
+            patentNumberOrRef: p.patentInfo!.patentNumberOrRef,
+            patentSummary: p.patentInfo!.patentSummary,
+          })),
+        ...qaEntries
+          .filter((q) => q.patentInfo?.isPatented)
+          .map((q) => ({
+            title: q.name,
+            description: q.usageSummary,
+            patentOwnerName: q.patentInfo!.patentOwnerName || q.authorName,
+            patentOwnerUid: q.patentInfo!.patentOwnerUid || q.authorUid,
+            patentOwnerUin: q.patentInfo!.patentOwnerUin || q.authorUin,
+            patentNumberOrRef: q.patentInfo!.patentNumberOrRef || q.sourceNumber,
+            patentSummary: q.patentInfo!.patentSummary,
+          })),
+        ...qaInventions
+          .filter((inv) => !inv.isConfidential)
+          .map((inv) => ({
+            title: inv.title,
+            description: inv.technicalSummary,
+            patentOwnerName: inv.inventorName,
+            patentOwnerUid: inv.inventorUid,
+            patentOwnerUin: inv.inventorUin,
+            patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+            patentSummary: inv.originalityAssessment,
+          })),
+        ...marketplaceListings
+          .filter((l) => l.patentInfo?.isPatented)
+          .map((l) => ({
+            title: l.title,
+            description: l.description,
+            patentOwnerName: l.patentInfo!.patentOwnerName || l.ownerName,
+            patentOwnerUid: l.patentInfo!.patentOwnerUid || l.ownerUid,
+            patentOwnerUin: l.patentInfo!.patentOwnerUin || l.ownerUin,
+            patentNumberOrRef: l.patentInfo!.patentNumberOrRef || l.id,
+            patentSummary: l.patentInfo!.patentSummary,
+          })),
+      ];
       const res = await authFetch('/api/marketplace/patent-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1216,7 +1289,7 @@ export const TechnologyEngineeringView: React.FC = () => {
             patentOwnerUid: prod.engineerUid,
             patentOwnerUin: prod.engineerUin,
             patentNumberOrRef: `AKRMNA-PAT-${prod.id.slice(-6).toUpperCase()}`,
-            patentSummary: `Unpatented externally — registered under ${prod.engineerName} (${prod.engineerUin}). Anyone commercializing this product pays 20% of net profit to the patent owner.`,
+            patentSummary: `Clear inside Internal Akrmna Patent Registry — registered under ${prod.engineerName} (${prod.engineerUin}). Anyone commercializing this product pays 20% of net profit to the Akrmna patent owner.`,
             royaltySharePct: 20,
             patentSource: 'creator_claimed',
             checkedAt: new Date().toISOString(),
@@ -1233,8 +1306,8 @@ export const TechnologyEngineeringView: React.FC = () => {
       );
       showToast(
         raw.isPatented
-          ? `Patent holder identified: ${finalPatent.patentOwnerName} (20% net profit share).`
-          : `Unpatented externally — registered as ${prod.engineerName}'s patent (20% commercial net profit share).`,
+          ? `Internal Akrmna patent holder identified: ${finalPatent.patentOwnerName} (20% net profit share).`
+          : `Unpatented inside Akrmna — registered as ${prod.engineerName}'s Akrmna patent (20% commercial net profit share).`,
         'success'
       );
     } catch {

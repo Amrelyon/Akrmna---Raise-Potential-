@@ -21,20 +21,35 @@ import { applyConfirmationVote, resolveAreaLeaderForScope } from '../lib/service
 import { computeSnapshotChecksum, getUtf8ByteLength } from '../lib/exportUtils';
 import { DEFAULT_GUIDE_BASELINE_ISO, GUIDE_SECTION_ORDER } from '../data/platformGuides';
 import {
+  calculateContributionKaram,
   calculateStudentCompletionKaram,
+  calculateSubjectParticipationReward,
+  computeTwentyPercentInnovationShare,
+  DEFAULT_QA_KARAM_CONFIG,
   extractMarketValueFromFields,
   extractPrimaryNameFromFields,
   extractUsageFromFields,
+  generateQaCertificateNumber,
+  generateSubjectApplicationCode,
+  generateUniqueSubjectCode,
+  mapCategoryToResearchCertificate,
   parseNumericMarketValue,
 } from '../lib/qaCalculations';
 import {
   SEED_QA_AUDIT_LOGS,
+  SEED_QA_CERTIFICATES,
+  SEED_QA_CONTRIBUTIONS,
   SEED_QA_ENTRIES,
+  SEED_QA_INVENTIONS,
+  SEED_QA_LICENSES,
   SEED_QA_PROJECTS,
   SEED_QA_RESULTS,
   SEED_QA_REVIEWS,
   SEED_QA_REVISIONS,
+  SEED_QA_ROYALTY_PAYOUTS,
   SEED_QA_SUBJECTS,
+  SEED_QA_SUBJECT_APPLICATIONS,
+  SEED_QA_SUBJECT_CONTACTS,
   SEED_QA_TESTIMONIES,
 } from '../data/qaSeedData';
 import {
@@ -119,19 +134,36 @@ import type {
   PostBookmark,
   PreviousVersionBackup,
   PrintedKaramVoucher,
+  PrivateMessage,
   QaAuditLogEntry,
   QaCategory,
   QaCategoryFieldsUnion,
+  QaCertificate,
+  QaCertificateCategory,
+  QaCertificateDistinction,
+  QaCoInventor,
+  QaContributionKind,
   QaEvidenceClassification,
+  QaInventionRecord,
+  QaKaramEvaluationConfig,
+  QaKaramEvaluationScores,
+  QaLicenseAgreement,
   QaPatentRecord,
+  QaPatentStatus,
+  QaResearchContribution,
   QaResearchEntry,
   QaReviewRecord,
   QaRevisionEntry,
   QaRole,
   QaRoleAssignment,
+  QaRoyaltyPayout,
+  QaSimilarInventionRef,
   QaStudentCompletion,
+  QaSubjectApplication,
   QaSubjectOutcome,
   QaSubjectPrivateContact,
+  QaSubjectRewardRuleApplied,
+  QaSupportingReference,
   QaTestingProject,
   QaTestimony,
   QaTestResult,
@@ -139,6 +171,9 @@ import type {
   RecognitionRecord,
   SavedBatchPayment,
   ScheduleMeta,
+  TravelAgencyInfo,
+  TravelOffer,
+  TravelRequest,
   UserResumeData,
 } from '../types/akrmna';
 
@@ -459,6 +494,7 @@ interface AkrmnaContextValue {
   qaEntries: QaResearchEntry[];
   qaProjects: QaTestingProject[];
   qaSubjects: QaTestSubject[];
+  qaSubjectApplications: QaSubjectApplication[];
   qaSubjectContacts: QaSubjectPrivateContact[];
   qaResults: QaTestResult[];
   qaTestimonies: QaTestimony[];
@@ -529,7 +565,40 @@ interface AkrmnaContextValue {
     supportingProofUrl?: string;
     testerNotes: string;
     ethicalApprovalRef?: string;
+    applicationsOpen?: boolean;
+    subjectRewardKaram?: number;
+    partialRewardPct?: number;
+    withdrawalRewardPct?: number;
+    rewardTermsSummary?: string;
+    rewardEthicallyReviewed?: boolean;
+    ethicalRewardReviewNote?: string;
   }) => Promise<QaTestingProject | null>;
+  configureQaExamSubjectReward: (params: {
+    projectId: string;
+    applicationsOpen: boolean;
+    subjectRewardKaram: number;
+    partialRewardPct: number;
+    withdrawalRewardPct: number;
+    rewardTermsSummary?: string;
+    rewardEthicallyReviewed?: boolean;
+    ethicalRewardReviewNote?: string;
+  }) => Promise<boolean>;
+  applyAsQaTestSubject: (params: {
+    projectId: string;
+    entryId: string;
+    applicantName: string;
+    contactChannel: string;
+    eligibilityInfo: string;
+    consentAgreed: boolean;
+    healthcareMinimalDataConfirmed?: boolean;
+    allowPublicAttribution?: boolean;
+  }) => Promise<QaSubjectApplication | null>;
+  reviewQaSubjectApplication: (params: {
+    applicationId: string;
+    decision: 'Approved' | 'Rejected';
+    rejectionReason?: string;
+  }) => Promise<boolean>;
+  withdrawQaSubjectApplication: (applicationId: string, reason?: string) => Promise<boolean>;
   addQaPreRegisteredSubject: (params: {
     projectId: string;
     entryId: string;
@@ -542,7 +611,12 @@ interface AkrmnaContextValue {
     medicalPrivacyRestricted?: boolean;
   }) => Promise<boolean>;
   lockQaPreRegistration: (projectId: string) => Promise<boolean>;
-  recordQaSubjectOutcome: (subjectId: string, status: QaSubjectOutcome, outcomeSummary: string) => Promise<boolean>;
+  recordQaSubjectOutcome: (
+    subjectId: string,
+    status: QaSubjectOutcome,
+    outcomeSummary: string,
+    participationRequirementsFulfilled?: boolean
+  ) => Promise<boolean>;
   saveQaTestResult: (
     params: {
       id?: string;
@@ -572,7 +646,143 @@ interface AkrmnaContextValue {
   }) => Promise<boolean>;
   assignQaRoles: (targetUid: string, roles: QaRole[]) => Promise<boolean>;
   completeQaResearchStudy: (entryId: string, reflectionNote?: string) => Promise<boolean>;
+  // QA Sections 16-20: Student Research Rewards, SAIP Patents & 20% Licensing, Certifications
+  qaKaramConfig: QaKaramEvaluationConfig;
+  qaContributions: QaResearchContribution[];
+  qaInventions: QaInventionRecord[];
+  qaLicenses: QaLicenseAgreement[];
+  qaRoyaltyPayouts: QaRoyaltyPayout[];
+  qaCertificates: QaCertificate[];
+  qaCertificateModalNumber: string | null;
+  openQaCertificateModal: (certNumberOrId: string | null) => void;
+  closeQaCertificateModal: () => void;
+  updateQaKaramConfig: (
+    nextConfig: Omit<QaKaramEvaluationConfig, 'id' | 'updatedByUid' | 'updatedByName' | 'updatedAt'>
+  ) => Promise<boolean>;
+  submitQaContribution: (params: {
+    entryId: string;
+    contributionKind: QaContributionKind;
+    targetFieldKeys: string[];
+    title: string;
+    content: string;
+    scientificExplanation?: string;
+    referencesText?: string;
+    practicalInstructions?: string;
+    testingEvidenceUrl?: string;
+  }) => Promise<QaResearchContribution | null>;
+  evaluateQaContribution: (params: {
+    contributionId: string;
+    decision: 'Approved' | 'ChangesRequested' | 'Rejected';
+    scores: QaKaramEvaluationScores;
+    practicalAssessmentResult?: 'Passed' | 'NotApplicable' | 'NeedsImprovement';
+    practicalExamScore?: number;
+    reviewerNotes: string;
+    applyChangesToEntry?: boolean;
+    issueCertificateNow?: boolean;
+  }) => Promise<boolean>;
+  submitQaInvention: (params: {
+    entryId: string;
+    title: string;
+    technicalSummary: string;
+    noveltyClaims: string;
+    isConfidential: boolean;
+    legalNoticeAccepted: boolean;
+    coInventors: QaCoInventor[];
+    runAiSaipCheck?: boolean;
+  }) => Promise<QaInventionRecord | null>;
+  verifyQaInventionStatus: (params: {
+    inventionId: string;
+    nextStatus: QaPatentStatus;
+    notes: string;
+    filingOrGrantNumber?: string;
+    markIndependentlyVerified?: boolean;
+    issueInnovationCertificate?: boolean;
+  }) => Promise<boolean>;
+  createQaLicenseAgreement: (params: {
+    inventionId: string;
+    licenseeUin: string;
+    licenseeName: string;
+    eligibleRevenueDefinition: string;
+    licenseeContractAccepted: boolean;
+    activateImmediatelyIfOwnerOrReviewer?: boolean;
+  }) => Promise<QaLicenseAgreement | null>;
+  authorizeQaLicenseAgreement: (
+    licenseId: string,
+    status: 'Active' | 'Suspended' | 'Terminated'
+  ) => Promise<boolean>;
+  recordQaLicenseRevenueAndPayout: (params: {
+    licenseId: string;
+    eligibleRevenueKaram: number;
+    notes?: string;
+  }) => Promise<QaRoyaltyPayout | null>;
+  issueQaCertificate: (params: {
+    studentUid: string;
+    certificateCategory: QaCertificateCategory;
+    distinctionType: QaCertificateDistinction;
+    entryId: string;
+    contributionId?: string;
+    inventionId?: string;
+    contributionDescription: string;
+    qaScore: number;
+    practicalExamResult?: string;
+  }) => Promise<QaCertificate | null>;
+  revokeQaCertificate: (certificateId: string, reason: string) => Promise<boolean>;
+
+  // Private Direct Messages & User Mute Controls
+  privateMessages: PrivateMessage[];
+  mutedChatUids: string[];
+  privateChatOpen: boolean;
+  activePrivateChatUid: string | null;
+  unreadPrivateCount: number;
+  openPrivateChat: (targetUid?: string) => void;
+  closePrivateChat: () => void;
+  sendPrivateMessage: (receiverUid: string, text: string) => Promise<boolean>;
+  markPrivateThreadRead: (otherUid: string) => Promise<void>;
+  toggleMuteChatUser: (targetUid: string, targetName?: string) => Promise<void>;
+
+  // The Travel: Travel Requests, Travel Agency Associations & Offers
+  travelRequests: TravelRequest[];
+  travelOffers: TravelOffer[];
+  createTravelRequest: (params: {
+    origin?: string;
+    destination: string;
+    budgetKaram: number;
+    budgetUsd?: number;
+    periodStart: string;
+    periodEnd: string;
+    travelersCount: number;
+    requirements: string;
+  }) => Promise<TravelRequest | null>;
+  cancelTravelRequest: (requestId: string) => Promise<boolean>;
+  registerTravelAgencyAssociation: (params: {
+    name: string;
+    country?: string;
+    city?: string;
+    district?: string;
+    travelAgencyInfo: TravelAgencyInfo;
+  }) => Promise<Association | null>;
+  submitTravelOffer: (params: {
+    requestId: string;
+    agencyId: string;
+    quotedPriceKaram: number;
+    servicesSummary: string;
+    itineraryNotes?: string;
+    inclusions?: string;
+  }) => Promise<TravelOffer | null>;
+  acceptTravelOffer: (requestId: string, offerId: string) => Promise<boolean>;
+  declineTravelOffer: (offerId: string) => Promise<boolean>;
+  withdrawTravelOffer: (offerId: string) => Promise<boolean>;
+  submitTravelRecognition: (
+    requestId: string,
+    sentiment: 'good' | 'bad',
+    comment: string
+  ) => Promise<boolean>;
 }
+
+const QA_CERT_NON_GOV_DISCLAIMER =
+  'Akrmna-issued research & practical competency certificate, not a government-recognized professional license unless separately accredited or authorized.';
+const QA_HEALTHCARE_CERT_NOTICE =
+  'Healthcare Research Notice: This certificate documents completion or evaluation of published healthcare research and does NOT authorize medical diagnosis, prescribing, treatment, or regulated clinical practice.';
 
 const TREASURY_FEE_TYPES = new Set<LedgerTransaction['type']>([
   'CertificateUnlock',
@@ -595,6 +805,7 @@ const CLAIMABLE_LEDGER_TYPES = new Set<LedgerTransaction['type']>([
   'PaySubscription',
   'CommunityService',
   'QaStudentCompletion',
+  'QaContributionReward',
 ]);
 
 function toIsoDate(val: unknown): string | undefined {
@@ -921,7 +1132,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [qaSubjects, _setQaSubjects] = useState<QaTestSubject[]>(() =>
     isMockDataDisabledLocally() ? [] : SEED_QA_SUBJECTS
   );
-  const [qaSubjectContacts, _setQaSubjectContacts] = useState<QaSubjectPrivateContact[]>([]);
+  const [qaSubjectApplications, _setQaSubjectApplications] = useState<QaSubjectApplication[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_SUBJECT_APPLICATIONS
+  );
+  const [qaSubjectContacts, _setQaSubjectContacts] = useState<QaSubjectPrivateContact[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_SUBJECT_CONTACTS
+  );
   const [qaResults, _setQaResults] = useState<QaTestResult[]>(() =>
     isMockDataDisabledLocally() ? [] : SEED_QA_RESULTS
   );
@@ -939,6 +1155,45 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const [qaPermissions, _setQaPermissions] = useState<QaRoleAssignment[]>([]);
   const [qaCompletions, _setQaCompletions] = useState<QaStudentCompletion[]>([]);
+  const [qaKaramConfig, _setQaKaramConfig] = useState<QaKaramEvaluationConfig>(DEFAULT_QA_KARAM_CONFIG);
+  const [qaContributions, _setQaContributions] = useState<QaResearchContribution[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_CONTRIBUTIONS
+  );
+  const [qaInventions, _setQaInventions] = useState<QaInventionRecord[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_INVENTIONS
+  );
+  const [qaLicenses, _setQaLicenses] = useState<QaLicenseAgreement[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_LICENSES
+  );
+  const [qaRoyaltyPayouts, _setQaRoyaltyPayouts] = useState<QaRoyaltyPayout[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_ROYALTY_PAYOUTS
+  );
+  const [qaCertificates, _setQaCertificates] = useState<QaCertificate[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_CERTIFICATES
+  );
+  const [qaCertificateModalNumber, setQaCertificateModalNumber] = useState<string | null>(null);
+
+  // Private Direct Messages & User Mute Controls
+  const [privateMessages, _setPrivateMessages] = useState<PrivateMessage[]>([]);
+  const [mutedChatUids, _setMutedChatUids] = useState<string[]>([]);
+  const [privateChatOpen, setPrivateChatOpen] = useState(false);
+  const [activePrivateChatUid, setActivePrivateChatUid] = useState<string | null>(null);
+  const mutedChatUidsRef = useRef<string[]>([]);
+  mutedChatUidsRef.current = mutedChatUids;
+  const activePrivateChatUidRef = useRef<string | null>(null);
+  activePrivateChatUidRef.current = activePrivateChatUid;
+  const privateChatOpenRef = useRef<boolean>(false);
+  privateChatOpenRef.current = privateChatOpen;
+  const seenPrivateMsgIdsRef = useRef<Set<string>>(new Set());
+  const privateMsgsHydratedRef = useRef<boolean>(false);
+
+  // The Travel: Requests & Offers
+  const [travelRequests, _setTravelRequests] = useState<TravelRequest[]>([]);
+  const [travelOffers, _setTravelOffers] = useState<TravelOffer[]>([]);
+  const travelRequestsRef = useRef<TravelRequest[]>([]);
+  travelRequestsRef.current = travelRequests;
+  const travelOffersRef = useRef<TravelOffer[]>([]);
+  travelOffersRef.current = travelOffers;
   const [adminConfig, _setAdminConfig] = useState<AdminConfig>(() => {
     const mockDisabled = isMockDataDisabledLocally();
     try {
@@ -995,6 +1250,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const newsPostsRef = useRef<NewsPost[]>(newsPosts);
   const physicalProductsRef = useRef<PhysicalEngineeringProduct[]>(physicalProducts);
   const engineeringOrdersRef = useRef<EngineeringOrder[]>(engineeringOrders);
+  const qaProjectsRef = useRef<QaTestingProject[]>(qaProjects);
+  const qaSubjectsRef = useRef<QaTestSubject[]>(qaSubjects);
+  const qaSubjectApplicationsRef = useRef<QaSubjectApplication[]>(qaSubjectApplications);
+  const qaContributionsRef = useRef<QaResearchContribution[]>(qaContributions);
+  const qaInventionsRef = useRef<QaInventionRecord[]>(qaInventions);
+  const qaLicensesRef = useRef<QaLicenseAgreement[]>(qaLicenses);
+  const qaCertificatesRef = useRef<QaCertificate[]>(qaCertificates);
   firebaseUserRef.current = firebaseUser;
   usersRef.current = users;
   adminConfigRef.current = adminConfig;
@@ -1005,6 +1267,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   newsPostsRef.current = newsPosts;
   physicalProductsRef.current = physicalProducts;
   engineeringOrdersRef.current = engineeringOrders;
+  qaProjectsRef.current = qaProjects;
+  qaSubjectsRef.current = qaSubjects;
+  qaSubjectApplicationsRef.current = qaSubjectApplications;
+  qaContributionsRef.current = qaContributions;
+  qaInventionsRef.current = qaInventions;
+  qaLicensesRef.current = qaLicenses;
+  qaCertificatesRef.current = qaCertificates;
 
   const isSignedIn = Boolean(firebaseUser && firebaseUser.emailVerified);
   const isAdminUser = Boolean(
@@ -1436,6 +1705,10 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('widgetCheckout') === '1') return;
+      const certParam = (params.get('cert') || '').trim();
+      if (certParam) {
+        setQaCertificateModalNumber(certParam);
+      }
       const profileParam = (params.get('profile') || '').trim();
       if (profileParam) {
         setProfileModalUid(profileParam);
@@ -1517,6 +1790,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         _setQaResults((prev) => prev.filter((x) => !x.isMock));
         _setQaTestimonies((prev) => prev.filter((x) => !x.isMock));
         _setQaReviews((prev) => prev.filter((x) => !x.isMock));
+        _setQaContributions((prev) => prev.filter((x) => !x.isMock));
+        _setQaInventions((prev) => prev.filter((x) => !x.isMock));
+        _setQaLicenses((prev) => prev.filter((x) => !x.isMock));
+        _setQaRoyaltyPayouts((prev) => prev.filter((x) => !x.isMock));
+        _setQaCertificates((prev) => prev.filter((x) => !x.isMock));
       } else if (wasDisabledLocally) {
         _setUsers((prev) => mergeMockUsers(prev, SEED_USERS));
         _setMapPins((prev) => mergeSeedById(prev, SEED_MAP_PINS));
@@ -1543,9 +1821,16 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         _setQaEntries((prev) => mergeSeedById(prev, SEED_QA_ENTRIES));
         _setQaProjects((prev) => mergeSeedById(prev, SEED_QA_PROJECTS));
         _setQaSubjects((prev) => mergeSeedById(prev, SEED_QA_SUBJECTS));
+        _setQaSubjectApplications((prev) => mergeSeedById(prev, SEED_QA_SUBJECT_APPLICATIONS));
+        _setQaSubjectContacts((prev) => mergeSeedById(prev, SEED_QA_SUBJECT_CONTACTS));
         _setQaResults((prev) => mergeSeedById(prev, SEED_QA_RESULTS));
         _setQaTestimonies((prev) => mergeSeedById(prev, SEED_QA_TESTIMONIES));
         _setQaReviews((prev) => mergeSeedById(prev, SEED_QA_REVIEWS));
+        _setQaContributions((prev) => mergeSeedById(prev, SEED_QA_CONTRIBUTIONS));
+        _setQaInventions((prev) => mergeSeedById(prev, SEED_QA_INVENTIONS));
+        _setQaLicenses((prev) => mergeSeedById(prev, SEED_QA_LICENSES));
+        _setQaRoyaltyPayouts((prev) => mergeSeedById(prev, SEED_QA_ROYALTY_PAYOUTS));
+        _setQaCertificates((prev) => mergeSeedById(prev, SEED_QA_CERTIFICATES));
       }
     };
 
@@ -1715,6 +2000,27 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (err) => {
           console.warn('Realtime guide config sync unavailable:', err?.message || err);
         }
+      )
+    );
+
+    // 1c. Live Admin QA Contribution Karam Evaluation Rules listener
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'platform_config', 'qa_karam_rules'),
+        (rulesSnap) => {
+          if (!rulesSnap.exists()) return;
+          const payload = rulesSnap.data()?.payload as Partial<QaKaramEvaluationConfig> | undefined;
+          if (!payload) return;
+          _setQaKaramConfig((prev) => ({
+            ...prev,
+            ...payload,
+            weights: {
+              ...prev.weights,
+              ...(payload.weights || {}),
+            },
+          }));
+        },
+        () => {}
       )
     );
 
@@ -2033,11 +2339,60 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     subscribeQaCollection<QaResearchEntry>('qa_entries', _setQaEntries);
     subscribeQaCollection<QaTestingProject>('qa_testing_projects', _setQaProjects);
     subscribeQaCollection<QaTestSubject>('qa_test_subjects', _setQaSubjects);
+    subscribeQaCollection<QaSubjectApplication>('qa_subject_applications', _setQaSubjectApplications);
     subscribeQaCollection<QaTestResult>('qa_test_results', _setQaResults);
     subscribeQaCollection<QaTestimony>('qa_testimonies', _setQaTestimonies);
     subscribeQaCollection<QaReviewRecord>('qa_reviews', _setQaReviews);
     subscribeQaCollection<QaRevisionEntry>('qa_revisions', _setQaRevisions);
     subscribeQaCollection<QaStudentCompletion>('qa_completions', _setQaCompletions);
+    subscribeQaCollection<QaLicenseAgreement>('qa_licenses', _setQaLicenses);
+    subscribeQaCollection<QaRoyaltyPayout>('qa_royalty_payouts', _setQaRoyaltyPayouts);
+    subscribeQaCollection<QaCertificate>('qa_certificates', _setQaCertificates);
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'qa_contributions'), where('status', '==', 'Approved'), limit(250)),
+        (snap) => {
+          const loaded = snap.docs
+            .map((d) => d.data() as QaResearchContribution)
+            .filter((item) => !(remoteMockDisabled && item.isMock));
+          mergeDomain<QaResearchContribution>('qa_contributions_approved', _setQaContributions, loaded);
+        },
+        (err) => {
+          console.warn('Realtime QA approved contributions sync unavailable:', err?.message || err);
+        }
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'qa_inventions'), where('isConfidential', '==', false), limit(250)),
+        (snap) => {
+          const loaded = snap.docs
+            .map((d) => d.data() as QaInventionRecord)
+            .filter((item) => !(remoteMockDisabled && item.isMock));
+          mergeDomain<QaInventionRecord>('qa_inventions_public', _setQaInventions, loaded);
+        },
+        (err) => {
+          console.warn('Realtime QA public inventions sync unavailable:', err?.message || err);
+        }
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'travel_requests'), limit(150)),
+        (snap) => {
+          const loaded = snap.docs
+            .map((d) => d.data() as TravelRequest)
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+          _setTravelRequests(loaded);
+        },
+        (err) => {
+          console.warn('Realtime travel_requests sync unavailable:', err?.message || err);
+        }
+      )
+    );
 
     return () => {
       unsubs.forEach((unsub) => {
@@ -2075,6 +2430,15 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         (privSnap) => {
           if (!privSnap.exists()) return;
           const priv = privSnap.data() as Partial<AkrmnaUser>;
+          if (Array.isArray(priv.mutedChatUids)) {
+            const cleanMuted = Array.from(new Set(priv.mutedChatUids.filter((x): x is string => typeof x === 'string')));
+            _setMutedChatUids(cleanMuted);
+            try {
+              localStorage.setItem(`akrmna_muted_chat_${uid}`, JSON.stringify(cleanMuted));
+            } catch {
+              // ignore storage errors
+            }
+          }
           _setUsers((prev) =>
             prev.map((u) =>
               u.uid !== uid
@@ -2087,6 +2451,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                     enrolledCourseIds: Array.isArray(priv.enrolledCourseIds) ? priv.enrolledCourseIds : u.enrolledCourseIds,
                     earnedCertificates: Array.isArray(priv.earnedCertificates) ? priv.earnedCertificates : u.earnedCertificates,
                     pictureHistory: Array.isArray(priv.pictureHistory) ? priv.pictureHistory : u.pictureHistory,
+                    mutedChatUids: Array.isArray(priv.mutedChatUids) ? priv.mutedChatUids : u.mutedChatUids,
                   }
             )
           );
@@ -2094,6 +2459,89 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         () => {}
       )
     );
+
+    // Hydrate cached muted chat UIDs immediately for responsive UX
+    try {
+      const cachedMuted = JSON.parse(localStorage.getItem(`akrmna_muted_chat_${uid}`) || '[]');
+      if (Array.isArray(cachedMuted)) {
+        _setMutedChatUids(cachedMuted.filter((x): x is string => typeof x === 'string'));
+      }
+    } catch {
+      // ignore invalid cache
+    }
+
+    // Signed-in user's private direct messages (strictly participant-isolated)
+    privateMsgsHydratedRef.current = false;
+    seenPrivateMsgIdsRef.current = new Set();
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'private_messages'), where('participants', 'array-contains', uid), limit(200)),
+        (snap) => {
+          const loaded = snap.docs
+            .map((d) => d.data() as PrivateMessage)
+            .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+          if (privateMsgsHydratedRef.current) {
+            loaded.forEach((m) => {
+              if (!seenPrivateMsgIdsRef.current.has(m.id)) {
+                seenPrivateMsgIdsRef.current.add(m.id);
+                const isMuted = mutedChatUidsRef.current.includes(m.senderUid);
+                const viewingThread = privateChatOpenRef.current && activePrivateChatUidRef.current === m.senderUid;
+                if (m.receiverUid === uid && !m.readByReceiver && !isMuted && !viewingThread) {
+                  showToast(`New message from ${m.senderName}: ${m.text.slice(0, 60)}`, 'info');
+                }
+              }
+            });
+          } else {
+            loaded.forEach((m) => seenPrivateMsgIdsRef.current.add(m.id));
+            privateMsgsHydratedRef.current = true;
+          }
+          _setPrivateMessages(loaded);
+        },
+        (err) => {
+          console.warn('Realtime private_messages sync unavailable:', err?.message || err);
+        }
+      )
+    );
+
+    // Signed-in user's travel offers (restricted to requester, agency owner, or admin)
+    const mergeTravelOffers = (incoming: TravelOffer[]) => {
+      if (incoming.length === 0) return;
+      _setTravelOffers((prev) => {
+        const ids = new Set(incoming.map((o) => o.id));
+        return [...incoming, ...prev.filter((o) => !ids.has(o.id))].sort((a, b) =>
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+        );
+      });
+    };
+    if (isFounder) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'travel_offers'), limit(200)),
+          (snap) => {
+            const loaded = snap.docs
+              .map((d) => d.data() as TravelOffer)
+              .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+            _setTravelOffers(loaded);
+          },
+          () => {}
+        )
+      );
+    } else {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'travel_offers'), where('requesterUid', '==', uid), limit(100)),
+          (snap) => mergeTravelOffers(snap.docs.map((d) => d.data() as TravelOffer)),
+          () => {}
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'travel_offers'), where('agencyOwnerUid', '==', uid), limit(100)),
+          (snap) => mergeTravelOffers(snap.docs.map((d) => d.data() as TravelOffer)),
+          () => {}
+        )
+      );
+    }
 
     unsubs.push(
       onSnapshot(
@@ -2213,12 +2661,37 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? query(collection(db, 'qa_subject_contacts'), limit(200))
           : query(collection(db, 'qa_subject_contacts'), where('testerUid', '==', uid), limit(200)),
         (snap) => {
-          const loaded = snap.docs.map((d) => d.data() as QaSubjectPrivateContact);
-          _setQaSubjectContacts(loaded);
+          const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+          const loaded = snap.docs
+            .map((d) => d.data() as QaSubjectPrivateContact)
+            .filter((c) => !(stripMockNow && c.isMock));
+          _setQaSubjectContacts((prev) => {
+            const ids = new Set(loaded.map((c) => c.id));
+            return [...loaded, ...prev.filter((c) => !ids.has(c.id))];
+          });
         },
         () => {}
       )
     );
+
+    if (!isFounder) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'qa_subject_contacts'), where('subjectUid', '==', uid), limit(200)),
+          (snap) => {
+            const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+            const loaded = snap.docs
+              .map((d) => d.data() as QaSubjectPrivateContact)
+              .filter((c) => !(stripMockNow && c.isMock));
+            _setQaSubjectContacts((prev) => {
+              const ids = new Set(loaded.map((c) => c.id));
+              return [...loaded, ...prev.filter((c) => !ids.has(c.id))];
+            });
+          },
+          () => {}
+        )
+      );
+    }
 
     unsubs.push(
       onSnapshot(
@@ -2236,6 +2709,65 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       )
     );
 
+    // Signed-in contributor's own QA contributions (including pending/changes-requested)
+    unsubs.push(
+      onSnapshot(
+        isFounder
+          ? query(collection(db, 'qa_contributions'), limit(300))
+          : query(collection(db, 'qa_contributions'), where('contributorUid', '==', uid), limit(200)),
+        (snap) => {
+          const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+          const loaded = snap.docs
+            .map((d) => d.data() as QaResearchContribution)
+            .filter((c) => !(stripMockNow && c.isMock));
+          _setQaContributions((prev) => {
+            const ids = new Set(loaded.map((c) => c.id));
+            return [...loaded, ...prev.filter((c) => !ids.has(c.id))];
+          });
+        },
+        () => {}
+      )
+    );
+
+    // Signed-in inventor's own & co-inventor's confidential/private inventions
+    unsubs.push(
+      onSnapshot(
+        isFounder
+          ? query(collection(db, 'qa_inventions'), limit(300))
+          : query(collection(db, 'qa_inventions'), where('inventorUid', '==', uid), limit(150)),
+        (snap) => {
+          const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+          const loaded = snap.docs
+            .map((d) => d.data() as QaInventionRecord)
+            .filter((inv) => !(stripMockNow && inv.isMock));
+          _setQaInventions((prev) => {
+            const ids = new Set(loaded.map((i) => i.id));
+            return [...loaded, ...prev.filter((i) => !ids.has(i.id))];
+          });
+        },
+        () => {}
+      )
+    );
+
+    if (!isFounder) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'qa_inventions'), where('contributorUids', 'array-contains', uid), limit(150)),
+          (snap) => {
+            const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+            const loaded = snap.docs
+              .map((d) => d.data() as QaInventionRecord)
+              .filter((inv) => !(stripMockNow && inv.isMock));
+            _setQaInventions((prev) => {
+              const ids = new Set(loaded.map((i) => i.id));
+              return [...loaded, ...prev.filter((i) => !ids.has(i.id))];
+            });
+          },
+          () => {}
+        )
+      );
+    }
+
     return () => {
       unsubs.forEach((unsub) => {
         try {
@@ -2246,6 +2778,76 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
     };
   }, [firebaseUser]);
+
+  // QA Reviewer & Administrator full queue sync (for non-founder appointed reviewers)
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    const isFounder = firebaseUser.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL;
+    if (isFounder) return;
+    const perm = qaPermissions.find((p) => p.uid === firebaseUser.uid);
+    const isReviewer = Boolean(
+      perm?.roles?.includes('Reviewer') || perm?.roles?.includes('Administrator')
+    );
+    if (!isReviewer) return;
+    const unsubs: Array<() => void> = [];
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'qa_contributions'), limit(300)),
+        (snap) => {
+          const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+          const loaded = snap.docs
+            .map((d) => d.data() as QaResearchContribution)
+            .filter((c) => !(stripMockNow && c.isMock));
+          _setQaContributions((prev) => {
+            const ids = new Set(loaded.map((c) => c.id));
+            return [...loaded, ...prev.filter((c) => !ids.has(c.id))];
+          });
+        },
+        () => {}
+      )
+    );
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'qa_inventions'), limit(300)),
+        (snap) => {
+          const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+          const loaded = snap.docs
+            .map((d) => d.data() as QaInventionRecord)
+            .filter((inv) => !(stripMockNow && inv.isMock));
+          _setQaInventions((prev) => {
+            const ids = new Set(loaded.map((i) => i.id));
+            return [...loaded, ...prev.filter((i) => !ids.has(i.id))];
+          });
+        },
+        () => {}
+      )
+    );
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'qa_subject_contacts'), limit(200)),
+        (snap) => {
+          const stripMockNow = isMockDataDisabledLocally() || Boolean(adminConfigRef.current.mockDataDisabled);
+          const loaded = snap.docs
+            .map((d) => d.data() as QaSubjectPrivateContact)
+            .filter((c) => !(stripMockNow && c.isMock));
+          _setQaSubjectContacts((prev) => {
+            const ids = new Set(loaded.map((c) => c.id));
+            return [...loaded, ...prev.filter((c) => !ids.has(c.id))];
+          });
+        },
+        () => {}
+      )
+    );
+    return () => {
+      unsubs.forEach((unsub) => {
+        try {
+          unsub();
+        } catch {
+          // ignore cleanup
+        }
+      });
+    };
+  }, [firebaseUser, qaPermissions]);
 
   // Firebase Auth listener & automatic UIN profile provisioning
   useEffect(() => {
@@ -2577,11 +3179,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           // ignore bookmark load errors
         }
 
-        // Load P2P, Engineering, and existing karam_claims to atomically reconcile pending server-verified payouts
-        const [p2pSnap, engSnap, myClaimsSnap] = await Promise.all([
+        // Load P2P, Engineering, QA Contributions, QA Subject Applications, and existing karam_claims to atomically reconcile pending server-verified payouts
+        const [p2pSnap, engSnap, myClaimsSnap, myQaContribSnap, myQaSubjectAppsSnap] = await Promise.all([
           getDocs(query(collection(db, 'platform_records'), where('domain', '==', 'p2p_exchange'), limit(150))).catch(() => null),
           getDocs(query(collection(db, 'platform_records'), where('domain', '==', 'engineering_order'), limit(150))).catch(() => null),
           getDocs(query(collection(db, 'karam_claims'), where('claimantUid', '==', uid), limit(200))).catch(() => null),
+          getDocs(query(collection(db, 'qa_contributions'), where('contributorUid', '==', uid), limit(150))).catch(() => null),
+          getDocs(query(collection(db, 'qa_subject_applications'), where('applicantUid', '==', uid), limit(150))).catch(() => null),
         ]);
 
         const claimedIds = new Set<string>(
@@ -2613,13 +3217,40 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           });
         }
 
+        const loadedMyQaContribs = myQaContribSnap && !myQaContribSnap.empty
+          ? myQaContribSnap.docs
+              .map((d) => d.data() as QaResearchContribution)
+              .filter((x) => !(stripMockOnOrders && x.isMock))
+          : [];
+        if (loadedMyQaContribs.length > 0) {
+          _setQaContributions((prev) => {
+            const ids = new Set(loadedMyQaContribs.map((x) => x.id));
+            return [...loadedMyQaContribs, ...prev.filter((x) => !ids.has(x.id))];
+          });
+        }
+
+        const loadedMySubjectApps = myQaSubjectAppsSnap && !myQaSubjectAppsSnap.empty
+          ? myQaSubjectAppsSnap.docs
+              .map((d) => d.data() as QaSubjectApplication)
+              .filter((x) => !(stripMockOnOrders && x.isMock))
+          : [];
+        if (loadedMySubjectApps.length > 0) {
+          _setQaSubjectApplications((prev) => {
+            const ids = new Set(loadedMySubjectApps.map((x) => x.id));
+            return [...loadedMySubjectApps, ...prev.filter((x) => !ids.has(x.id))];
+          });
+        }
+
         // Atomic writeBatch claim queue (1 batch = 1 karam_claims doc + users_private delta + optional source flag)
         interface PendingClaimJob {
           claimId: string;
-          sourceType: 'recognition' | 'ledger_transfer' | 'p2p_release' | 'p2p_refund' | 'engineering_release' | 'forces_reward';
+          sourceType: 'recognition' | 'ledger_transfer' | 'p2p_release' | 'p2p_refund' | 'engineering_release' | 'forces_reward' | 'qa_contribution_reward' | 'qa_subject_reward';
           sourceId: string;
           amountKaram: number;
           recordPatch?: { domain: 'p2p_exchange' | 'engineering_order' | 'recognition_record' | 'peace_task'; updatedPayload: unknown };
+          qaContributionId?: string;
+          qaSubjectAppId?: string;
+          assignedSubjectId?: string;
         }
         const pendingJobs: PendingClaimJob[] = [];
 
@@ -2730,6 +3361,49 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
 
+        for (const contrib of loadedMyQaContribs) {
+          if (
+            !contrib.isMock &&
+            contrib.status === 'Approved' &&
+            contrib.contributorUid === uid &&
+            !contrib.rewardClaimed &&
+            contrib.rewardKaram > 0
+          ) {
+            const cid = `claim_qacontrib_${contrib.id}_${uid}`;
+            if (!claimedIds.has(cid)) {
+              pendingJobs.push({
+                claimId: cid,
+                sourceType: 'qa_contribution_reward',
+                sourceId: contrib.id,
+                amountKaram: contrib.rewardKaram,
+                qaContributionId: contrib.id,
+              });
+            }
+          }
+        }
+
+        for (const app of loadedMySubjectApps) {
+          if (
+            !app.isMock &&
+            (app.status === 'Approved' || app.status === 'Withdrawn') &&
+            app.applicantUid === uid &&
+            !app.rewardClaimed &&
+            app.awardedKaram > 0
+          ) {
+            const cid = `claim_qasubj_${app.id}_${uid}`;
+            if (!claimedIds.has(cid)) {
+              pendingJobs.push({
+                claimId: cid,
+                sourceType: 'qa_subject_reward',
+                sourceId: app.id,
+                amountKaram: app.awardedKaram,
+                qaSubjectAppId: app.id,
+                assignedSubjectId: app.assignedSubjectId,
+              });
+            }
+          }
+        }
+
         let runningBal = hydratedUser.balanceKaram;
         const userEmailSafe = (fbUser.email || hydratedUser.email || '').slice(0, 200);
         for (const job of pendingJobs) {
@@ -2763,6 +3437,25 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 updatedAt: nowIso,
               });
             }
+            if (job.qaContributionId) {
+              batch.update(doc(db, 'qa_contributions', job.qaContributionId), {
+                rewardClaimed: true,
+                rewardClaimedAt: nowIso,
+                updatedAt: nowIso,
+              });
+            }
+            if (job.qaSubjectAppId) {
+              batch.update(doc(db, 'qa_subject_applications', job.qaSubjectAppId), {
+                rewardClaimed: true,
+                rewardClaimedAt: nowIso,
+                updatedAt: nowIso,
+              });
+              if (job.assignedSubjectId) {
+                batch.update(doc(db, 'qa_test_subjects', job.assignedSubjectId), {
+                  rewardClaimed: true,
+                });
+              }
+            }
             await batch.commit();
             runningBal = nextBal;
             claimedIds.add(job.claimId);
@@ -2779,6 +3472,20 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             } else if (job.recordPatch?.domain === 'peace_task') {
               const tUpd = job.recordPatch.updatedPayload as PeaceForceTask;
               _setPeaceTasks((prev) => prev.map((t) => (t.id === tUpd.id ? tUpd : t)));
+            } else if (job.qaContributionId) {
+              const qId = job.qaContributionId;
+              _setQaContributions((prev) =>
+                prev.map((c) => (c.id === qId ? { ...c, rewardClaimed: true, rewardClaimedAt: nowIso, updatedAt: nowIso } : c))
+              );
+            } else if (job.qaSubjectAppId) {
+              const appId = job.qaSubjectAppId;
+              const subjId = job.assignedSubjectId;
+              _setQaSubjectApplications((prev) =>
+                prev.map((a) => (a.id === appId ? { ...a, rewardClaimed: true, rewardClaimedAt: nowIso, updatedAt: nowIso } : a))
+              );
+              if (subjId) {
+                _setQaSubjects((prev) => prev.map((s) => (s.id === subjId ? { ...s, rewardClaimed: true } : s)));
+              }
             }
           } catch {
             // Skip any claim rejected by server cooldown / validation until ready
@@ -5348,9 +6055,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const uid = fb.uid;
     const actor = usersRef.current.find((u) => u.uid === uid) || currentUser;
 
-    const [myClaimsSnap, inLedgerSnap] = await Promise.all([
+    const [myClaimsSnap, inLedgerSnap, myQaContribSnap, myQaSubjectAppsSnap] = await Promise.all([
       getDocs(query(collection(db, 'karam_claims'), where('claimantUid', '==', uid), limit(200))).catch(() => null),
       getDocs(query(collection(db, 'ledger'), where('toUid', '==', uid), limit(100))).catch(() => null),
+      getDocs(query(collection(db, 'qa_contributions'), where('contributorUid', '==', uid), limit(150))).catch(() => null),
+      getDocs(query(collection(db, 'qa_subject_applications'), where('applicantUid', '==', uid), limit(150))).catch(() => null),
     ]);
     const claimedIds = new Set<string>(
       myClaimsSnap && !myClaimsSnap.empty ? myClaimsSnap.docs.map((d) => d.id) : []
@@ -5358,6 +6067,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const inLedger = inLedgerSnap && !inLedgerSnap.empty
       ? inLedgerSnap.docs.map((d) => d.data() as LedgerTransaction)
       : [];
+    const loadedQaContribs = myQaContribSnap && !myQaContribSnap.empty
+      ? myQaContribSnap.docs.map((d) => d.data() as QaResearchContribution)
+      : qaContributionsRef.current.filter((c) => c.contributorUid === uid);
+    const loadedQaSubjectApps = myQaSubjectAppsSnap && !myQaSubjectAppsSnap.empty
+      ? myQaSubjectAppsSnap.docs.map((d) => d.data() as QaSubjectApplication)
+      : qaSubjectApplicationsRef.current.filter((a) => a.applicantUid === uid);
 
     if (inLedger.length > 0) {
       _setLedger((prev) => {
@@ -5368,10 +6083,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     interface ClaimJob {
       claimId: string;
-      sourceType: 'recognition' | 'ledger_transfer' | 'p2p_release' | 'p2p_refund' | 'engineering_release' | 'forces_reward';
+      sourceType: 'recognition' | 'ledger_transfer' | 'p2p_release' | 'p2p_refund' | 'engineering_release' | 'forces_reward' | 'qa_contribution_reward' | 'qa_subject_reward';
       sourceId: string;
       amountKaram: number;
       recordPatch?: { domain: 'p2p_exchange' | 'engineering_order' | 'recognition_record' | 'peace_task'; updatedPayload: unknown };
+      qaContributionId?: string;
+      qaSubjectAppId?: string;
+      assignedSubjectId?: string;
     }
     const jobs: ClaimJob[] = [];
     const nowMs = Date.now();
@@ -5466,6 +6184,47 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
     }
+    for (const contrib of loadedQaContribs) {
+      if (
+        !contrib.isMock &&
+        contrib.status === 'Approved' &&
+        contrib.contributorUid === uid &&
+        !contrib.rewardClaimed &&
+        contrib.rewardKaram > 0
+      ) {
+        const cid = `claim_qacontrib_${contrib.id}_${uid}`;
+        if (!claimedIds.has(cid)) {
+          jobs.push({
+            claimId: cid,
+            sourceType: 'qa_contribution_reward',
+            sourceId: contrib.id,
+            amountKaram: contrib.rewardKaram,
+            qaContributionId: contrib.id,
+          });
+        }
+      }
+    }
+    for (const app of loadedQaSubjectApps) {
+      if (
+        !app.isMock &&
+        (app.status === 'Approved' || app.status === 'Withdrawn') &&
+        app.applicantUid === uid &&
+        !app.rewardClaimed &&
+        app.awardedKaram > 0
+      ) {
+        const cid = `claim_qasubj_${app.id}_${uid}`;
+        if (!claimedIds.has(cid)) {
+          jobs.push({
+            claimId: cid,
+            sourceType: 'qa_subject_reward',
+            sourceId: app.id,
+            amountKaram: app.awardedKaram,
+            qaSubjectAppId: app.id,
+            assignedSubjectId: app.assignedSubjectId,
+          });
+        }
+      }
+    }
 
     let runningBal = actor.balanceKaram;
     let totalClaimed = 0;
@@ -5500,6 +6259,25 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             updatedAt: nowIso,
           });
         }
+        if (job.qaContributionId) {
+          batch.update(doc(db, 'qa_contributions', job.qaContributionId), {
+            rewardClaimed: true,
+            rewardClaimedAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+        if (job.qaSubjectAppId) {
+          batch.update(doc(db, 'qa_subject_applications', job.qaSubjectAppId), {
+            rewardClaimed: true,
+            rewardClaimedAt: nowIso,
+            updatedAt: nowIso,
+          });
+          if (job.assignedSubjectId) {
+            batch.update(doc(db, 'qa_test_subjects', job.assignedSubjectId), {
+              rewardClaimed: true,
+            });
+          }
+        }
         await batch.commit();
         runningBal = nextBal;
         totalClaimed = Number((totalClaimed + job.amountKaram).toFixed(2));
@@ -5515,6 +6293,20 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } else if (job.recordPatch?.domain === 'peace_task') {
           const tUpd = job.recordPatch.updatedPayload as PeaceForceTask;
           _setPeaceTasks((prev) => prev.map((t) => (t.id === tUpd.id ? tUpd : t)));
+        } else if (job.qaContributionId) {
+          const qId = job.qaContributionId;
+          _setQaContributions((prev) =>
+            prev.map((c) => (c.id === qId ? { ...c, rewardClaimed: true, rewardClaimedAt: nowIso, updatedAt: nowIso } : c))
+          );
+        } else if (job.qaSubjectAppId) {
+          const appId = job.qaSubjectAppId;
+          const subjId = job.assignedSubjectId;
+          _setQaSubjectApplications((prev) =>
+            prev.map((a) => (a.id === appId ? { ...a, rewardClaimed: true, rewardClaimedAt: nowIso, updatedAt: nowIso } : a))
+          );
+          if (subjId) {
+            _setQaSubjects((prev) => prev.map((s) => (s.id === subjId ? { ...s, rewardClaimed: true } : s)));
+          }
         }
       } catch {
         // skip held / invalid items
@@ -5681,9 +6473,16 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     _setQaEntries((prev) => prev.filter((x) => !x.isMock));
     _setQaProjects((prev) => prev.filter((x) => !x.isMock));
     _setQaSubjects((prev) => prev.filter((x) => !x.isMock));
+    _setQaSubjectApplications((prev) => prev.filter((x) => !x.isMock));
+    _setQaSubjectContacts((prev) => prev.filter((x) => !x.isMock));
     _setQaResults((prev) => prev.filter((x) => !x.isMock));
     _setQaTestimonies((prev) => prev.filter((x) => !x.isMock));
     _setQaReviews((prev) => prev.filter((x) => !x.isMock));
+    _setQaContributions((prev) => prev.filter((x) => !x.isMock));
+    _setQaInventions((prev) => prev.filter((x) => !x.isMock));
+    _setQaLicenses((prev) => prev.filter((x) => !x.isMock));
+    _setQaRoyaltyPayouts((prev) => prev.filter((x) => !x.isMock));
+    _setQaCertificates((prev) => prev.filter((x) => !x.isMock));
     _setReports((prev) => prev.filter((r) => r.reporterUin !== 'UIN-2' && !SEED_RECORD_ID_SET.has(r.targetId)));
 
     const nextCfg: AdminConfig = {
@@ -5858,9 +6657,16 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     _setQaEntries((prev) => mergeSeedById(prev, SEED_QA_ENTRIES));
     _setQaProjects((prev) => mergeSeedById(prev, SEED_QA_PROJECTS));
     _setQaSubjects((prev) => mergeSeedById(prev, SEED_QA_SUBJECTS));
+    _setQaSubjectApplications((prev) => mergeSeedById(prev, SEED_QA_SUBJECT_APPLICATIONS));
+    _setQaSubjectContacts((prev) => mergeSeedById(prev, SEED_QA_SUBJECT_CONTACTS));
     _setQaResults((prev) => mergeSeedById(prev, SEED_QA_RESULTS));
     _setQaTestimonies((prev) => mergeSeedById(prev, SEED_QA_TESTIMONIES));
     _setQaReviews((prev) => mergeSeedById(prev, SEED_QA_REVIEWS));
+    _setQaContributions((prev) => mergeSeedById(prev, SEED_QA_CONTRIBUTIONS));
+    _setQaInventions((prev) => mergeSeedById(prev, SEED_QA_INVENTIONS));
+    _setQaLicenses((prev) => mergeSeedById(prev, SEED_QA_LICENSES));
+    _setQaRoyaltyPayouts((prev) => mergeSeedById(prev, SEED_QA_ROYALTY_PAYOUTS));
+    _setQaCertificates((prev) => mergeSeedById(prev, SEED_QA_CERTIFICATES));
 
     const existingRealDelegates = (adminConfigRef.current.delegates || []).filter(
       (d) => !d.isMock && d.uid !== 'user-2'
@@ -8254,6 +9060,17 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               patentNumberOrRef: e.patentInfo?.patentNumberOrRef,
               patentSummary: e.patentInfo?.patentSummary,
             })),
+          ...qaInventionsRef.current
+            .filter((inv) => !inv.isConfidential)
+            .map((inv) => ({
+              title: inv.title,
+              description: inv.technicalSummary,
+              patentOwnerName: inv.inventorName,
+              patentOwnerUid: inv.inventorUid,
+              patentOwnerUin: inv.inventorUin,
+              patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+              patentSummary: inv.originalityAssessment,
+            })),
           ...physicalProducts
             .filter((p) => p.patentInfo?.isPatented)
             .map((p) => ({
@@ -8264,6 +9081,17 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               patentOwnerUin: p.patentInfo?.patentOwnerUin || p.engineerUin,
               patentNumberOrRef: p.patentInfo?.patentNumberOrRef,
               patentSummary: p.patentInfo?.patentSummary,
+            })),
+          ...marketplaceListings
+            .filter((l) => l.patentInfo?.isPatented)
+            .map((l) => ({
+              title: l.title,
+              description: l.description,
+              patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
+              patentOwnerUid: l.patentInfo?.patentOwnerUid || l.ownerUid,
+              patentOwnerUin: l.patentInfo?.patentOwnerUin || l.ownerUin,
+              patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
+              patentSummary: l.patentInfo?.patentSummary,
             })),
         ];
 
@@ -8284,16 +9112,16 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
         const data = (await res.json()) as { patentInfo?: QaPatentRecord; error?: string };
         if (!res.ok || !data.patentInfo) {
-          showToast(data.error || 'AI Patent Check failed.', 'error');
+          showToast(data.error || 'Internal Akrmna Patent Check failed.', 'error');
           return null;
         }
         return data.patentInfo;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Network error calling AI Patent Check.', 'error');
+        showToast(err instanceof Error ? err.message : 'Network error calling internal patent check.', 'error');
         return null;
       }
     },
-    [currentUser.displayName, physicalProducts, qaEntries, requireAuth, showToast]
+    [currentUser.displayName, marketplaceListings, physicalProducts, qaEntries, requireAuth, showToast]
   );
 
   const claimQaEntryPatent = useCallback(
@@ -8363,13 +9191,28 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       supportingProofUrl?: string;
       testerNotes: string;
       ethicalApprovalRef?: string;
+      applicationsOpen?: boolean;
+      subjectRewardKaram?: number;
+      partialRewardPct?: number;
+      withdrawalRewardPct?: number;
+      rewardTermsSummary?: string;
+      rewardEthicallyReviewed?: boolean;
+      ethicalRewardReviewNote?: string;
     }): Promise<QaTestingProject | null> => {
       if (!requireAuth('create a pre-registered QA testing project')) return null;
       const entry = qaEntries.find((e) => e.id === params.entryId);
       if (!entry) return null;
       const fb = firebaseUserRef.current!;
       const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const isAdminCapable = isAdminRef.current || currentUserQaRoles.includes('Administrator');
       const nowIso = new Date().toISOString();
+
+      const configuredReward =
+        isAdminCapable && typeof params.subjectRewardKaram === 'number'
+          ? Math.max(0, Math.min(1000, Number(params.subjectRewardKaram)))
+          : 0;
+      const partialPct = Math.max(0, Math.min(100, Number(params.partialRewardPct ?? 50)));
+      const withdrawalPct = Math.max(0, Math.min(100, Number(params.withdrawalRewardPct ?? 0)));
 
       const project: QaTestingProject = {
         id: `qaproj-${Date.now()}`,
@@ -8385,13 +9228,28 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         eligibilityCriteria: params.eligibilityCriteria.trim(),
         testingStatus: 'InProgress',
         preRegistrationLocked: false,
+        applicationsOpen: params.applicationsOpen !== false,
+        subjectRewardKaram: configuredReward,
+        partialRewardPct: partialPct,
+        withdrawalRewardPct: withdrawalPct,
+        rewardTermsSummary:
+          params.rewardTermsSummary?.trim() ||
+          (configuredReward > 0
+            ? `Full ${configuredReward} K upon completed participation (Success, Failed, or Inconclusive w/ requirements fulfilled). Partial: ${partialPct}%. Withdrawal: ${withdrawalPct}%.`
+            : 'Administrator sets final Karam reward per examination before paid participation begins.'),
+        rewardEthicallyReviewed:
+          entry.category === 'Healthcare' ? Boolean(params.rewardEthicallyReviewed && isAdminCapable) : true,
+        ethicalRewardReviewNote: params.ethicalRewardReviewNote?.trim() || undefined,
+        rewardConfiguredByUid: configuredReward > 0 && isAdminCapable ? fb.uid : undefined,
+        rewardConfiguredByName: configuredReward > 0 && isAdminCapable ? actor.displayName : undefined,
+        rewardConfiguredAt: configuredReward > 0 && isAdminCapable ? nowIso : undefined,
         isPublished: false,
         testerUid: fb.uid,
         testerUin: actor.uin,
         testerName: actor.displayName,
         supportingProofUrl: params.supportingProofUrl?.trim() || undefined,
         testerNotes: params.testerNotes.trim(),
-        overallConclusion: 'Pre-registration opened — add subjects and lock list before evaluating.',
+        overallConclusion: 'Pre-registration opened — applicants may apply before roster is locked.',
         ethicalApprovalRef: params.ethicalApprovalRef?.trim() || undefined,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -8405,16 +9263,450 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           action: 'TESTING_PROJECT_CREATED',
           targetType: 'project',
           targetId: project.id,
-          summary: `Created testing project "${project.title}" for ${entry.sourceNumber}.`,
+          summary: `Created testing project "${project.title}" for ${entry.sourceNumber} (applications ${project.applicationsOpen ? 'Open' : 'Closed'}).`,
         });
-        showToast('Pre-registration study opened. Add subjects and lock the roster before recording results.', 'success');
+        showToast('Pre-registration study opened. Test subjects can now apply before the roster is locked.', 'success');
         return project;
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to create QA testing project.', 'error');
         return null;
       }
     },
-    [appendQaAuditLog, currentUser, qaEntries, requireAuth, showToast]
+    [appendQaAuditLog, currentUser, currentUserQaRoles, qaEntries, requireAuth, showToast]
+  );
+
+  const configureQaExamSubjectReward = useCallback(
+    async (params: {
+      projectId: string;
+      applicationsOpen: boolean;
+      subjectRewardKaram: number;
+      partialRewardPct: number;
+      withdrawalRewardPct: number;
+      rewardTermsSummary?: string;
+      rewardEthicallyReviewed?: boolean;
+      ethicalRewardReviewNote?: string;
+    }): Promise<boolean> => {
+      if (!requireAuth('configure examination test subject Karam reward')) return false;
+      if (!isAdminRef.current && !currentUserQaRoles.includes('Administrator')) {
+        showToast('Only an Administrator can configure test subject Karam rewards per examination.', 'error');
+        return false;
+      }
+      const proj = qaProjectsRef.current.find((p) => p.id === params.projectId);
+      if (!proj) {
+        showToast('Testing examination not found.', 'error');
+        return false;
+      }
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+      const rewardK = Math.max(0, Math.min(1000, Number(params.subjectRewardKaram || 0)));
+      const partialPct = Math.max(0, Math.min(100, Number(params.partialRewardPct ?? 50)));
+      const wdPct = Math.max(0, Math.min(100, Number(params.withdrawalRewardPct ?? 0)));
+
+      if (proj.category === 'Healthcare' && rewardK > 0 && !params.rewardEthicallyReviewed) {
+        showToast('Healthcare studies require ethical review confirming the reward does not create undue risk influence.', 'error');
+        return false;
+      }
+
+      const patch: Partial<QaTestingProject> = {
+        applicationsOpen: Boolean(params.applicationsOpen),
+        subjectRewardKaram: rewardK,
+        partialRewardPct: partialPct,
+        withdrawalRewardPct: wdPct,
+        rewardTermsSummary:
+          params.rewardTermsSummary?.trim() ||
+          `Full ${rewardK} K for completed participation (Success, Failed, or fulfilled Inconclusive). Partial: ${partialPct}%. Withdrawal: ${wdPct}%.`,
+        rewardEthicallyReviewed: proj.category === 'Healthcare' ? Boolean(params.rewardEthicallyReviewed) : true,
+        ethicalRewardReviewNote: params.ethicalRewardReviewNote?.trim() || undefined,
+        rewardConfiguredByUid: fb.uid,
+        rewardConfiguredByName: actor.displayName,
+        rewardConfiguredAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      try {
+        await updateDoc(doc(db, 'qa_testing_projects', proj.id), stripUndefinedDeep(patch));
+        _setQaProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, ...patch } : p)));
+        await appendQaAuditLog({
+          action: 'ADMIN_SUBJECT_REWARD_CONFIGURED',
+          targetType: 'subject_reward',
+          targetId: proj.id,
+          summary: `Administrator ${actor.uin} set test subject participation reward to ${rewardK} K (Partial ${partialPct}%, Withdrawal ${wdPct}%) on "${proj.title}".`,
+        });
+        showToast(`Examination subject reward configured: ${rewardK} K (Partial ${partialPct}%, Withdrawal ${wdPct}%).`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to save examination reward configuration.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, currentUserQaRoles, requireAuth, showToast]
+  );
+
+  const applyAsQaTestSubject = useCallback(
+    async (params: {
+      projectId: string;
+      entryId: string;
+      applicantName: string;
+      contactChannel: string;
+      eligibilityInfo: string;
+      consentAgreed: boolean;
+      healthcareMinimalDataConfirmed?: boolean;
+      allowPublicAttribution?: boolean;
+    }): Promise<QaSubjectApplication | null> => {
+      if (!requireAuth('apply as a test subject')) return null;
+      const proj = qaProjectsRef.current.find((p) => p.id === params.projectId);
+      const entry = qaEntries.find((e) => e.id === params.entryId);
+      if (!proj || !entry) {
+        showToast('Research entry or testing examination not found.', 'error');
+        return null;
+      }
+      if (proj.applicationsOpen === false || proj.preRegistrationLocked) {
+        showToast('Applications for this examination are closed or pre-registration is already locked.', 'error');
+        return null;
+      }
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+
+      const duplicate = qaSubjectApplicationsRef.current.find(
+        (a) =>
+          a.projectId === proj.id &&
+          a.applicantUid === fb.uid &&
+          (a.status === 'Pending' || a.status === 'Approved')
+      );
+      if (duplicate) {
+        showToast(`You already have an active (${duplicate.status}) application (${duplicate.applicationCode}) for this study.`, 'info');
+        return null;
+      }
+
+      if (!params.applicantName.trim() || !params.contactChannel.trim() || !params.eligibilityInfo.trim()) {
+        showToast('Provide Applicant Name, authorized Contact Information, and Eligibility Information.', 'error');
+        return null;
+      }
+      if (!params.consentAgreed) {
+        showToast('You must confirm Informed Consent before submitting a test subject application.', 'error');
+        return null;
+      }
+      if (entry.category === 'Healthcare') {
+        if (!params.healthcareMinimalDataConfirmed) {
+          showToast('For Healthcare research, confirm minimal data collection and qualified oversight terms.', 'error');
+          return null;
+        }
+        if (!entry.ethicalReviewConfirmed && !proj.ethicalApprovalRef) {
+          showToast('Healthcare enrollment requires prior ethical oversight confirmation on the study.', 'error');
+          return null;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const appId = `qaapp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const appCode = generateSubjectApplicationCode();
+      const agreedKaram = Math.max(0, Number(proj.subjectRewardKaram || 0));
+      const partialPct = Math.max(0, Math.min(100, Number(proj.partialRewardPct ?? 50)));
+      const wdPct = Math.max(0, Math.min(100, Number(proj.withdrawalRewardPct ?? 0)));
+
+      const application: QaSubjectApplication = {
+        id: appId,
+        applicationCode: appCode,
+        entryId: entry.id,
+        entrySourceNumber: entry.sourceNumber,
+        entryName: entry.name,
+        category: entry.category,
+        projectId: proj.id,
+        projectTitle: proj.title,
+        testerUid: proj.testerUid,
+        applicantUid: fb.uid,
+        applicantUin: actor.uin,
+        applicationDate: nowIso.slice(0, 10),
+        status: 'Pending',
+        consentAgreed: true,
+        healthcareMinimalDataConfirmed: entry.category === 'Healthcare' ? true : undefined,
+        agreedRewardKaram: agreedKaram,
+        partialRewardPct: partialPct,
+        withdrawalRewardPct: wdPct,
+        ethicalRewardReviewed: proj.category === 'Healthcare' ? Boolean(proj.rewardEthicallyReviewed) : true,
+        awardedKaram: 0,
+        rewardRuleApplied: 'ApplicationSubmitted',
+        rewardClaimed: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+
+      const privateContact: QaSubjectPrivateContact = {
+        id: `qacontact-${appId}`,
+        subjectId: `pending-${appId}`,
+        subjectCode: appCode,
+        projectId: proj.id,
+        entryId: entry.id,
+        applicationId: appId,
+        subjectUid: fb.uid,
+        testerUid: proj.testerUid,
+        fullName: params.applicantName.trim().slice(0, 120),
+        contactChannel: params.contactChannel.trim().slice(0, 200),
+        eligibilityInfo: params.eligibilityInfo.trim().slice(0, 800),
+        consentGiven: true,
+        allowPublicAttribution: Boolean(params.allowPublicAttribution),
+        medicalPrivacyRestricted: entry.category === 'Healthcare',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+
+      try {
+        await setDoc(doc(db, 'qa_subject_applications', appId), stripUndefinedDeep(application));
+        await setDoc(doc(db, 'qa_subject_contacts', privateContact.id), stripUndefinedDeep(privateContact));
+        _setQaSubjectApplications((prev) => [application, ...prev]);
+        _setQaSubjectContacts((prev) => [privateContact, ...prev]);
+        await appendQaAuditLog({
+          action: 'SUBJECT_APPLICATION_SUBMITTED',
+          targetType: 'application',
+          targetId: appId,
+          summary: `${actor.uin} submitted test subject application ${appCode} for "${proj.title}" (agreed participation reward: ${agreedKaram} K, PII isolated).`,
+        });
+        notifyTaggedUsers(
+          [proj.testerUid],
+          `QA Study: ${proj.title}`,
+          `New Test Subject Application ${appCode} (${actor.uin}) awaits eligibility review.`
+        );
+        showToast(`Application ${appCode} submitted! Agreed participation reward: ${agreedKaram} K. Pending review.`, 'success');
+        return application;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to submit test subject application.', 'error');
+        return null;
+      }
+    },
+    [appendQaAuditLog, currentUser, notifyTaggedUsers, qaEntries, requireAuth, showToast]
+  );
+
+  const reviewQaSubjectApplication = useCallback(
+    async (params: {
+      applicationId: string;
+      decision: 'Approved' | 'Rejected';
+      rejectionReason?: string;
+    }): Promise<boolean> => {
+      if (!requireAuth('review a test subject application')) return false;
+      const app = qaSubjectApplicationsRef.current.find((a) => a.id === params.applicationId);
+      if (!app) return false;
+      const proj = qaProjectsRef.current.find((p) => p.id === app.projectId);
+      const entry = qaEntries.find((e) => e.id === app.entryId);
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+
+      const canReview =
+        isAdminRef.current ||
+        currentUserQaRoles.includes('Reviewer') ||
+        currentUserQaRoles.includes('Administrator') ||
+        app.testerUid === fb.uid;
+      if (!canReview) {
+        showToast('Only the assigned study Tester, QA Reviewer, or Administrator can review applications.', 'error');
+        return false;
+      }
+      if (app.applicantUid === fb.uid && !isAdminRef.current) {
+        showToast('Reviewers cannot approve or reject their own test subject application.', 'error');
+        return false;
+      }
+      if (app.status !== 'Pending') {
+        showToast(`Application ${app.applicationCode} has already been processed (${app.status}).`, 'info');
+        return false;
+      }
+      if (params.decision === 'Rejected' && (!params.rejectionReason || params.rejectionReason.trim().length < 3)) {
+        showToast('Every rejection requires a clear documented eligibility or safety reason.', 'error');
+        return false;
+      }
+
+      if (params.decision === 'Approved' && app.category === 'Healthcare') {
+        if (!entry?.ethicalReviewConfirmed && !proj?.ethicalApprovalRef) {
+          showToast('Healthcare approval blocked: study requires ethical oversight reference first.', 'error');
+          return false;
+        }
+        if (app.agreedRewardKaram > 0 && !app.ethicalRewardReviewed && !proj?.rewardEthicallyReviewed) {
+          showToast('Healthcare approval blocked: Administrator must ethically review the Karam reward first.', 'error');
+          return false;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+
+      try {
+        if (params.decision === 'Approved') {
+          const existingCodes = qaSubjectsRef.current
+            .filter((s) => s.projectId === app.projectId)
+            .map((s) => s.subjectCode);
+          const subjectCode = generateUniqueSubjectCode(app.category, existingCodes);
+          const subjId = `qasubj-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+
+          const newSubject: QaTestSubject = {
+            id: subjId,
+            projectId: app.projectId,
+            entryId: app.entryId,
+            subjectCode,
+            preRegistered: true,
+            locked: Boolean(proj?.preRegistrationLocked),
+            status: 'Registered',
+            applicationId: app.id,
+            agreedRewardKaram: app.agreedRewardKaram,
+            partialRewardPct: app.partialRewardPct,
+            withdrawalRewardPct: app.withdrawalRewardPct,
+            awardedKaram: 0,
+            rewardStatus: 'Eligible',
+            rewardClaimed: false,
+            createdAt: nowIso,
+            isMock: false,
+          };
+
+          const appPatch: Partial<QaSubjectApplication> = {
+            status: 'Approved',
+            reviewedByUid: fb.uid,
+            reviewedByUin: actor.uin,
+            reviewedByName: actor.displayName,
+            reviewedAt: nowIso,
+            assignedSubjectId: subjId,
+            assignedSubjectCode: subjectCode,
+            rewardRuleApplied: 'ApplicationApproved',
+            updatedAt: nowIso,
+          };
+
+          await setDoc(doc(db, 'qa_test_subjects', subjId), stripUndefinedDeep(newSubject));
+          await updateDoc(doc(db, 'qa_subject_applications', app.id), stripUndefinedDeep(appPatch));
+          await updateDoc(doc(db, 'qa_subject_contacts', `qacontact-${app.id}`), {
+            subjectId: subjId,
+            subjectCode,
+            updatedAt: nowIso,
+          }).catch(() => {});
+
+          _setQaSubjects((prev) => [...prev, newSubject]);
+          _setQaSubjectApplications((prev) => prev.map((a) => (a.id === app.id ? { ...a, ...appPatch } : a)));
+          _setQaSubjectContacts((prev) =>
+            prev.map((c) =>
+              c.applicationId === app.id ? { ...c, subjectId: subjId, subjectCode, updatedAt: nowIso } : c
+            )
+          );
+
+          await appendQaAuditLog({
+            action: 'SUBJECT_APPLICATION_APPROVED',
+            targetType: 'application',
+            targetId: app.id,
+            summary: `Approved ${app.applicationCode} (${app.applicantUin}); assigned ${subjectCode} & locked ${app.agreedRewardKaram} K eligibility before testing.`,
+          });
+          notifyTaggedUsers(
+            [app.applicantUid],
+            app.projectTitle,
+            `Application ${app.applicationCode} APPROVED! Assigned ID: ${subjectCode}. Agreed reward: ${app.agreedRewardKaram} K.`
+          );
+          showToast(`Approved ${app.applicationCode} — registered ${subjectCode} (${app.agreedRewardKaram} K eligible).`, 'success');
+          return true;
+        }
+
+        const reason = params.rejectionReason!.trim();
+        const rejectPatch: Partial<QaSubjectApplication> = {
+          status: 'Rejected',
+          rejectionReason: reason,
+          reviewedByUid: fb.uid,
+          reviewedByUin: actor.uin,
+          reviewedByName: actor.displayName,
+          reviewedAt: nowIso,
+          awardedKaram: 0,
+          rewardRuleApplied: 'ApplicationSubmitted',
+          updatedAt: nowIso,
+        };
+        await updateDoc(doc(db, 'qa_subject_applications', app.id), stripUndefinedDeep(rejectPatch));
+        _setQaSubjectApplications((prev) => prev.map((a) => (a.id === app.id ? { ...a, ...rejectPatch } : a)));
+
+        await appendQaAuditLog({
+          action: 'SUBJECT_APPLICATION_REJECTED',
+          targetType: 'application',
+          targetId: app.id,
+          summary: `Rejected ${app.applicationCode} (${app.applicantUin}) with documented reason: "${reason.slice(0, 120)}".`,
+        });
+        notifyTaggedUsers(
+          [app.applicantUid],
+          app.projectTitle,
+          `Application ${app.applicationCode} Rejected: ${reason}`
+        );
+        showToast(`Application ${app.applicationCode} rejected with documented reason.`, 'info');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to process test subject application review.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, currentUserQaRoles, notifyTaggedUsers, qaEntries, requireAuth, showToast]
+  );
+
+  const withdrawQaSubjectApplication = useCallback(
+    async (applicationId: string, reason?: string): Promise<boolean> => {
+      if (!requireAuth('withdraw a test subject application')) return false;
+      const app = qaSubjectApplicationsRef.current.find((a) => a.id === applicationId);
+      if (!app) return false;
+      const fb = firebaseUserRef.current!;
+      if (app.applicantUid !== fb.uid && !isAdminRef.current) {
+        showToast('Only the applicant can withdraw their application.', 'error');
+        return false;
+      }
+      if (app.status !== 'Pending' && app.status !== 'Approved') {
+        showToast(`Cannot withdraw an application that is already ${app.status}.`, 'info');
+        return false;
+      }
+
+      const nowIso = new Date().toISOString();
+      const wdReason = (reason?.trim() || 'Participant voluntarily withdrew prior to test completion.').slice(0, 400);
+      const patch: Partial<QaSubjectApplication> = {
+        status: 'Withdrawn',
+        withdrawalReason: wdReason,
+        outcomeRecorded: 'Withdrawn',
+        awardedKaram: 0,
+        rewardRuleApplied: 'WithdrawalTerms',
+        updatedAt: nowIso,
+      };
+
+      try {
+        await updateDoc(doc(db, 'qa_subject_applications', app.id), stripUndefinedDeep(patch));
+        _setQaSubjectApplications((prev) => prev.map((a) => (a.id === app.id ? { ...a, ...patch } : a)));
+
+        if (app.assignedSubjectId) {
+          await updateDoc(doc(db, 'qa_test_subjects', app.assignedSubjectId), {
+            status: 'Withdrawn',
+            outcomeSummary: wdReason,
+            recordedByUid: fb.uid,
+            recordedByUin: currentUser.uin,
+            recordedAt: nowIso,
+          }).catch(() => {});
+          _setQaSubjects((prev) =>
+            prev.map((s) =>
+              s.id === app.assignedSubjectId
+                ? {
+                    ...s,
+                    status: 'Withdrawn',
+                    outcomeSummary: wdReason,
+                    recordedByUid: fb.uid,
+                    recordedByUin: currentUser.uin,
+                    recordedAt: nowIso,
+                  }
+                : s
+            )
+          );
+        }
+
+        await appendQaAuditLog({
+          action: 'SUBJECT_APPLICATION_WITHDRAWN',
+          targetType: 'application',
+          targetId: app.id,
+          summary: `${app.applicantUin} withdrew ${app.applicationCode} (${app.assignedSubjectCode || 'Pending'}) — retained in No Subject Exclusion log.`,
+        });
+        showToast(
+          app.withdrawalRewardPct > 0 && app.status === 'Approved'
+            ? `Application ${app.applicationCode} marked Withdrawn. Tester may finalize ${app.withdrawalRewardPct}% withdrawal terms if partial study effort occurred.`
+            : `Application ${app.applicationCode} withdrawn and documented transparently.`,
+          'info'
+        );
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to withdraw application.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser.uin, requireAuth, showToast]
   );
 
   const addQaPreRegisteredSubject = useCallback(
@@ -8454,6 +9746,10 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         preRegistered: !proj.preRegistrationLocked,
         locked: proj.preRegistrationLocked,
         status: 'Registered',
+        agreedRewardKaram: proj.subjectRewardKaram ?? 0,
+        partialRewardPct: proj.partialRewardPct ?? 50,
+        withdrawalRewardPct: proj.withdrawalRewardPct ?? 0,
+        rewardStatus: (proj.subjectRewardKaram ?? 0) > 0 ? 'Eligible' : 'NoReward',
         createdAt: nowIso,
         isMock: false,
       };
@@ -8551,22 +9847,55 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const recordQaSubjectOutcome = useCallback(
-    async (subjectId: string, status: QaSubjectOutcome, outcomeSummary: string): Promise<boolean> => {
+    async (
+      subjectId: string,
+      status: QaSubjectOutcome,
+      outcomeSummary: string,
+      participationRequirementsFulfilled = true
+    ): Promise<boolean> => {
       if (!requireAuth('record a subject test outcome')) return false;
-      const subj = qaSubjects.find((s) => s.id === subjectId);
+      const subj = qaSubjectsRef.current.find((s) => s.id === subjectId);
       if (!subj) return false;
+      const proj = qaProjectsRef.current.find((p) => p.id === subj.projectId);
+      const linkedApp = subj.applicationId
+        ? qaSubjectApplicationsRef.current.find((a) => a.id === subj.applicationId)
+        : qaSubjectApplicationsRef.current.find((a) => a.assignedSubjectId === subj.id);
       const fb = firebaseUserRef.current!;
       const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
       const nowIso = new Date().toISOString();
 
+      const agreedReward = linkedApp?.agreedRewardKaram ?? subj.agreedRewardKaram ?? proj?.subjectRewardKaram ?? 0;
+      const partialPct = linkedApp?.partialRewardPct ?? subj.partialRewardPct ?? proj?.partialRewardPct ?? 50;
+      const wdPct = linkedApp?.withdrawalRewardPct ?? subj.withdrawalRewardPct ?? proj?.withdrawalRewardPct ?? 0;
+
+      const calc = calculateSubjectParticipationReward({
+        outcome: status,
+        agreedRewardKaram: agreedReward,
+        partialRewardPct: partialPct,
+        withdrawalRewardPct: wdPct,
+        participationRequirementsFulfilled,
+      });
+
+      if (
+        proj?.category === 'Healthcare' &&
+        calc.awardedKaram > 0 &&
+        !(linkedApp?.ethicalRewardReviewed || proj.rewardEthicallyReviewed)
+      ) {
+        showToast('Healthcare safety gate: Administrator must ethically approve the reward before crediting participants.', 'error');
+        return false;
+      }
+
       try {
-        await updateDoc(doc(db, 'qa_test_subjects', subjectId), {
+        await updateDoc(doc(db, 'qa_test_subjects', subjectId), stripUndefinedDeep({
           status,
           outcomeSummary: outcomeSummary.trim(),
+          participationRequirementsFulfilled,
+          awardedKaram: calc.awardedKaram,
+          rewardStatus: calc.rewardStatus,
           recordedByUid: fb.uid,
           recordedByUin: actor.uin,
           recordedAt: nowIso,
-        });
+        }));
         _setQaSubjects((prev) =>
           prev.map((s) =>
             s.id === subjectId
@@ -8574,6 +9903,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                   ...s,
                   status,
                   outcomeSummary: outcomeSummary.trim(),
+                  participationRequirementsFulfilled,
+                  awardedKaram: calc.awardedKaram,
+                  rewardStatus: calc.rewardStatus,
                   recordedByUid: fb.uid,
                   recordedByUin: actor.uin,
                   recordedAt: nowIso,
@@ -8581,20 +9913,59 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               : s
           )
         );
+
+        if (linkedApp) {
+          const nextAppStatus =
+            status === 'Withdrawn'
+              ? 'Withdrawn'
+              : linkedApp.status === 'Withdrawn'
+                ? 'Withdrawn'
+                : 'Approved';
+          const appUpdate: Partial<QaSubjectApplication> = {
+            status: nextAppStatus,
+            outcomeRecorded: status,
+            participationRequirementsFulfilled,
+            awardedKaram: calc.awardedKaram,
+            rewardRuleApplied: calc.ruleApplied as QaSubjectRewardRuleApplied,
+            updatedAt: nowIso,
+          };
+          await updateDoc(doc(db, 'qa_subject_applications', linkedApp.id), stripUndefinedDeep(appUpdate));
+          _setQaSubjectApplications((prev) =>
+            prev.map((a) => (a.id === linkedApp.id ? { ...a, ...appUpdate } : a))
+          );
+          if (calc.awardedKaram > 0) {
+            notifyTaggedUsers(
+              [linkedApp.applicantUid],
+              linkedApp.projectTitle,
+              `+${calc.awardedKaram} Karam earned for test subject participation (${subj.subjectCode} — ${status}).`
+            );
+          }
+        }
+
         await appendQaAuditLog({
-          action: 'SUBJECT_OUTCOME_RECORDED',
+          action: calc.awardedKaram > 0 ? 'SUBJECT_PARTICIPATION_REWARDED' : 'SUBJECT_OUTCOME_RECORDED',
           targetType: 'subject',
           targetId: subjectId,
-          summary: `Recorded outcome "${status}" for coded subject ${subj.subjectCode}.`,
+          summary: `Recorded "${status}" for ${subj.subjectCode}. ${calc.explanation}`,
         });
-        showToast(`Recorded ${status} outcome for ${subj.subjectCode}.`, 'success');
+
+        showToast(
+          calc.awardedKaram > 0
+            ? `Recorded ${status} for ${subj.subjectCode} (+${calc.awardedKaram} K participation reward authorized).`
+            : `Recorded ${status} outcome for ${subj.subjectCode}.`,
+          'success'
+        );
+
+        if (linkedApp && linkedApp.applicantUid === fb.uid && calc.awardedKaram > 0 && !linkedApp.rewardClaimed) {
+          void reconcilePendingKaram();
+        }
         return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to record subject outcome.', 'error');
         return false;
       }
     },
-    [appendQaAuditLog, currentUser, qaSubjects, requireAuth, showToast]
+    [appendQaAuditLog, currentUser, notifyTaggedUsers, reconcilePendingKaram, requireAuth, showToast]
   );
 
   const saveQaTestResult = useCallback(
@@ -8914,6 +10285,1658 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [appendQaAuditLog, currentUser, payKaram, qaCompletions, qaEntries, requireAuth, showToast]
   );
 
+  // -------------------------------------------------------------------------
+  // 16-20. Student Research Contributions, Karam Rules, SAIP Patents, 20% Licensing & Certificates
+  // -------------------------------------------------------------------------
+
+  const openQaCertificateModal = useCallback((certNumberOrId: string | null) => {
+    setQaCertificateModalNumber(certNumberOrId);
+  }, []);
+
+  const closeQaCertificateModal = useCallback(() => {
+    setQaCertificateModalNumber(null);
+  }, []);
+
+  const updateQaKaramConfig = useCallback(
+    async (
+      nextConfig: Omit<QaKaramEvaluationConfig, 'id' | 'updatedByUid' | 'updatedByName' | 'updatedAt'>
+    ): Promise<boolean> => {
+      if (!requireAuth('update Student Karam evaluation rules')) return false;
+      if (!isAdminRef.current) {
+        showToast('Restricted: Only Administrators can modify Karam evaluation rules & rewards.', 'error');
+        return false;
+      }
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+      const updated: QaKaramEvaluationConfig = {
+        ...nextConfig,
+        id: 'qa_karam_rules',
+        updatedByUid: fb.uid,
+        updatedByName: actor.displayName,
+        updatedAt: nowIso,
+      };
+      try {
+        await setDoc(doc(db, 'platform_config', 'qa_karam_rules'), {
+          id: 'qa_karam_rules',
+          domain: 'qa_karam_rules',
+          ownerUid: fb.uid,
+          title: 'QA Student Research 7-Criterion Karam Evaluation Rules',
+          payload: stripUndefinedDeep(updated),
+          isMock: false,
+          updatedAt: nowIso,
+        });
+        _setQaKaramConfig(updated);
+        await appendQaAuditLog({
+          action: 'KARAM_RULES_UPDATED',
+          targetType: 'role',
+          targetId: 'qa_karam_rules',
+          summary: `Admin ${actor.uin} updated 7-criterion Karam reward rules (Range ${updated.minRewardKaram}-${updated.maxRewardKaram} Karam).`,
+        });
+        showToast('Updated Student Research Karam evaluation rules.', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to save Karam evaluation rules.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, requireAuth, showToast]
+  );
+
+  const submitQaContribution = useCallback(
+    async (params: {
+      entryId: string;
+      contributionKind: QaContributionKind;
+      targetFieldKeys: string[];
+      title: string;
+      content: string;
+      scientificExplanation?: string;
+      referencesText?: string;
+      practicalInstructions?: string;
+      testingEvidenceUrl?: string;
+    }): Promise<QaResearchContribution | null> => {
+      if (!requireAuth('submit a student research contribution')) return null;
+      const entry = qaEntries.find((e) => e.id === params.entryId);
+      if (!entry) return null;
+      if (!params.title.trim() || !params.content.trim()) {
+        showToast('Enter a clear title and added research value before submitting.', 'error');
+        return null;
+      }
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+      const contrib: QaResearchContribution = {
+        id: `qacontrib-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        entryId: entry.id,
+        entrySourceNumber: entry.sourceNumber,
+        entryName: entry.name,
+        category: entry.category,
+        contributorUid: fb.uid,
+        contributorUin: actor.uin,
+        contributorName: actor.displayName,
+        contributionKind: params.contributionKind,
+        targetFieldKeys: params.targetFieldKeys.length > 0 ? params.targetFieldKeys : ['scientificPrinciples'],
+        title: params.title.trim().slice(0, 180),
+        content: params.content.trim(),
+        scientificExplanation: params.scientificExplanation?.trim() || undefined,
+        referencesText: params.referencesText?.trim() || undefined,
+        practicalInstructions: params.practicalInstructions?.trim() || undefined,
+        testingEvidenceUrl: params.testingEvidenceUrl?.trim() || undefined,
+        status: 'SubmittedForReview',
+        rewardKaram: 0,
+        rewardClaimed: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      try {
+        await setDoc(doc(db, 'qa_contributions', contrib.id), stripUndefinedDeep(contrib));
+        _setQaContributions((prev) => [contrib, ...prev]);
+        await appendQaAuditLog({
+          action: 'CONTRIBUTION_SUBMITTED',
+          targetType: 'contribution',
+          targetId: contrib.id,
+          summary: `${actor.uin} submitted ${contrib.contributionKind} contribution on ${entry.sourceNumber} for QA review.`,
+        });
+        showToast('Contribution submitted for independent QA value evaluation.', 'success');
+        return contrib;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to submit contribution.', 'error');
+        return null;
+      }
+    },
+    [appendQaAuditLog, currentUser, qaEntries, requireAuth, showToast]
+  );
+
+  const issueQaCertificateInternal = useCallback(
+    async (params: {
+      studentUid: string;
+      certificateCategory: QaCertificateCategory;
+      distinctionType: QaCertificateDistinction;
+      entry: QaResearchEntry;
+      contributionId?: string;
+      inventionId?: string;
+      contributionDescription: string;
+      qaScore: number;
+      practicalExamResult?: string;
+      verifierUid: string;
+      verifierName: string;
+    }): Promise<QaCertificate | null> => {
+      const student = usersRef.current.find((u) => u.uid === params.studentUid);
+      const studentUin = student?.uin || 'UIN-2';
+      const studentName = student?.displayName || 'Akrmna Student Researcher';
+      const certNum = generateQaCertificateNumber(params.certificateCategory);
+      const nowIso = new Date().toISOString();
+      const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://akrmna.com';
+      const verificationUrl = `${baseOrigin}/?cert=${encodeURIComponent(certNum)}`;
+      const isHealthcare =
+        params.certificateCategory === 'Healthcare Research Certificate' ||
+        params.entry.category === 'Healthcare';
+      const cert: QaCertificate = {
+        id: `qacert-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        certificateNumber: certNum,
+        studentUid: params.studentUid,
+        studentUin,
+        studentName,
+        certificateCategory: params.certificateCategory,
+        distinctionType: params.distinctionType,
+        entryId: params.entry.id,
+        entryName: params.entry.name,
+        sourceNumber: params.entry.sourceNumber,
+        contributionId: params.contributionId,
+        inventionId: params.inventionId,
+        contributionDescription: params.contributionDescription.trim().slice(0, 600),
+        qaScore: Math.max(0, Math.min(100, Math.round(params.qaScore))),
+        practicalExamResult: params.practicalExamResult?.trim() || undefined,
+        certificationDate: nowIso.slice(0, 10),
+        issuingOrganization: 'Akrmna',
+        verificationUrl,
+        status: 'Active',
+        verifiedByUid: params.verifierUid,
+        verifiedByName: params.verifierName,
+        medicalDisclaimer: isHealthcare ? QA_HEALTHCARE_CERT_NOTICE : undefined,
+        credentialDisclaimer: QA_CERT_NON_GOV_DISCLAIMER,
+        createdAt: nowIso,
+        isMock: false,
+      };
+      await setDoc(doc(db, 'qa_certificates', cert.id), stripUndefinedDeep(cert));
+      _setQaCertificates((prev) => [cert, ...prev]);
+      await appendQaAuditLog({
+        action: 'CERTIFICATE_ISSUED',
+        targetType: 'certificate',
+        targetId: cert.id,
+        summary: `Issued ${cert.certificateCategory} (${cert.certificateNumber}) to ${cert.studentUin} on ${cert.sourceNumber}.`,
+      });
+      notifyTaggedUsers(
+        [params.studentUid],
+        `Certificate Issued: ${cert.certificateCategory}`,
+        `Verified certificate ${cert.certificateNumber} is now active for ${cert.sourceNumber}. Open your Research Dashboard to share/verify.`
+      );
+      return cert;
+    },
+    [appendQaAuditLog, notifyTaggedUsers]
+  );
+
+  const issueQaCertificate = useCallback(
+    async (params: {
+      studentUid: string;
+      certificateCategory: QaCertificateCategory;
+      distinctionType: QaCertificateDistinction;
+      entryId: string;
+      contributionId?: string;
+      inventionId?: string;
+      contributionDescription: string;
+      qaScore: number;
+      practicalExamResult?: string;
+    }): Promise<QaCertificate | null> => {
+      if (!requireAuth('issue an Akrmna Student Certificate')) return null;
+      if (!currentUserQaRoles.includes('Reviewer') && !currentUserQaRoles.includes('Administrator')) {
+        showToast('Restricted: Only verified QA Reviewers or Administrators can issue certificates.', 'error');
+        return null;
+      }
+      const entry = qaEntries.find((e) => e.id === params.entryId);
+      if (!entry) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      try {
+        const cert = await issueQaCertificateInternal({
+          studentUid: params.studentUid,
+          certificateCategory: params.certificateCategory,
+          distinctionType: params.distinctionType,
+          entry,
+          contributionId: params.contributionId,
+          inventionId: params.inventionId,
+          contributionDescription: params.contributionDescription,
+          qaScore: params.qaScore,
+          practicalExamResult: params.practicalExamResult,
+          verifierUid: fb.uid,
+          verifierName: actor.displayName,
+        });
+        if (cert) {
+          showToast(`Issued ${cert.certificateNumber} (${cert.certificateCategory}).`, 'success');
+        }
+        return cert;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to issue certificate.', 'error');
+        return null;
+      }
+    },
+    [currentUser, currentUserQaRoles, issueQaCertificateInternal, qaEntries, requireAuth, showToast]
+  );
+
+  const revokeQaCertificate = useCallback(
+    async (certificateId: string, reason: string): Promise<boolean> => {
+      if (!requireAuth('revoke a certificate')) return false;
+      if (!currentUserQaRoles.includes('Reviewer') && !currentUserQaRoles.includes('Administrator')) {
+        showToast('Restricted: Only QA Reviewers or Administrators can revoke certificates.', 'error');
+        return false;
+      }
+      const cert = qaCertificatesRef.current.find((c) => c.id === certificateId);
+      if (!cert) return false;
+      try {
+        await updateDoc(doc(db, 'qa_certificates', certificateId), {
+          status: 'Revoked',
+          credentialDisclaimer: `${cert.credentialDisclaimer} [Revoked: ${reason.trim() || 'Administrative review'}]`,
+        });
+        _setQaCertificates((prev) =>
+          prev.map((c) => (c.id === certificateId ? { ...c, status: 'Revoked' } : c))
+        );
+        await appendQaAuditLog({
+          action: 'CERTIFICATE_REVOKED',
+          targetType: 'certificate',
+          targetId: certificateId,
+          summary: `Revoked ${cert.certificateNumber}: ${reason.trim() || 'Administrative review'}`,
+        });
+        showToast(`Certificate ${cert.certificateNumber} revoked.`, 'info');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to revoke certificate.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUserQaRoles, requireAuth, showToast]
+  );
+
+  const evaluateQaContribution = useCallback(
+    async (params: {
+      contributionId: string;
+      decision: 'Approved' | 'ChangesRequested' | 'Rejected';
+      scores: QaKaramEvaluationScores;
+      practicalAssessmentResult?: 'Passed' | 'NotApplicable' | 'NeedsImprovement';
+      practicalExamScore?: number;
+      reviewerNotes: string;
+      applyChangesToEntry?: boolean;
+      issueCertificateNow?: boolean;
+    }): Promise<boolean> => {
+      if (!requireAuth('evaluate student research contributions')) return false;
+      if (!currentUserQaRoles.includes('Reviewer') && !currentUserQaRoles.includes('Administrator')) {
+        showToast('Restricted: Only QA Reviewers or Administrators can evaluate and reward contributions.', 'error');
+        return false;
+      }
+      const contrib = qaContributionsRef.current.find((c) => c.id === params.contributionId);
+      if (!contrib) return false;
+      const fb = firebaseUserRef.current!;
+      if (contrib.contributorUid === fb.uid && !isAdminRef.current) {
+        showToast('Self-approval prevented: Another QA Reviewer or Administrator must approve your contribution.', 'error');
+        return false;
+      }
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const practicalPassed = params.practicalAssessmentResult === 'Passed';
+      const evalCalc = calculateContributionKaram(params.scores, qaKaramConfig, practicalPassed);
+      if (params.decision === 'Approved' && !evalCalc.eligible) {
+        showToast(
+          `Weighted QA score (${evalCalc.weightedScore}/10) is below the required minimum (${qaKaramConfig.minWeightedScoreToApprove}/10) for Karam rewards.`,
+          'error'
+        );
+        return false;
+      }
+      const finalRewardKaram = params.decision === 'Approved' ? evalCalc.rewardKaram : 0;
+      const nowIso = new Date().toISOString();
+
+      try {
+        await updateDoc(doc(db, 'qa_contributions', contrib.id), stripUndefinedDeep({
+          status: params.decision,
+          evaluationScores: params.scores,
+          weightedScore: evalCalc.weightedScore,
+          rewardKaram: finalRewardKaram,
+          practicalAssessmentResult: params.practicalAssessmentResult || 'NotApplicable',
+          practicalExamScore:
+            typeof params.practicalExamScore === 'number' ? params.practicalExamScore : undefined,
+          reviewerUid: fb.uid,
+          reviewerUin: actor.uin,
+          reviewerName: actor.displayName,
+          reviewerNotes: params.reviewerNotes.trim() || `Marked ${params.decision} (Score ${evalCalc.weightedScore}/10).`,
+          reviewedAt: nowIso,
+          updatedAt: nowIso,
+        }));
+
+        _setQaContributions((prev) =>
+          prev.map((c) =>
+            c.id === contrib.id
+              ? {
+                  ...c,
+                  status: params.decision,
+                  evaluationScores: params.scores,
+                  weightedScore: evalCalc.weightedScore,
+                  rewardKaram: finalRewardKaram,
+                  practicalAssessmentResult: params.practicalAssessmentResult || 'NotApplicable',
+                  practicalExamScore: params.practicalExamScore,
+                  reviewerUid: fb.uid,
+                  reviewerUin: actor.uin,
+                  reviewerName: actor.displayName,
+                  reviewerNotes: params.reviewerNotes.trim() || `Marked ${params.decision}.`,
+                  reviewedAt: nowIso,
+                  updatedAt: nowIso,
+                }
+              : c
+          )
+        );
+
+        const entry = qaEntries.find((e) => e.id === contrib.entryId);
+        if (entry && params.decision === 'Approved') {
+          if (params.applyChangesToEntry !== false) {
+            const nextFields = { ...(entry.fields as unknown as Record<string, string>) };
+            const combinedAdd = [
+              contrib.content,
+              contrib.scientificExplanation ? `Scientific Explanation: ${contrib.scientificExplanation}` : '',
+              contrib.practicalInstructions ? `Practical Steps: ${contrib.practicalInstructions}` : '',
+              contrib.referencesText ? `References: ${contrib.referencesText}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n');
+            for (const fKey of contrib.targetFieldKeys) {
+              const prevVal = String(nextFields[fKey] || '').trim();
+              nextFields[fKey] = prevVal
+                ? `${prevVal}\n\n[Contributor ${contrib.contributorUin}]: ${combinedAdd}`
+                : combinedAdd;
+            }
+            const nextTypedFields = nextFields as unknown as QaCategoryFieldsUnion;
+            const nextMarket = extractMarketValueFromFields(entry.category, nextTypedFields) || entry.marketValue;
+            await updateDoc(doc(db, 'qa_entries', entry.id), {
+              fields: nextTypedFields,
+              marketValue: nextMarket,
+              lastUpdated: nowIso,
+            });
+            _setQaEntries((prev) =>
+              prev.map((e) =>
+                e.id === entry.id
+                  ? { ...e, fields: nextTypedFields, marketValue: nextMarket, lastUpdated: nowIso }
+                  : e
+              )
+            );
+            const rev: QaRevisionEntry = {
+              id: `qarev-contrib-${Date.now()}`,
+              targetType: 'entry',
+              targetId: entry.id,
+              entryId: entry.id,
+              fieldChanged: contrib.targetFieldKeys.join(', '),
+              previousValue: 'Prior field content before student contribution merge',
+              newValue: `Merged contribution ${contrib.title} by ${contrib.contributorUin}`,
+              reason: `QA-approved contribution (${evalCalc.weightedScore}/10)`,
+              editorUid: contrib.contributorUid,
+              editorUin: contrib.contributorUin,
+              editorName: contrib.contributorName,
+              createdAt: nowIso,
+            };
+            await setDoc(doc(db, 'qa_revisions', rev.id), stripUndefinedDeep(rev));
+            _setQaRevisions((prev) => [rev, ...prev]);
+          }
+
+          if (params.issueCertificateNow !== false) {
+            const alreadyIssued = qaCertificatesRef.current.some(
+              (cert) => cert.contributionId === contrib.id && cert.status === 'Active'
+            );
+            if (!alreadyIssued) {
+              const qaPct = Math.round(evalCalc.weightedScore * 10);
+              await issueQaCertificateInternal({
+                studentUid: contrib.contributorUid,
+                certificateCategory: mapCategoryToResearchCertificate(entry.category),
+                distinctionType: 'Research Completion',
+                entry,
+                contributionId: contrib.id,
+                contributionDescription: `${contrib.title}: ${contrib.content.slice(0, 220)}`,
+                qaScore: qaPct,
+                practicalExamResult: practicalPassed
+                  ? `Passed Practical Assessment${typeof params.practicalExamScore === 'number' ? ` (${params.practicalExamScore}%)` : ''}`
+                  : 'Research Verification Completed (No Practical Exam)',
+                verifierUid: fb.uid,
+                verifierName: actor.displayName,
+              });
+              if (practicalPassed) {
+                await issueQaCertificateInternal({
+                  studentUid: contrib.contributorUid,
+                  certificateCategory: 'Practical Implementation Certificate',
+                  distinctionType: 'Practical Competency',
+                  entry,
+                  contributionId: `${contrib.id}-prac`,
+                  contributionDescription: `Demonstrated evaluated practical competency on ${entry.sourceNumber} (${contrib.title}).`,
+                  qaScore: typeof params.practicalExamScore === 'number' ? params.practicalExamScore : qaPct,
+                  practicalExamResult: `Competent (${typeof params.practicalExamScore === 'number' ? params.practicalExamScore : qaPct}%)`,
+                  verifierUid: fb.uid,
+                  verifierName: actor.displayName,
+                });
+              }
+            }
+          }
+        }
+
+        await appendQaAuditLog({
+          action: `CONTRIBUTION_${params.decision.toUpperCase()}`,
+          targetType: 'contribution',
+          targetId: contrib.id,
+          summary: `${actor.uin} evaluated ${contrib.contributorUin}'s contribution on ${contrib.entrySourceNumber}: ${params.decision} (Weighted ${evalCalc.weightedScore}/10 -> ${finalRewardKaram} Karam).`,
+        });
+
+        if (params.decision === 'Approved') {
+          notifyTaggedUsers(
+            [contrib.contributorUid],
+            `Contribution Approved (+${finalRewardKaram} Karam)`,
+            `Your contribution "${contrib.title}" on ${contrib.entrySourceNumber} scored ${evalCalc.weightedScore}/10 and earned +${finalRewardKaram} Karam! Sign in or sync your wallet to claim.`
+          );
+          if (contrib.contributorUid === fb.uid) {
+            void reconcilePendingKaram();
+          }
+        }
+        showToast(
+          params.decision === 'Approved'
+            ? `Approved contribution (${evalCalc.weightedScore}/10) -> +${finalRewardKaram} Karam awarded!`
+            : `Contribution marked ${params.decision}.`,
+          params.decision === 'Approved' ? 'success' : 'info'
+        );
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to evaluate contribution.', 'error');
+        return false;
+      }
+    },
+    [
+      appendQaAuditLog,
+      currentUser,
+      currentUserQaRoles,
+      issueQaCertificateInternal,
+      notifyTaggedUsers,
+      qaEntries,
+      qaKaramConfig,
+      reconcilePendingKaram,
+      requireAuth,
+      showToast,
+    ]
+  );
+
+  const submitQaInvention = useCallback(
+    async (params: {
+      entryId: string;
+      title: string;
+      technicalSummary: string;
+      noveltyClaims: string;
+      isConfidential: boolean;
+      legalNoticeAccepted: boolean;
+      coInventors: QaCoInventor[];
+      runAiSaipCheck?: boolean;
+    }): Promise<QaInventionRecord | null> => {
+      if (!requireAuth('submit an invention & run AI SAIP patent check')) return null;
+      if (!params.legalNoticeAccepted) {
+        showToast('Please acknowledge the non-legal-advice notice before running patent check.', 'error');
+        return null;
+      }
+      const entry = qaEntries.find((e) => e.id === params.entryId);
+      if (!entry) return null;
+      const shareSum = params.coInventors.reduce((acc, c) => acc + Number(c.sharePct || 0), 0);
+      if (params.coInventors.length === 0 || Math.abs(shareSum - 100) > 0.2) {
+        showToast(`Co-inventor ownership shares must total 100% (currently ${shareSum}%).`, 'error');
+        return null;
+      }
+
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+
+      const resolvedCoInventors: QaCoInventor[] = params.coInventors.map((c) => {
+        const matched = usersRef.current.find((u) => u.uin.toUpperCase() === c.uin.trim().toUpperCase());
+        return {
+          uid: c.uid || matched?.uid,
+          uin: c.uin.trim().toUpperCase(),
+          name: c.name.trim() || matched?.displayName || c.uin.trim(),
+          sharePct: Number(c.sharePct),
+        };
+      });
+      const contributorUids = Array.from(
+        new Set([fb.uid, ...resolvedCoInventors.map((c) => c.uid).filter((x): x is string => Boolean(x))])
+      );
+
+      let patentStatus: QaPatentStatus = 'Requires Examination';
+      let originalityAssessment =
+        'Preliminary submission saved. Independent technical and legal prior-art examination is required before filing.';
+      let similarInventions: QaSimilarInventionRef[] = [];
+      let saipUrl = '';
+      let supportingReferences: QaSupportingReference[] = [
+        {
+          title: `Internal Akrmna Patent Registry Check: ${params.title.trim()}`,
+          source: 'Internal Akrmna Patent Registry',
+          url: '',
+        },
+      ];
+      let saipChecked = false;
+
+      if (params.runAiSaipCheck !== false) {
+        try {
+          const token = await fb.getIdToken();
+          const platformPatents = [
+            ...qaEntries
+              .filter((e) => e.patentInfo?.isPatented)
+              .map((e) => ({
+                title: e.name,
+                description: e.usageSummary,
+                patentOwnerName: e.patentInfo?.patentOwnerName,
+                patentNumberOrRef: e.patentInfo?.patentNumberOrRef,
+              })),
+            ...qaInventionsRef.current
+              .filter((inv) => !inv.isConfidential)
+              .map((inv) => ({
+                title: inv.title,
+                description: inv.technicalSummary,
+                patentOwnerName: inv.inventorName,
+                patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+              })),
+            ...physicalProducts
+              .filter((p) => p.patentInfo?.isPatented)
+              .map((p) => ({
+                title: p.title,
+                description: p.description,
+                patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
+                patentNumberOrRef: p.patentInfo?.patentNumberOrRef || p.id,
+              })),
+            ...marketplaceListings
+              .filter((l) => l.patentInfo?.isPatented)
+              .map((l) => ({
+                title: l.title,
+                description: l.description,
+                patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
+                patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
+              })),
+          ];
+          const res = await fetch('/api/qa/patent-check', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              sourceNumber: entry.sourceNumber,
+              category: entry.category,
+              name: params.title.trim(),
+              summary: `${params.technicalSummary.trim()} | Novelty: ${params.noveltyClaims.trim()}`,
+              authorName: actor.displayName,
+              platformPatents,
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              patentInfo?: QaPatentRecord & {
+                patentStatus?: QaPatentStatus;
+                originalityAssessment?: string;
+                similarInventions?: QaSimilarInventionRef[];
+                supportingReferences?: QaSupportingReference[];
+                saipSearchQueryUrl?: string;
+              };
+            };
+            if (data.patentInfo) {
+              const rawStatus = data.patentInfo.patentStatus;
+              if (
+                rawStatus === 'Existing Invention' ||
+                rawStatus === 'Potentially Original' ||
+                rawStatus === 'Requires Examination' ||
+                rawStatus === 'Patent Application Submitted'
+              ) {
+                patentStatus = rawStatus;
+              } else {
+                patentStatus = 'Requires Examination';
+              }
+              if (data.patentInfo.originalityAssessment) {
+                originalityAssessment = data.patentInfo.originalityAssessment;
+              }
+              if (Array.isArray(data.patentInfo.similarInventions)) {
+                similarInventions = data.patentInfo.similarInventions;
+              }
+              if (Array.isArray(data.patentInfo.supportingReferences) && data.patentInfo.supportingReferences.length > 0) {
+                supportingReferences = data.patentInfo.supportingReferences;
+              }
+              if (data.patentInfo.saipSearchQueryUrl) {
+                saipUrl = data.patentInfo.saipSearchQueryUrl;
+              }
+              saipChecked = true;
+            }
+          }
+        } catch {
+          // Graceful fallback keeping Requires Examination
+        }
+      }
+
+      const inv: QaInventionRecord = {
+        id: `qainv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        entryId: entry.id,
+        entrySourceNumber: entry.sourceNumber,
+        entryName: entry.name,
+        category: entry.category,
+        inventorUid: fb.uid,
+        inventorUin: actor.uin,
+        inventorName: actor.displayName,
+        coInventors: resolvedCoInventors,
+        contributorUids,
+        title: params.title.trim(),
+        technicalSummary: params.technicalSummary.trim(),
+        noveltyClaims: params.noveltyClaims.trim(),
+        isConfidential: Boolean(params.isConfidential),
+        patentStatus,
+        originalityAssessment,
+        similarInventions,
+        supportingReferences,
+        saipSearchQueryUrl: saipUrl,
+        saipChecked,
+        legalNoticeAccepted: true,
+        independentVerified: false,
+        checkedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+
+      try {
+        await setDoc(doc(db, 'qa_inventions', inv.id), stripUndefinedDeep(inv));
+        _setQaInventions((prev) => [inv, ...prev]);
+        await appendQaAuditLog({
+          action: 'INVENTION_SUBMITTED',
+          targetType: 'invention',
+          targetId: inv.id,
+          summary: `${actor.uin} submitted invention "${inv.title}" (${inv.patentStatus}${inv.isConfidential ? ', Confidential Pre-Publication' : ''}).`,
+        });
+        showToast(
+          `Invention recorded [${inv.patentStatus}]${inv.isConfidential ? ' — Confidentially isolated from public browse.' : '.'}`,
+          'success'
+        );
+        return inv;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to save invention record.', 'error');
+        return null;
+      }
+    },
+    [appendQaAuditLog, currentUser, marketplaceListings, physicalProducts, qaEntries, requireAuth, showToast]
+  );
+
+  const verifyQaInventionStatus = useCallback(
+    async (params: {
+      inventionId: string;
+      nextStatus: QaPatentStatus;
+      notes: string;
+      filingOrGrantNumber?: string;
+      markIndependentlyVerified?: boolean;
+      issueInnovationCertificate?: boolean;
+    }): Promise<boolean> => {
+      if (!requireAuth('examine and update invention patent status')) return false;
+      if (!currentUserQaRoles.includes('Reviewer') && !currentUserQaRoles.includes('Administrator')) {
+        showToast('Restricted: Only QA Reviewers or Administrators can independently verify invention patent status.', 'error');
+        return false;
+      }
+      const inv = qaInventionsRef.current.find((i) => i.id === params.inventionId);
+      if (!inv) return false;
+      if (params.nextStatus === 'Patent Granted' && !params.filingOrGrantNumber?.trim() && !inv.filingOrGrantNumber) {
+        showToast('Marking Patent Granted requires a verified official patent grant or filing reference number.', 'error');
+        return false;
+      }
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+      const verifiedFlag = Boolean(params.markIndependentlyVerified ?? true);
+      const refNum = params.filingOrGrantNumber?.trim() || inv.filingOrGrantNumber;
+
+      try {
+        await updateDoc(doc(db, 'qa_inventions', inv.id), stripUndefinedDeep({
+          patentStatus: params.nextStatus,
+          independentVerified: verifiedFlag,
+          independentVerifierUid: fb.uid,
+          independentVerifierName: actor.displayName,
+          independentVerificationNotes: params.notes.trim(),
+          filingOrGrantNumber: refNum,
+          verifiedAt: nowIso,
+          updatedAt: nowIso,
+        }));
+        _setQaInventions((prev) =>
+          prev.map((i) =>
+            i.id === inv.id
+              ? {
+                  ...i,
+                  patentStatus: params.nextStatus,
+                  independentVerified: verifiedFlag,
+                  independentVerifierUid: fb.uid,
+                  independentVerifierName: actor.displayName,
+                  independentVerificationNotes: params.notes.trim(),
+                  filingOrGrantNumber: refNum,
+                  verifiedAt: nowIso,
+                  updatedAt: nowIso,
+                }
+              : i
+          )
+        );
+
+        const entry = qaEntries.find((e) => e.id === inv.entryId);
+        if (entry && (params.nextStatus === 'Patent Granted' || params.nextStatus === 'Patent Application Submitted')) {
+          const updatedPatentInfo: QaPatentRecord = {
+            checkedAt: nowIso,
+            isPatented: params.nextStatus === 'Patent Granted',
+            patentStatusLabel: `${params.nextStatus} (20% Commercial Policy)`,
+            patentOwnerName: inv.inventorName,
+            patentOwnerUid: inv.inventorUid,
+            patentOwnerUin: inv.inventorUin,
+            patentNumberOrRef: refNum || inv.id,
+            patentSummary: inv.technicalSummary,
+            royaltySharePct: 20,
+            patentSource: 'creator_claimed',
+            claimedByAuthor: true,
+          };
+          await updateDoc(doc(db, 'qa_entries', entry.id), {
+            patentInfo: stripUndefinedDeep(updatedPatentInfo),
+            lastUpdated: nowIso,
+          });
+          _setQaEntries((prev) =>
+            prev.map((e) => (e.id === entry.id ? { ...e, patentInfo: updatedPatentInfo, lastUpdated: nowIso } : e))
+          );
+        }
+
+        if (
+          entry &&
+          params.issueInnovationCertificate &&
+          verifiedFlag &&
+          ['Potentially Original', 'Patent Application Submitted', 'Patent Granted'].includes(params.nextStatus)
+        ) {
+          await issueQaCertificateInternal({
+            studentUid: inv.inventorUid,
+            certificateCategory: 'Research Innovation Certificate',
+            distinctionType: 'Original Innovation',
+            entry,
+            inventionId: inv.id,
+            contributionDescription: `Original innovation verified (${params.nextStatus}): ${inv.title}`,
+            qaScore: params.nextStatus === 'Patent Granted' ? 98 : 90,
+            practicalExamResult: refNum ? `Ref: ${refNum}` : params.nextStatus,
+            verifierUid: fb.uid,
+            verifierName: actor.displayName,
+          });
+        }
+
+        await appendQaAuditLog({
+          action: 'INVENTION_EXAMINED',
+          targetType: 'invention',
+          targetId: inv.id,
+          summary: `${actor.uin} set invention "${inv.title}" to [${params.nextStatus}]${refNum ? ` (${refNum})` : ''}.`,
+        });
+        showToast(`Invention updated to ${params.nextStatus}.`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to update invention verification.', 'error');
+        return false;
+      }
+    },
+    [
+      appendQaAuditLog,
+      currentUser,
+      currentUserQaRoles,
+      issueQaCertificateInternal,
+      qaEntries,
+      requireAuth,
+      showToast,
+    ]
+  );
+
+  const createQaLicenseAgreement = useCallback(
+    async (params: {
+      inventionId: string;
+      licenseeUin: string;
+      licenseeName: string;
+      eligibleRevenueDefinition: string;
+      licenseeContractAccepted: boolean;
+      activateImmediatelyIfOwnerOrReviewer?: boolean;
+    }): Promise<QaLicenseAgreement | null> => {
+      if (!requireAuth('create a 20% commercial licensing agreement')) return null;
+      const inv = qaInventionsRef.current.find((i) => i.id === params.inventionId);
+      if (!inv) return null;
+      if (!params.licenseeContractAccepted) {
+        showToast(
+          'Commercial licensee must explicitly accept the contractual 20% policy and legal distinction disclaimer.',
+          'error'
+        );
+        return null;
+      }
+      if (!params.eligibleRevenueDefinition.trim()) {
+        showToast('Define eligible commercial revenue upfront before creating the license.', 'error');
+        return null;
+      }
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const cleanUin = params.licenseeUin.trim().toUpperCase() || actor.uin;
+      const licenseeUser = usersRef.current.find((u) => u.uin.toUpperCase() === cleanUin);
+      const canActivate =
+        Boolean(params.activateImmediatelyIfOwnerOrReviewer) &&
+        (inv.inventorUid === fb.uid || currentUserQaRoles.includes('Reviewer') || isAdminRef.current);
+      const nowIso = new Date().toISOString();
+
+      const lic: QaLicenseAgreement = {
+        id: `qalic-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        inventionId: inv.id,
+        entryId: inv.entryId,
+        entrySourceNumber: inv.entrySourceNumber,
+        inventionTitle: inv.title,
+        legalProtectionStatus: inv.patentStatus,
+        licenseeUid: licenseeUser?.uid || fb.uid,
+        licenseeUin: cleanUin,
+        licenseeName: params.licenseeName.trim() || licenseeUser?.displayName || actor.displayName,
+        agreementRef: `LIC-AKR-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+        eligibleRevenueDefinition: params.eligibleRevenueDefinition.trim(),
+        royaltyRatePct: 20,
+        status: canActivate ? 'Active' : 'PendingAuthorization',
+        ...(canActivate ? { authorizedByUid: fb.uid, authorizedByName: actor.displayName } : {}),
+        licenseeContractAccepted: true,
+        totalEligibleRevenueUsd: 0,
+        totalEligibleRevenueKaram: 0,
+        totalInventor20PctUsd: 0,
+        totalInventor20PctKaram: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      try {
+        await setDoc(doc(db, 'qa_licenses', lic.id), stripUndefinedDeep(lic));
+        _setQaLicenses((prev) => [lic, ...prev]);
+        await appendQaAuditLog({
+          action: 'LICENSE_AGREEMENT_CREATED',
+          targetType: 'license',
+          targetId: lic.id,
+          summary: `Created 20% license ${lic.agreementRef} for "${inv.title}" (${lic.licenseeUin}) [${lic.status}].`,
+        });
+        showToast(
+          `License ${lic.agreementRef} created (${lic.status}).`,
+          lic.status === 'Active' ? 'success' : 'info'
+        );
+        return lic;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to create license agreement.', 'error');
+        return null;
+      }
+    },
+    [appendQaAuditLog, currentUser, currentUserQaRoles, requireAuth, showToast]
+  );
+
+  const authorizeQaLicenseAgreement = useCallback(
+    async (licenseId: string, status: 'Active' | 'Suspended' | 'Terminated'): Promise<boolean> => {
+      if (!requireAuth('authorize or update a commercial license')) return false;
+      const lic = qaLicensesRef.current.find((l) => l.id === licenseId);
+      if (!lic) return false;
+      const inv = qaInventionsRef.current.find((i) => i.id === lic.inventionId);
+      const fb = firebaseUserRef.current!;
+      const isAuthorizedActor =
+        inv?.inventorUid === fb.uid ||
+        currentUserQaRoles.includes('Reviewer') ||
+        isAdminRef.current;
+      if (!isAuthorizedActor) {
+        showToast('Only the primary inventor, QA Reviewer, or Administrator can authorize this license.', 'error');
+        return false;
+      }
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'qa_licenses', licenseId), {
+          status,
+          authorizedByUid: fb.uid,
+          authorizedByName: actor.displayName,
+          updatedAt: nowIso,
+        });
+        _setQaLicenses((prev) =>
+          prev.map((l) =>
+            l.id === licenseId
+              ? { ...l, status, authorizedByUid: fb.uid, authorizedByName: actor.displayName, updatedAt: nowIso }
+              : l
+          )
+        );
+        await appendQaAuditLog({
+          action: `LICENSE_${status.toUpperCase()}`,
+          targetType: 'license',
+          targetId: licenseId,
+          summary: `${actor.uin} set license ${lic.agreementRef} to ${status}.`,
+        });
+        showToast(`License ${lic.agreementRef} is now ${status}.`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to update license authorization.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, currentUserQaRoles, requireAuth, showToast]
+  );
+
+  const recordQaLicenseRevenueAndPayout = useCallback(
+    async (params: {
+      licenseId: string;
+      eligibleRevenueKaram: number;
+      notes?: string;
+    }): Promise<QaRoyaltyPayout | null> => {
+      if (!requireAuth('distribute 20% commercial innovation revenue')) return null;
+      const lic = qaLicensesRef.current.find((l) => l.id === params.licenseId);
+      if (!lic) return null;
+      if (lic.status !== 'Active' || !lic.licenseeContractAccepted) {
+        showToast('Royalty payouts require an Active, contractually confirmed license agreement.', 'error');
+        return null;
+      }
+      const inv = qaInventionsRef.current.find((i) => i.id === lic.inventionId);
+      if (!inv) {
+        showToast('Linked invention record is required to calculate co-inventor splits.', 'error');
+        return null;
+      }
+      const revKaram = Number(params.eligibleRevenueKaram);
+      if (!Number.isFinite(revKaram) || revKaram <= 0) {
+        showToast('Enter a positive eligible commercial revenue amount.', 'error');
+        return null;
+      }
+
+      const fb = firebaseUserRef.current!;
+      const payer = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const rateUsd = adminConfigRef.current.karamToUsd || 16;
+      const calc = computeTwentyPercentInnovationShare({
+        eligibleRevenueKaram: revKaram,
+        karamToUsd: rateUsd,
+        coInventors: inv.coInventors,
+      });
+
+      const txIds: string[] = [];
+      for (const split of calc.splits) {
+        if (split.amountKaram <= 0) continue;
+        if (split.uin.toUpperCase() === payer.uin.toUpperCase()) continue;
+        const ok = await payKaram({
+          toUin: split.uin,
+          amountKaram: split.amountKaram,
+          type: 'PatentRoyalty',
+          description: `20% Innovation Revenue Share (${split.sharePct}%) — ${lic.agreementRef} (${inv.entrySourceNumber})`,
+        });
+        if (!ok) {
+          showToast(`Payment halted for ${split.uin}: verify sufficient Karam balance before settling.`, 'error');
+          return null;
+        }
+        txIds.push(`tx-roy-${Date.now()}-${split.uin}`);
+      }
+
+      const nowIso = new Date().toISOString();
+      const payout: QaRoyaltyPayout = {
+        id: `qapay-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        licenseId: lic.id,
+        inventionId: inv.id,
+        entryId: inv.entryId,
+        entrySourceNumber: inv.entrySourceNumber,
+        payerUid: fb.uid,
+        payerUin: payer.uin,
+        payerName: payer.displayName,
+        eligibleRevenueKaram: revKaram,
+        eligibleRevenueUsd: calc.eligibleRevenueUsd,
+        royaltySharePct: 20,
+        totalInventor20PctKaram: calc.totalInventor20PctKaram,
+        totalInventor20PctUsd: calc.totalInventor20PctUsd,
+        splits: calc.splits,
+        ledgerTxIds: txIds,
+        notes: params.notes?.trim() || `20% commercial innovation royalty payout under ${lic.agreementRef}.`,
+        createdAt: nowIso,
+        isMock: false,
+      };
+
+      try {
+        const nextTotalRevUsd = Number((lic.totalEligibleRevenueUsd + calc.eligibleRevenueUsd).toFixed(2));
+        const nextTotalRevKaram = Number((lic.totalEligibleRevenueKaram + revKaram).toFixed(2));
+        const nextTotal20Usd = Number((lic.totalInventor20PctUsd + calc.totalInventor20PctUsd).toFixed(2));
+        const nextTotal20Karam = Number((lic.totalInventor20PctKaram + calc.totalInventor20PctKaram).toFixed(2));
+
+        await Promise.all([
+          setDoc(doc(db, 'qa_royalty_payouts', payout.id), stripUndefinedDeep(payout)),
+          updateDoc(doc(db, 'qa_licenses', lic.id), {
+            totalEligibleRevenueUsd: nextTotalRevUsd,
+            totalEligibleRevenueKaram: nextTotalRevKaram,
+            totalInventor20PctUsd: nextTotal20Usd,
+            totalInventor20PctKaram: nextTotal20Karam,
+            updatedAt: nowIso,
+          }),
+        ]);
+        _setQaRoyaltyPayouts((prev) => [payout, ...prev]);
+        _setQaLicenses((prev) =>
+          prev.map((l) =>
+            l.id === lic.id
+              ? {
+                  ...l,
+                  totalEligibleRevenueUsd: nextTotalRevUsd,
+                  totalEligibleRevenueKaram: nextTotalRevKaram,
+                  totalInventor20PctUsd: nextTotal20Usd,
+                  totalInventor20PctKaram: nextTotal20Karam,
+                  updatedAt: nowIso,
+                }
+              : l
+          )
+        );
+        await appendQaAuditLog({
+          action: 'ROYALTY_20PCT_DISTRIBUTED',
+          targetType: 'royalty',
+          targetId: payout.id,
+          summary: `${payer.uin} settled ${revKaram} Karam revenue -> distributed ${calc.totalInventor20PctKaram} Karam (20%) across ${calc.splits.length} inventor(s).`,
+        });
+        notifyTaggedUsers(
+          calc.splits.map((s) => s.uid).filter((u): u is string => Boolean(u && u !== fb.uid)),
+          `20% Innovation Revenue Paid (+${calc.totalInventor20PctKaram} Karam pool)`,
+          `${lic.agreementRef} distributed your 20% innovation share for "${inv.title}". Sync wallet to claim.`
+        );
+        showToast(
+          `Distributed 20% (${calc.totalInventor20PctKaram} Karam / $${calc.totalInventor20PctUsd}) across co-inventors!`,
+          'success'
+        );
+        return payout;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to log royalty payout.', 'error');
+        return null;
+      }
+    },
+    [appendQaAuditLog, currentUser, notifyTaggedUsers, payKaram, requireAuth, showToast]
+  );
+
+  // -------------------------------------------------------------------------
+  // 23. Private Direct Messages & User Mute Controls
+  // -------------------------------------------------------------------------
+
+  const unreadPrivateCount = useMemo(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return 0;
+    const myUid = firebaseUser.uid;
+    return privateMessages.filter(
+      (m) => m.receiverUid === myUid && !m.readByReceiver && !mutedChatUids.includes(m.senderUid)
+    ).length;
+  }, [firebaseUser, mutedChatUids, privateMessages]);
+
+  const markPrivateThreadRead = useCallback(
+    async (otherUid: string): Promise<void> => {
+      const fb = firebaseUserRef.current;
+      if (!fb || !fb.emailVerified || !otherUid) return;
+      const unreadIds = privateMessages
+        .filter((m) => m.senderUid === otherUid && m.receiverUid === fb.uid && !m.readByReceiver)
+        .map((m) => m.id);
+      if (unreadIds.length === 0) return;
+      _setPrivateMessages((prev) =>
+        prev.map((m) => (unreadIds.includes(m.id) ? { ...m, readByReceiver: true } : m))
+      );
+      await Promise.all(
+        unreadIds.map((id) =>
+          updateDoc(doc(db, 'private_messages', id), { readByReceiver: true }).catch(() => {})
+        )
+      );
+    },
+    [privateMessages]
+  );
+
+  const openPrivateChat = useCallback(
+    (targetUid?: string) => {
+      if (!requireAuth('open Private Messages')) return;
+      if (targetUid && targetUid !== firebaseUserRef.current?.uid) {
+        setActivePrivateChatUid(targetUid);
+        void markPrivateThreadRead(targetUid);
+      }
+      setPrivateChatOpen(true);
+    },
+    [markPrivateThreadRead, requireAuth]
+  );
+
+  const closePrivateChat = useCallback(() => {
+    setPrivateChatOpen(false);
+  }, []);
+
+  const sendPrivateMessage = useCallback(
+    async (receiverUid: string, rawText: string): Promise<boolean> => {
+      if (!requireAuth('send a private message')) return false;
+      const fb = firebaseUserRef.current!;
+      const text = rawText.trim().slice(0, 2000);
+      if (!text) return false;
+      if (!receiverUid || receiverUid === fb.uid) {
+        showToast('Choose another Akrmna member to message.', 'error');
+        return false;
+      }
+      const sender = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const receiver = usersRef.current.find((u) => u.uid === receiverUid);
+      const participants = [fb.uid, receiverUid].sort();
+      const threadId = `${participants[0]}__${participants[1]}`;
+      const msg: PrivateMessage = {
+        id: `pm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        threadId,
+        participants,
+        senderUid: fb.uid,
+        senderUin: sender.uin || currentUser.uin,
+        senderName: sender.displayName || currentUser.displayName,
+        receiverUid,
+        receiverUin: receiver?.uin || 'USER',
+        receiverName: receiver?.displayName || 'Member',
+        text,
+        readByReceiver: false,
+        createdAt: new Date().toISOString(),
+        isMock: false,
+      };
+      try {
+        seenPrivateMsgIdsRef.current.add(msg.id);
+        _setPrivateMessages((prev) => [...prev, msg]);
+        await setDoc(doc(db, 'private_messages', msg.id), stripUndefinedDeep(msg));
+        return true;
+      } catch (err) {
+        _setPrivateMessages((prev) => prev.filter((m) => m.id !== msg.id));
+        showToast(err instanceof Error ? err.message : 'Failed to send private message.', 'error');
+        return false;
+      }
+    },
+    [currentUser, requireAuth, showToast]
+  );
+
+  const toggleMuteChatUser = useCallback(
+    async (targetUid: string, targetName?: string): Promise<void> => {
+      if (!requireAuth('mute or unmute a member')) return;
+      const fb = firebaseUserRef.current!;
+      if (!targetUid || targetUid === fb.uid) return;
+      const currentlyMuted = mutedChatUidsRef.current.includes(targetUid);
+      const nextMuted = currentlyMuted
+        ? mutedChatUidsRef.current.filter((id) => id !== targetUid)
+        : [...mutedChatUidsRef.current, targetUid].slice(0, 200);
+      _setMutedChatUids(nextMuted);
+      try {
+        localStorage.setItem(`akrmna_muted_chat_${fb.uid}`, JSON.stringify(nextMuted));
+      } catch {
+        // ignore storage errors
+      }
+      try {
+        await setDoc(
+          doc(db, 'users_private', fb.uid),
+          { mutedChatUids: nextMuted },
+          { merge: true }
+        );
+      } catch (err) {
+        console.warn('Could not persist mutedChatUids remotely:', err);
+      }
+      showToast(
+        currentlyMuted
+          ? `Unmuted ${targetName || 'member'}. Messages and alerts resumed.`
+          : `Muted ${targetName || 'member'}. Their alerts are silenced.`,
+        'info'
+      );
+    },
+    [requireAuth, showToast]
+  );
+
+  // -------------------------------------------------------------------------
+  // 24. The Travel: Requests, Travel Agency Associations, Offers & Recognition
+  // -------------------------------------------------------------------------
+
+  const createTravelRequest = useCallback(
+    async (params: {
+      origin?: string;
+      destination: string;
+      budgetKaram: number;
+      budgetUsd?: number;
+      periodStart: string;
+      periodEnd: string;
+      travelersCount: number;
+      requirements: string;
+    }): Promise<TravelRequest | null> => {
+      if (!requireAuth('post a travel request')) return null;
+      const fb = firebaseUserRef.current!;
+      const destination = params.destination.trim();
+      if (!destination || !params.periodStart || !params.periodEnd) {
+        showToast('Destination, start date, and end date are required.', 'error');
+        return null;
+      }
+      if (params.periodEnd < params.periodStart) {
+        showToast('End date must be on or after the start date.', 'error');
+        return null;
+      }
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+      const req: TravelRequest = {
+        id: `treq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        requesterUid: fb.uid,
+        requesterUin: actor.uin,
+        requesterName: actor.displayName,
+        origin: params.origin?.trim() || undefined,
+        destination,
+        budgetKaram: Math.max(1, Number(params.budgetKaram || 0)),
+        budgetUsd: params.budgetUsd && Number(params.budgetUsd) > 0 ? Number(params.budgetUsd) : undefined,
+        periodStart: params.periodStart,
+        periodEnd: params.periodEnd,
+        travelersCount: Math.max(1, Math.min(100, Math.round(Number(params.travelersCount || 1)))),
+        requirements: params.requirements.trim().slice(0, 2000),
+        status: 'Open',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      try {
+        await setDoc(doc(db, 'travel_requests', req.id), stripUndefinedDeep(req));
+        _setTravelRequests((prev) => [req, ...prev.filter((x) => x.id !== req.id)]);
+        showToast(`Travel request to "${req.destination}" published for Travel Agency Associations.`, 'success');
+        return req;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to create travel request.', 'error');
+        return null;
+      }
+    },
+    [currentUser, requireAuth, showToast]
+  );
+
+  const cancelTravelRequest = useCallback(
+    async (requestId: string): Promise<boolean> => {
+      if (!requireAuth('cancel a travel request')) return false;
+      const fb = firebaseUserRef.current!;
+      const req = travelRequestsRef.current.find((r) => r.id === requestId);
+      if (!req || (req.requesterUid !== fb.uid && !isAdminRef.current)) return false;
+      const nowIso = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'travel_requests', requestId), {
+          status: 'Cancelled',
+          updatedAt: nowIso,
+        });
+        _setTravelRequests((prev) =>
+          prev.map((r) => (r.id === requestId ? { ...r, status: 'Cancelled', updatedAt: nowIso } : r))
+        );
+        showToast('Travel request cancelled.', 'info');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to cancel travel request.', 'error');
+        return false;
+      }
+    },
+    [requireAuth, showToast]
+  );
+
+  const registerTravelAgencyAssociation = useCallback(
+    async (params: {
+      name: string;
+      country?: string;
+      city?: string;
+      district?: string;
+      travelAgencyInfo: TravelAgencyInfo;
+    }): Promise<Association | null> => {
+      if (!requireAuth('register a Travel Agency Association')) return null;
+      const fb = firebaseUserRef.current!;
+      if (!params.name.trim()) {
+        showToast('Agency name is required.', 'error');
+        return null;
+      }
+      if (!(params.travelAgencyInfo.contactPhone || '').trim()) {
+        showToast('Contact phone is required so approved travelers can reach your agency.', 'error');
+        return null;
+      }
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const id = `assoc-trv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const lat = 21.56 + (Math.random() - 0.5) * 0.06;
+      const lng = 39.18 + (Math.random() - 0.5) * 0.06;
+      const nowIso = new Date().toISOString();
+      const binCode = `BIN-${101 + associations.length}`;
+      const country = params.country?.trim() || actor.country || 'Saudi Arabia';
+      const city = params.city?.trim() || actor.city || 'Jeddah';
+      const district = params.district?.trim() || actor.district || 'Central';
+      const created: Association = {
+        id,
+        bin: binCode,
+        name: params.name.trim(),
+        entityCategory: 'Travel Agency',
+        travelAgencyInfo: {
+          contactPhone: (params.travelAgencyInfo.contactPhone || '').trim(),
+          contactEmail: (params.travelAgencyInfo.contactEmail || '').trim() || actor.email || '',
+          officeAddress: (params.travelAgencyInfo.officeAddress || '').trim() || `${district}, ${city}, ${country}`,
+          websiteOrLink: params.travelAgencyInfo.websiteOrLink?.trim() || undefined,
+          servicesOffered: (params.travelAgencyInfo.servicesOffered || '').trim() || 'Flights, hotels, visas, ground transfers & itinerary planning',
+          operatingRegions: params.travelAgencyInfo.operatingRegions?.trim() || `${country} & International`,
+          licenseRef: params.travelAgencyInfo.licenseRef?.trim() || undefined,
+        },
+        country,
+        city,
+        district,
+        lat,
+        lng,
+        creatorUid: fb.uid,
+        creatorUin: actor.uin,
+        creatorName: actor.displayName,
+        leaderUid: fb.uid,
+        leaderUin: actor.uin,
+        leaderName: actor.displayName,
+        memberUids: [fb.uid],
+        pendingRequestUids: [],
+        leaderVotes: { [fb.uid]: fb.uid },
+        binPermissions: [
+          {
+            uid: fb.uid,
+            uin: actor.uin,
+            name: actor.displayName,
+            canPurchase: true,
+            canSell: true,
+            grantedByUid: fb.uid,
+            grantedByName: actor.displayName,
+            updatedAt: nowIso,
+          },
+        ],
+        memberStaffRoles: { [fb.uid]: 'Leader' },
+        profitDistributions: [],
+        areaScopes: [
+          {
+            scopeName: `${district} Travel Hub`,
+            country,
+            city,
+            district,
+            scopeLeaderUid: fb.uid,
+            scopeLeaderName: actor.displayName,
+          },
+        ],
+        scopeChat: [],
+        projects: [],
+        totalIncomeKaram: 0,
+        totalSpendingKaram: 0,
+        isMock: false,
+      };
+      _setAssociations((prev) => [created, ...prev]);
+      await syncRecordToFirestore('association', created.id, created.name, created, false, fb.uid);
+      await addOrUpdateMapPin({
+        id: `pin-${id}`,
+        ownerUid: fb.uid,
+        ownerUin: actor.uin,
+        ownerName: actor.displayName,
+        ownerAvatar: actor.avatarUrl,
+        kind: 'entity',
+        category: 'Business',
+        title: created.name,
+        description: `Travel Agency Association (${binCode}) — ${created.travelAgencyInfo?.servicesOffered}`,
+        lat,
+        lng,
+        scope: 'City',
+        country,
+        city,
+        district,
+        expiresAt: new Date(Date.now() + 365 * 86400000).toISOString(),
+        createdAt: nowIso,
+        isMock: false,
+        linkedEntityId: id,
+      });
+      showToast(`Registered Travel Agency Association "${created.name}" (${binCode}). You can now reply to travel requests!`, 'success');
+      return created;
+    },
+    [addOrUpdateMapPin, associations.length, currentUser, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const submitTravelOffer = useCallback(
+    async (params: {
+      requestId: string;
+      agencyId: string;
+      quotedPriceKaram: number;
+      servicesSummary: string;
+      itineraryNotes?: string;
+      inclusions?: string;
+    }): Promise<TravelOffer | null> => {
+      if (!requireAuth('reply with a Travel Agency offer')) return null;
+      const fb = firebaseUserRef.current!;
+      const req = travelRequestsRef.current.find((r) => r.id === params.requestId);
+      if (!req || req.status !== 'Open') {
+        showToast('This travel request is no longer open for offers.', 'error');
+        return null;
+      }
+      const agency = associations.find((a) => a.id === params.agencyId && a.entityCategory === 'Travel Agency');
+      if (!agency) {
+        showToast('Register or select a valid Travel Agency Association first.', 'error');
+        return null;
+      }
+      if (agency.leaderUid !== fb.uid && agency.creatorUid !== fb.uid && !agency.memberUids.includes(fb.uid) && !isAdminRef.current) {
+        showToast('You can only submit offers on behalf of a Travel Agency Association you belong to.', 'error');
+        return null;
+      }
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+      const offer: TravelOffer = {
+        id: `tofr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        requestId: req.id,
+        requesterUid: req.requesterUid,
+        requesterUin: req.requesterUin,
+        requesterName: req.requesterName,
+        agencyId: agency.id,
+        agencyName: agency.name,
+        agencyBin: getAssociationBin(agency),
+        agencyOwnerUid: fb.uid,
+        agencyOwnerUin: actor.uin,
+        agencyOwnerName: actor.displayName,
+        quotedPriceKaram: Math.max(0, Number(params.quotedPriceKaram || 0)),
+        servicesSummary: params.servicesSummary.trim().slice(0, 2500),
+        itineraryNotes: params.itineraryNotes?.trim().slice(0, 2000) || undefined,
+        inclusions: params.inclusions?.trim().slice(0, 1000) || undefined,
+        contactPhone: agency.travelAgencyInfo?.contactPhone || actor.publicContact || '',
+        contactEmail: agency.travelAgencyInfo?.contactEmail || actor.email || '',
+        officeAddress: agency.travelAgencyInfo?.officeAddress || `${agency.district}, ${agency.city}, ${agency.country}`,
+        websiteOrLink: agency.travelAgencyInfo?.websiteOrLink || undefined,
+        status: 'Pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+      try {
+        await setDoc(doc(db, 'travel_offers', offer.id), stripUndefinedDeep(offer));
+        _setTravelOffers((prev) => [offer, ...prev.filter((o) => o.id !== offer.id)]);
+        notifyTaggedUsers(
+          [req.requesterUid],
+          `New Travel Offer from ${agency.name}`,
+          `${agency.name} replied to your trip to ${req.destination} (${offer.quotedPriceKaram} Karam).`
+        );
+        showToast(`Offer sent to ${req.requesterName} from ${agency.name}.`, 'success');
+        return offer;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to submit travel offer.', 'error');
+        return null;
+      }
+    },
+    [associations, currentUser, notifyTaggedUsers, requireAuth, showToast]
+  );
+
+  const acceptTravelOffer = useCallback(
+    async (requestId: string, offerId: string): Promise<boolean> => {
+      if (!requireAuth('accept a travel agency offer')) return false;
+      const fb = firebaseUserRef.current!;
+      const req = travelRequestsRef.current.find((r) => r.id === requestId);
+      const offer = travelOffersRef.current.find((o) => o.id === offerId && o.requestId === requestId);
+      if (!req || !offer) return false;
+      if (req.requesterUid !== fb.uid && !isAdminRef.current) {
+        showToast('Only the travel requester can approve an offer.', 'error');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      const otherPending = travelOffersRef.current.filter(
+        (o) => o.requestId === requestId && o.id !== offerId && o.status === 'Pending'
+      );
+      try {
+        await Promise.all([
+          updateDoc(doc(db, 'travel_requests', requestId), {
+            status: 'Approved',
+            acceptedOfferId: offer.id,
+            acceptedAgencyId: offer.agencyId,
+            acceptedAgencyName: offer.agencyName,
+            acceptedAgencyOwnerUid: offer.agencyOwnerUid,
+            acceptedAgencyOwnerUin: offer.agencyOwnerUin,
+            updatedAt: nowIso,
+          }),
+          updateDoc(doc(db, 'travel_offers', offer.id), {
+            status: 'Approved',
+            updatedAt: nowIso,
+          }),
+          ...otherPending.map((o) =>
+            updateDoc(doc(db, 'travel_offers', o.id), { status: 'Declined', updatedAt: nowIso }).catch(() => {})
+          ),
+        ]);
+        _setTravelRequests((prev) =>
+          prev.map((r) =>
+            r.id === requestId
+              ? {
+                  ...r,
+                  status: 'Approved',
+                  acceptedOfferId: offer.id,
+                  acceptedAgencyId: offer.agencyId,
+                  acceptedAgencyName: offer.agencyName,
+                  acceptedAgencyOwnerUid: offer.agencyOwnerUid,
+                  acceptedAgencyOwnerUin: offer.agencyOwnerUin,
+                  updatedAt: nowIso,
+                }
+              : r
+          )
+        );
+        _setTravelOffers((prev) =>
+          prev.map((o) => {
+            if (o.id === offer.id) return { ...o, status: 'Approved', updatedAt: nowIso };
+            if (o.requestId === requestId && o.status === 'Pending') return { ...o, status: 'Declined', updatedAt: nowIso };
+            return o;
+          })
+        );
+        notifyTaggedUsers(
+          [offer.agencyOwnerUid],
+          `Offer Approved for ${req.destination}!`,
+          `${req.requesterName} accepted ${offer.agencyName}'s offer. Full contact info is now shared.`
+        );
+        showToast(`Approved "${offer.agencyName}"! Their contact info is now unlocked.`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to approve travel offer.', 'error');
+        return false;
+      }
+    },
+    [notifyTaggedUsers, requireAuth, showToast]
+  );
+
+  const declineTravelOffer = useCallback(
+    async (offerId: string): Promise<boolean> => {
+      if (!requireAuth('decline a travel offer')) return false;
+      const fb = firebaseUserRef.current!;
+      const offer = travelOffersRef.current.find((o) => o.id === offerId);
+      if (!offer || (offer.requesterUid !== fb.uid && !isAdminRef.current)) return false;
+      const nowIso = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'travel_offers', offerId), { status: 'Declined', updatedAt: nowIso });
+        _setTravelOffers((prev) =>
+          prev.map((o) => (o.id === offerId ? { ...o, status: 'Declined', updatedAt: nowIso } : o))
+        );
+        showToast('Offer declined.', 'info');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to decline offer.', 'error');
+        return false;
+      }
+    },
+    [requireAuth, showToast]
+  );
+
+  const withdrawTravelOffer = useCallback(
+    async (offerId: string): Promise<boolean> => {
+      if (!requireAuth('withdraw a travel offer')) return false;
+      const fb = firebaseUserRef.current!;
+      const offer = travelOffersRef.current.find((o) => o.id === offerId);
+      if (!offer || (offer.agencyOwnerUid !== fb.uid && !isAdminRef.current)) return false;
+      const nowIso = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'travel_offers', offerId), { status: 'Withdrawn', updatedAt: nowIso });
+        _setTravelOffers((prev) =>
+          prev.map((o) => (o.id === offerId ? { ...o, status: 'Withdrawn', updatedAt: nowIso } : o))
+        );
+        showToast('Offer withdrawn.', 'info');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to withdraw offer.', 'error');
+        return false;
+      }
+    },
+    [requireAuth, showToast]
+  );
+
+  const submitTravelRecognition = useCallback(
+    async (requestId: string, sentiment: 'good' | 'bad', comment: string): Promise<boolean> => {
+      if (!requireAuth('submit post-trip service recognition')) return false;
+      const fb = firebaseUserRef.current!;
+      const req = travelRequestsRef.current.find((r) => r.id === requestId);
+      if (!req || req.status !== 'Approved' || !req.acceptedAgencyOwnerUid) {
+        showToast('Only an approved trip can receive post-trip recognition.', 'error');
+        return false;
+      }
+      if (req.requesterUid !== fb.uid && !isAdminRef.current) {
+        showToast('Only the traveler who booked the trip can record recognition.', 'error');
+        return false;
+      }
+      const endDate = new Date(`${req.periodEnd}T00:00:00`);
+      if (new Date() < endDate) {
+        showToast(`Recognition unlocks after the travel period ends (${req.periodEnd}).`, 'error');
+        return false;
+      }
+      const cleanComment = comment.trim().slice(0, 1500);
+      if (!cleanComment) {
+        showToast('Please explain your Good or Bad recognition report.', 'error');
+        return false;
+      }
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const agencyOwner = usersRef.current.find((u) => u.uid === req.acceptedAgencyOwnerUid);
+      const nowIso = new Date().toISOString();
+      const rec: RecognitionRecord = {
+        id: `rec-trv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        fromUid: fb.uid,
+        fromUin: actor.uin,
+        fromName: actor.displayName,
+        toUid: req.acceptedAgencyOwnerUid,
+        toUin: req.acceptedAgencyOwnerUin || agencyOwner?.uin || 'USER',
+        toName: req.acceptedAgencyName || agencyOwner?.displayName || 'Travel Agency',
+        sentiment,
+        appreciationScore: sentiment === 'good' ? 9 : 2,
+        availabilityScore: sentiment === 'good' ? 9 : 3,
+        workHours: 1,
+        karamGenerated: 0,
+        serviceWords: 'Global Travel Fulfillment',
+        serviceIndustry: 'Travel',
+        serviceAction: 'Fulfillment',
+        areaScope: 'Global',
+        confirmationStatus: 'Authenticated',
+        noConfirmationNeeded: true,
+        comment: `[Travel ${req.periodStart} → ${req.periodEnd} | ${req.destination} | ${req.acceptedAgencyName}] ${sentiment.toUpperCase()} recognition: ${cleanComment}`,
+        createdAt: nowIso,
+        isMock: false,
+      };
+      try {
+        await updateDoc(doc(db, 'travel_requests', requestId), {
+          status: 'Completed',
+          recognitionId: rec.id,
+          recognitionSentiment: sentiment,
+          recognitionComment: cleanComment,
+          recognitionSubmittedAt: nowIso,
+          updatedAt: nowIso,
+        });
+        _setRecognitions((prev) => [rec, ...prev]);
+        await syncRecordToFirestore('recognition_record', rec.id, rec.serviceWords || req.destination, rec, false, fb.uid);
+        _setTravelRequests((prev) =>
+          prev.map((r) =>
+            r.id === requestId
+              ? {
+                  ...r,
+                  status: 'Completed',
+                  recognitionId: rec.id,
+                  recognitionSentiment: sentiment,
+                  recognitionComment: cleanComment,
+                  recognitionSubmittedAt: nowIso,
+                  updatedAt: nowIso,
+                }
+              : r
+          )
+        );
+        notifyTaggedUsers(
+          [req.acceptedAgencyOwnerUid],
+          `${sentiment === 'good' ? 'Good' : 'Bad'} Travel Recognition Received`,
+          `${actor.displayName} submitted ${sentiment} recognition for ${req.acceptedAgencyName} (${req.destination}).`
+        );
+        showToast(`Recorded ${sentiment} recognition for ${req.acceptedAgencyName}.`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to submit recognition.', 'error');
+        return false;
+      }
+    },
+    [currentUser, notifyTaggedUsers, requireAuth, showToast, syncRecordToFirestore]
+  );
+
   return (
     <AkrmnaContext.Provider
       value={{
@@ -9100,6 +12123,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         qaEntries,
         qaProjects,
         qaSubjects,
+        qaSubjectApplications,
         qaSubjectContacts,
         qaResults,
         qaTestimonies,
@@ -9119,6 +12143,10 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         runQaPatentCheck,
         claimQaEntryPatent,
         createQaTestingProject,
+        configureQaExamSubjectReward,
+        applyAsQaTestSubject,
+        reviewQaSubjectApplication,
+        withdrawQaSubjectApplication,
         addQaPreRegisteredSubject,
         lockQaPreRegistration,
         recordQaSubjectOutcome,
@@ -9126,6 +12154,45 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         submitQaTestimony,
         assignQaRoles,
         completeQaResearchStudy,
+        qaKaramConfig,
+        qaContributions,
+        qaInventions,
+        qaLicenses,
+        qaRoyaltyPayouts,
+        qaCertificates,
+        qaCertificateModalNumber,
+        openQaCertificateModal,
+        closeQaCertificateModal,
+        updateQaKaramConfig,
+        submitQaContribution,
+        evaluateQaContribution,
+        submitQaInvention,
+        verifyQaInventionStatus,
+        createQaLicenseAgreement,
+        authorizeQaLicenseAgreement,
+        recordQaLicenseRevenueAndPayout,
+        issueQaCertificate,
+        revokeQaCertificate,
+        privateMessages,
+        mutedChatUids,
+        privateChatOpen,
+        activePrivateChatUid,
+        unreadPrivateCount,
+        openPrivateChat,
+        closePrivateChat,
+        sendPrivateMessage,
+        markPrivateThreadRead,
+        toggleMuteChatUser,
+        travelRequests,
+        travelOffers,
+        createTravelRequest,
+        cancelTravelRequest,
+        registerTravelAgencyAssociation,
+        submitTravelOffer,
+        acceptTravelOffer,
+        declineTravelOffer,
+        withdrawTravelOffer,
+        submitTravelRecognition,
       }}
     >
       {children}

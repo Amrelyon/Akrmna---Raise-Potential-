@@ -86,6 +86,8 @@ export const BankEconomyView: React.FC = () => {
     confirmP2PRelease,
     reportP2PFraud,
     syncRecordToFirestore,
+    qaContributions,
+    qaSubjectApplications,
   } = useAkrmna();
 
   const [tab, setTab] = useState<BankTab>('overview');
@@ -221,20 +223,93 @@ export const BankEconomyView: React.FC = () => {
     });
   }, [currentUser.monthlyIncomeKaram, currentUser.uid, currentUser.uin, ledger, recognitions]);
 
-  const filteredLedger = useMemo(() => {
-    return ledger.filter((tx) => {
-      if (ledgerScope !== 'all' && tx.scope !== ledgerScope) return false;
-      if (ledgerUin !== 'all' && tx.fromUin !== ledgerUin && tx.toUin !== ledgerUin) return false;
-      const d = new Date(tx.createdAt);
-      if (ledgerYear !== 'all' && String(d.getFullYear()) !== ledgerYear) return false;
-      if (ledgerMonth !== 'all' && String(d.getMonth() + 1).padStart(2, '0') !== ledgerMonth) return false;
-      if (globalSearch.trim()) {
-        const hay = `${tx.fromUin} ${tx.toUin} ${tx.description} ${tx.type}`.toLowerCase();
-        if (!hay.includes(globalSearch.toLowerCase())) return false;
-      }
-      return true;
-    });
-  }, [ledger, ledgerScope, ledgerUin, ledgerYear, ledgerMonth, globalSearch]);
+  const qaWalletSummary = useMemo(() => {
+    const researcherEarned = qaContributions
+      .filter(
+        (c) =>
+          (c.contributorUid === currentUser.uid || c.contributorUin.toUpperCase() === currentUser.uin.toUpperCase()) &&
+          c.status === 'Approved'
+      )
+      .reduce((s, c) => s + Number(c.rewardKaram || 0), 0);
+    const subjectEarned = qaSubjectApplications
+      .filter(
+        (a) =>
+          (a.applicantUid === currentUser.uid || a.applicantUin.toUpperCase() === currentUser.uin.toUpperCase()) &&
+          (a.status === 'Approved' || a.status === 'Withdrawn') &&
+          Number(a.awardedKaram || 0) > 0
+      )
+      .reduce((s, a) => s + Number(a.awardedKaram || 0), 0);
+    const subjectPending = qaSubjectApplications
+      .filter(
+        (a) =>
+          (a.applicantUid === currentUser.uid || a.applicantUin.toUpperCase() === currentUser.uin.toUpperCase()) &&
+          (a.status === 'Approved' || a.status === 'Withdrawn') &&
+          !a.rewardClaimed &&
+          Number(a.awardedKaram || 0) > 0
+      )
+      .reduce((s, a) => s + Number(a.awardedKaram || 0), 0);
+    return {
+      researcherEarned: Number(researcherEarned.toFixed(2)),
+      subjectEarned: Number(subjectEarned.toFixed(2)),
+      subjectPending: Number(subjectPending.toFixed(2)),
+    };
+  }, [qaContributions, qaSubjectApplications, currentUser.uid, currentUser.uin]);
+
+  const combinedAuditLedger = useMemo(() => {
+    const qaAuditRows = [
+      ...qaContributions
+        .filter(
+          (c) =>
+            c.status === 'Approved' &&
+            Number(c.rewardKaram || 0) > 0 &&
+            !ledger.some((tx) => tx.description?.includes(c.id))
+        )
+        .map((c) => ({
+          id: `qa-contrib-${c.id}`,
+          createdAt: c.reviewedAt || c.createdAt,
+          type: 'QaContributionReward' as const,
+          fromUin: 'AKRMNA-QA-POOL',
+          toUin: c.contributorUin,
+          amountKaram: Number(c.rewardKaram || 0),
+          feeKaram: 0,
+          scope: 'Global' as AreaScope,
+          description: `[Researcher Reward] ${c.entryName} (${c.entrySourceNumber}) · ${c.rewardClaimed ? 'Claimed' : 'Ready to Claim'}`,
+        })),
+      ...qaSubjectApplications
+        .filter(
+          (a) =>
+            (a.status === 'Approved' || a.status === 'Withdrawn') &&
+            Number(a.awardedKaram || 0) > 0 &&
+            !ledger.some((tx) => tx.description?.includes(a.applicationCode))
+        )
+        .map((a) => ({
+          id: `qa-subj-${a.id}`,
+          createdAt: a.updatedAt || a.createdAt,
+          type: 'QaSubjectReward' as const,
+          fromUin: 'AKRMNA-QA-POOL',
+          toUin: a.applicantUin,
+          amountKaram: Number(a.awardedKaram || 0),
+          feeKaram: 0,
+          scope: 'Global' as AreaScope,
+          description: `[Test Subject Participation] ${a.applicationCode} · ${a.projectTitle} (${a.rewardRuleApplied}) · ${a.rewardClaimed ? 'Credited' : 'Pending Sync'}`,
+        })),
+    ];
+
+    return [...ledger, ...qaAuditRows]
+      .filter((tx) => {
+        if (ledgerScope !== 'all' && tx.scope !== ledgerScope) return false;
+        if (ledgerUin !== 'all' && tx.fromUin !== ledgerUin && tx.toUin !== ledgerUin) return false;
+        const d = new Date(tx.createdAt);
+        if (ledgerYear !== 'all' && String(d.getFullYear()) !== ledgerYear) return false;
+        if (ledgerMonth !== 'all' && String(d.getMonth() + 1).padStart(2, '0') !== ledgerMonth) return false;
+        if (globalSearch.trim()) {
+          const hay = `${tx.fromUin} ${tx.toUin} ${tx.description} ${tx.type}`.toLowerCase();
+          if (!hay.includes(globalSearch.toLowerCase())) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [ledger, qaContributions, qaSubjectApplications, ledgerScope, ledgerUin, ledgerYear, ledgerMonth, globalSearch]);
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -433,7 +508,7 @@ export const BankEconomyView: React.FC = () => {
 
   const exportLedgerCsv = () => {
     const header = ['ID', 'Date', 'Type', 'From UIN', 'To UIN', 'Amount Karam', 'Fee Karam', 'Scope', 'Description'];
-    const rows = filteredLedger.map((t) => [
+    const rows = combinedAuditLedger.map((t) => [
       t.id,
       t.createdAt,
       t.type,
@@ -555,6 +630,13 @@ export const BankEconomyView: React.FC = () => {
                   Verified Ready: {verifiedUnclaimedKaram.toLocaleString()} K
                 </span>
               )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num">
+              <span>
+                Researcher QA: <strong>{qaWalletSummary.researcherEarned.toLocaleString()} K</strong> · Subject Participation:{' '}
+                <strong>{qaWalletSummary.subjectEarned.toLocaleString()} K</strong>
+                {qaWalletSummary.subjectPending > 0 ? ` (${qaWalletSummary.subjectPending} K Ready)` : ''}
+              </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-mono-num opacity-80">
@@ -1836,10 +1918,22 @@ export const BankEconomyView: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {filteredLedger.map((t) => (
+                {combinedAuditLedger.map((t) => (
                   <tr key={t.id} className="border-b border-[var(--ak-border)]/60">
                     <td className="py-2.5 pr-3 font-mono-num text-xs opacity-70">{new Date(t.createdAt).toLocaleDateString()}</td>
-                    <td className="py-2.5 pr-3 font-medium">{t.type}</td>
+                    <td className="py-2.5 pr-3 font-medium">
+                      <span>{t.type}</span>
+                      {t.type === 'QaSubjectReward' && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-600/15 text-emerald-700 text-[10px] font-semibold">
+                          Subject Participation
+                        </span>
+                      )}
+                      {(t.type === 'QaContributionReward' || t.type === 'QaStudentCompletion') && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#C5A059]/20 text-[#96722D] text-[10px] font-semibold">
+                          Researcher
+                        </span>
+                      )}
+                    </td>
                     <td className="py-2.5 pr-3 font-mono-num text-xs">{t.fromUin} → {t.toUin}</td>
                     <td className="py-2.5 pr-3 font-mono-num font-bold">{t.amountKaram} K</td>
                     <td className="py-2.5 pr-3 font-mono-num text-xs opacity-70">{t.feeKaram} K</td>
@@ -1847,7 +1941,7 @@ export const BankEconomyView: React.FC = () => {
                     <td className="py-2.5 text-xs opacity-85">{t.description}</td>
                   </tr>
                 ))}
-                {filteredLedger.length === 0 && (
+                {combinedAuditLedger.length === 0 && (
                   <tr>
                     <td colSpan={7} className="py-6 text-center opacity-60">
                       No transactions match these filters.

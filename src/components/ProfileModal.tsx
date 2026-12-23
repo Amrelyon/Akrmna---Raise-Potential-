@@ -26,6 +26,13 @@ import {
   ExternalLink,
   Printer,
   Save,
+  Shield,
+  FlaskConical,
+  Lock,
+  DollarSign,
+  MessageCircle,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -40,6 +47,11 @@ import {
   parseThreeWords,
   resolveAppreciationConfirmation,
 } from '../lib/serviceMatcher';
+import {
+  aggregateEntryQaSummary,
+  calculateEntryCompleteness,
+  QA_KARAM_CRITERIA_DEFS,
+} from '../lib/qaCalculations';
 import type { AkrmnaUser, AreaScope, CertificateRecord, UserResumeData } from '../types/akrmna';
 
 function buildInitialResume(user?: {
@@ -110,9 +122,29 @@ export const ProfileModal: React.FC = () => {
     setFocusedShareItem,
     sharePost,
     showToast,
+    ledger,
+    adminConfig,
+    reconcilePendingKaram,
+    qaEntries,
+    qaProjects,
+    qaResults,
+    qaSubjects,
+    qaContributions,
+    qaInventions,
+    qaLicenses,
+    qaRoyaltyPayouts,
+    qaCertificates,
+    qaSubjectApplications,
+    withdrawQaSubjectApplication,
+    currentUserQaRoles,
+    openQaEntryById,
+    openQaCertificateModal,
+    openPrivateChat,
+    mutedChatUids,
+    toggleMuteChatUser,
   } = useAkrmna();
 
-  const [tab, setTab] = useState<'overview' | 'resume' | 'pictures' | 'recognitions' | 'certificates' | 'notifications'>('overview');
+  const [tab, setTab] = useState<'overview' | 'resume' | 'pictures' | 'recognitions' | 'certificates' | 'research' | 'notifications'>('overview');
   const [editing, setEditing] = useState(false);
   const [previewCert, setPreviewCert] = useState<CertificateRecord | null>(null);
 
@@ -673,10 +705,37 @@ export const ProfileModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    if (!requireAuth('send a direct private message')) return;
+                    handleCloseProfile();
+                    openPrivateChat(user.uid);
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" /> Direct Message
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleMuteChatUser(user.uid, user.displayName)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                    mutedChatUids.includes(user.uid)
+                      ? 'border-amber-500/70 bg-amber-500/15 text-amber-800 hover:bg-amber-500/25'
+                      : 'border-[var(--ak-border)] hover:border-[#C5A059]'
+                  }`}
+                  title={mutedChatUids.includes(user.uid) ? 'Unmute private messages from this user' : 'Mute private messages from this user'}
+                >
+                  {mutedChatUids.includes(user.uid) ? (
+                    <><Volume2 className="w-3.5 h-3.5" /> Unmute</>
+                  ) : (
+                    <><VolumeX className="w-3.5 h-3.5" /> Mute</>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     if (!requireAuth('request a live video verification call')) return;
                     showToast(`Video verification call request sent to ${user.displayName} & Admin.`, 'info');
                   }}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#C5A059] hover:bg-[#C5A059]/10 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Video className="w-3.5 h-3.5" /> Video Verify
                 </button>
@@ -708,6 +767,7 @@ export const ProfileModal: React.FC = () => {
             { id: 'pictures', label: `Live Picture Log (${user.pictureHistory.length})` },
             { id: 'recognitions', label: `Recognitions (${receivedRecognitions.length})` },
             { id: 'certificates', label: `Certificates (${user.earnedCertificates.length})` },
+            { id: 'research', label: 'Research Dashboard' },
             ...(isSelf ? [{ id: 'notifications', label: `Notifications (${user.notifications.length})` }] : []),
           ].map((t) => (
             <button
@@ -2057,7 +2117,695 @@ export const ProfileModal: React.FC = () => {
                 ))
               )}
             </div>
-          ) : (
+          ) : tab === 'research' ? (() => {
+            const targetUid = user.uid;
+            const targetUinUpper = user.uin.toUpperCase();
+            const isQaReviewerOrAdmin =
+              isAdminUser ||
+              currentUserQaRoles.includes('Reviewer') ||
+              currentUserQaRoles.includes('Administrator');
+            const myResearchEntries = qaEntries.filter(
+              (e) =>
+                (e.authorUid === targetUid || e.authorUin.toUpperCase() === targetUinUpper) &&
+                (e.workflowStatus === 'Approved' || isSelf || isQaReviewerOrAdmin)
+            );
+            const myContributions = qaContributions.filter(
+              (c) => c.contributorUid === targetUid || c.contributorUin.toUpperCase() === targetUinUpper
+            );
+            const approvedContributions = myContributions.filter((c) => c.status === 'Approved');
+            const unclaimedQaKaram = approvedContributions
+              .filter((c) => !c.rewardClaimed)
+              .reduce((sum, c) => sum + (c.rewardKaram || 0), 0);
+            const totalContribKaramEarned = approvedContributions.reduce(
+              (sum, c) => sum + (c.rewardKaram || 0),
+              0
+            );
+            const researchLedgerTx = ledger.filter(
+              (tx) =>
+                (tx.toUid === targetUid || tx.toUin?.toUpperCase() === targetUinUpper) &&
+                (tx.type === 'QaStudentCompletion' ||
+                  tx.type === 'QaContributionReward' ||
+                  tx.type === 'PatentRoyalty')
+            );
+            const mySubjectApplications = qaSubjectApplications.filter(
+              (a) => a.applicantUid === targetUid || a.applicantUin.toUpperCase() === targetUinUpper
+            );
+            const unclaimedSubjectKaram = mySubjectApplications
+              .filter(
+                (a) =>
+                  (a.status === 'Approved' || a.status === 'Withdrawn') &&
+                  !a.rewardClaimed &&
+                  (a.awardedKaram || 0) > 0
+              )
+              .reduce((sum, a) => sum + (a.awardedKaram || 0), 0);
+            const totalSubjectKaramEarned = mySubjectApplications
+              .filter((a) => (a.status === 'Approved' || a.status === 'Withdrawn') && (a.awardedKaram || 0) > 0)
+              .reduce((sum, a) => sum + (a.awardedKaram || 0), 0);
+            const totalUnclaimedAllQa = Number((unclaimedQaKaram + unclaimedSubjectKaram).toFixed(2));
+            const myCertificates = qaCertificates.filter(
+              (cert) => cert.studentUid === targetUid || cert.studentUin.toUpperCase() === targetUinUpper
+            );
+            const rawMyInventions = qaInventions.filter(
+              (inv) =>
+                inv.inventorUid === targetUid ||
+                inv.inventorUin.toUpperCase() === targetUinUpper ||
+                inv.coInventors.some(
+                  (ci) => ci.uid === targetUid || ci.uin.toUpperCase() === targetUinUpper
+                )
+            );
+            const visibleInventions = rawMyInventions.filter((inv) => {
+              if (!inv.isConfidential) return true;
+              if (isSelf || isQaReviewerOrAdmin) return true;
+              const viewerUid = currentUser.uid;
+              return (
+                inv.inventorUid === viewerUid ||
+                inv.contributorUids.includes(viewerUid) ||
+                inv.coInventors.some((ci) => ci.uid === viewerUid)
+              );
+            });
+            const hiddenConfidentialCount = rawMyInventions.length - visibleInventions.length;
+            const visibleInventionIds = new Set(visibleInventions.map((i) => i.id));
+            const myLicenses = qaLicenses.filter(
+              (lic) =>
+                visibleInventionIds.has(lic.inventionId) ||
+                ((isSelf || isQaReviewerOrAdmin) &&
+                  (lic.licenseeUid === targetUid || lic.licenseeUin.toUpperCase() === targetUinUpper))
+            );
+            const myLicenseIds = new Set(myLicenses.map((l) => l.id));
+            const myRoyaltySplits = qaRoyaltyPayouts
+              .filter((p) => visibleInventionIds.has(p.inventionId) || myLicenseIds.has(p.licenseId))
+              .flatMap((payout) =>
+                payout.splits
+                  .filter((sp) => sp.uid === targetUid || sp.uin.toUpperCase() === targetUinUpper)
+                  .map((sp) => ({
+                    payoutId: payout.id,
+                    licenseId: payout.licenseId,
+                    periodLabel: payout.notes || '20% Innovation Royalty Distribution',
+                    recordedAt: payout.createdAt,
+                    eligibleRevenueKaram: payout.eligibleRevenueKaram,
+                    sharePct: sp.sharePct,
+                    amountKaram: sp.amountKaram,
+                    amountUsd: sp.amountUsd,
+                    inventionTitle:
+                      visibleInventions.find((i) => i.id === payout.inventionId)?.title || 'Licensed Innovation',
+                  }))
+              );
+            const total20PctKaram = myRoyaltySplits.reduce((s, x) => s + x.amountKaram, 0);
+            const total20PctUsd = myRoyaltySplits.reduce((s, x) => s + x.amountUsd, 0);
+            const karamUsdRate = adminConfig.karamToUsd || 16;
+
+            return (
+              <div className="space-y-5">
+                <div className="p-3.5 rounded-xl ak-gold-container flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 font-cinzel font-bold text-sm">
+                      <FlaskConical className="w-4 h-4 text-[#96722D]" />
+                      Student Research, Patent & Certification Dashboard
+                    </div>
+                    <p className="text-xs ak-container-muted mt-0.5">
+                      Verified QA contributions, 7-criterion Karam rewards, internal Akrmna patent evaluations, 20% contractual licensing revenue, and official certificates.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCloseProfile();
+                      setActiveSection('qa_services');
+                    }}
+                    className="px-3 py-1.5 rounded-lg ak-gold-btn text-xs inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    Open QA & Services <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* 3. Karam Balance & 11. My 20% Earnings Summary */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-xl border border-[var(--ak-border)] space-y-1">
+                    <div className="text-[11px] uppercase tracking-wider ak-text-muted font-semibold">
+                      Karam Balance
+                    </div>
+                    {isSelf ? (
+                      <>
+                        <div className="font-mono-num text-lg font-bold text-[#96722D]">
+                          {user.balanceKaram.toFixed(2)} K
+                        </div>
+                        <div className="text-[11px] ak-text-muted">
+                          ≈ ${(user.balanceKaram * karamUsdRate).toLocaleString()} USD
+                        </div>
+                        <div className="text-[10px] ak-text-muted font-mono-num">
+                          Researcher Earned: {totalContribKaramEarned.toFixed(2)} K (Pending: {unclaimedQaKaram.toFixed(2)} K)
+                        </div>
+                        <div className="text-[10px] ak-text-muted font-mono-num">
+                          Subject Participation: {totalSubjectKaramEarned.toFixed(2)} K (Pending: {unclaimedSubjectKaram.toFixed(2)} K)
+                        </div>
+                        {totalUnclaimedAllQa > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void reconcilePendingKaram().then((credited) => {
+                                showToast(
+                                  credited > 0
+                                    ? `Synced & credited ${credited.toFixed(2)} Karam from QA research & test subject rewards.`
+                                    : 'No pending Karam rewards left to claim.',
+                                  'success'
+                                );
+                              });
+                            }}
+                            className="mt-1 px-2.5 py-1 rounded ak-gold-btn text-[11px] cursor-pointer"
+                          >
+                            Sync & Claim {totalUnclaimedAllQa.toFixed(2)} K
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <div className="space-y-1 text-xs ak-text-muted">
+                        <div>
+                          Researcher QA Earned: <strong className="text-[var(--ak-text)] font-mono-num">{totalContribKaramEarned.toFixed(2)} K</strong>
+                        </div>
+                        <div>
+                          Test Subject Participation: <strong className="text-[var(--ak-text)] font-mono-num">{totalSubjectKaramEarned.toFixed(2)} K</strong>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-xl border border-[var(--ak-border)] space-y-1">
+                    <div className="text-[11px] uppercase tracking-wider ak-text-muted font-semibold">
+                      My 20% Innovation Earnings
+                    </div>
+                    <div className="font-mono-num text-lg font-bold text-emerald-700">
+                      {total20PctKaram.toFixed(2)} K
+                    </div>
+                    <div className="text-[11px] ak-text-muted">
+                      ≈ ${total20PctUsd.toLocaleString()} USD across {myRoyaltySplits.length} royalty payout(s)
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl border border-[var(--ak-border)] space-y-1">
+                    <div className="text-[11px] uppercase tracking-wider ak-text-muted font-semibold">
+                      Research & Contributions
+                    </div>
+                    <div className="font-mono-num text-lg font-bold">
+                      {myResearchEntries.length} Entries · {myContributions.length} Contribs
+                    </div>
+                    <div className="text-[11px] ak-text-muted">
+                      {approvedContributions.length} approved by QA Reviewer
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl border border-[var(--ak-border)] space-y-1">
+                    <div className="text-[11px] uppercase tracking-wider ak-text-muted font-semibold">
+                      Innovations & Certificates
+                    </div>
+                    <div className="font-mono-num text-lg font-bold">
+                      {visibleInventions.length} Patents · {myCertificates.filter((c) => c.status === 'Active').length} Certs
+                    </div>
+                    <div className="text-[11px] ak-text-muted">
+                      {myLicenses.length} licensing agreement(s)
+                    </div>
+                  </div>
+                </div>
+
+                {/* 1. My Research */}
+                <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-cinzel font-bold text-sm">1. My Research Entries ({myResearchEntries.length})</h3>
+                    <span className="text-[11px] ak-text-muted">Click any entry to inspect QA & contributions</span>
+                  </div>
+                  {myResearchEntries.length === 0 ? (
+                    <p className="text-xs ak-text-muted">No authored QA research entries yet.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {myResearchEntries.map((entry) => {
+                        const comp = calculateEntryCompleteness(entry);
+                        const qaSum = aggregateEntryQaSummary(entry.id, qaProjects, qaResults, qaSubjects);
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            onClick={() => {
+                              handleCloseProfile();
+                              setActiveSection('qa_services');
+                              openQaEntryById(entry.id);
+                            }}
+                            className="text-left p-3 rounded-lg border border-[var(--ak-border)] hover:border-[#C5A059] transition-colors space-y-1 cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono-num text-[11px] font-bold text-[#96722D]">{entry.sourceNumber}</span>
+                              <span className="text-[11px] px-1.5 py-0.5 rounded bg-black/5 font-semibold">{entry.workflowStatus}</span>
+                            </div>
+                            <div className="font-semibold text-xs truncate">{entry.name}</div>
+                            <div className="text-[11px] ak-text-muted">
+                              {entry.category} · Completeness {comp.completenessPct}% · Tested: {qaSum.metrics.evaluatedCount} ({qaSum.metrics.successRatePct !== null ? `${qaSum.metrics.successRatePct}%` : 'Untested'})
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Research Contributions & 12. Quality Assurance Results */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-2.5">
+                    <h3 className="font-cinzel font-bold text-sm">2. Research Contributions ({myContributions.length})</h3>
+                    {myContributions.length === 0 ? (
+                      <p className="text-xs ak-text-muted">No student research contributions submitted yet.</p>
+                    ) : (
+                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                        {myContributions.map((c) => (
+                          <div key={c.id} className="p-2.5 rounded-lg border border-[var(--ak-border)] text-xs space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold truncate">{c.entryName}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  c.status === 'Approved'
+                                    ? 'bg-emerald-600/15 text-emerald-700'
+                                    : c.status === 'Rejected'
+                                      ? 'bg-red-600/15 text-red-700'
+                                      : 'bg-amber-500/15 text-amber-700'
+                                }`}
+                              >
+                                {c.status}
+                              </span>
+                            </div>
+                            <div className="text-[11px] ak-text-muted">
+                              {c.entrySourceNumber} · Kind: {c.contributionKind} · Target: {c.targetFieldKeys.join(', ') || 'General'}
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] font-mono-num">
+                              <span>Weighted Quality: {c.weightedScore ?? 'Pending'}/10</span>
+                              <span className="font-bold text-[#96722D]">Reward: {c.rewardKaram ? `${c.rewardKaram} K` : 'Pending'}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-2.5">
+                    <h3 className="font-cinzel font-bold text-sm">12. Quality Assurance Results</h3>
+                    {myContributions.filter((c) => c.evaluationScores).length === 0 && myResearchEntries.length === 0 ? (
+                      <p className="text-xs ak-text-muted">No evaluated QA scores recorded yet.</p>
+                    ) : (
+                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1 text-xs">
+                        {myContributions
+                          .filter((c) => c.evaluationScores)
+                          .map((c) => (
+                            <div key={`qa-${c.id}`} className="p-2.5 rounded-lg border border-[var(--ak-border)] space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold truncate">{c.entryName}</span>
+                                <span className="font-mono-num text-[11px] font-bold">
+                                  Score {c.weightedScore}/10
+                                  {c.practicalExamScore !== undefined ? ` · Practical ${c.practicalExamScore}%` : ''}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-[10px]">
+                                {QA_KARAM_CRITERIA_DEFS.map((def) => (
+                                  <div key={def.key} className="px-1.5 py-0.5 rounded bg-black/5 flex items-center justify-between">
+                                    <span className="truncate">{def.label}</span>
+                                    <strong className="font-mono-num ml-1">{c.evaluationScores?.[def.key] ?? 0}</strong>
+                                  </div>
+                                ))}
+                              </div>
+                              {c.practicalAssessmentResult && (
+                                <div className="text-[11px] text-emerald-700 font-semibold">
+                                  Practical Competency: {c.practicalAssessmentResult}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 4. Karam History (Researcher vs Test Subject Participation Separated) */}
+                <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-cinzel font-bold text-sm">4. QA Karam History (Researcher vs. Test Subject Participation)</h3>
+                    <div className="flex flex-wrap gap-2 text-[11px] font-mono-num">
+                      <span className="px-2 py-0.5 rounded bg-[#C5A059]/15 text-[#96722D] font-semibold">
+                        Researcher: {totalContribKaramEarned.toFixed(2)} K
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-emerald-600/15 text-emerald-700 font-semibold">
+                        Test Subject Participation: {totalSubjectKaramEarned.toFixed(2)} K
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider ak-text-muted">
+                        Researcher Contributions & Completions
+                      </div>
+                      {researchLedgerTx.length === 0 && approvedContributions.length === 0 ? (
+                        <p className="text-xs ak-text-muted">No researcher Karam rewards recorded yet.</p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                          {researchLedgerTx.map((tx) => (
+                            <div key={tx.id} className="p-2 rounded-lg border border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-semibold">{tx.type}</span>
+                                <span className="ak-text-muted ml-2">{tx.description}</span>
+                              </div>
+                              <div className="font-mono-num font-bold text-[#96722D]">
+                                +{tx.amountKaram.toFixed(2)} K · {new Date(tx.createdAt).toLocaleDateString()}
+                              </div>
+                            </div>
+                          ))}
+                          {approvedContributions
+                            .filter((c) => !researchLedgerTx.some((tx) => tx.description?.includes(c.id)))
+                            .map((c) => (
+                              <div key={`cr-${c.id}`} className="p-2 rounded-lg border border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <span className="font-semibold">QaContributionReward</span>
+                                  <span className="ak-text-muted ml-2">{c.entryName} ({c.entrySourceNumber})</span>
+                                </div>
+                                <div className="font-mono-num font-bold text-[#96722D]">
+                                  +{Number(c.rewardKaram || 0).toFixed(2)} K · {c.rewardClaimed ? 'Claimed' : 'Ready to Claim'}
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider ak-text-muted">
+                        Test Subject Participation Rewards (Result-Independent)
+                      </div>
+                      {mySubjectApplications.filter((a) => (a.awardedKaram || 0) > 0).length === 0 ? (
+                        <p className="text-xs ak-text-muted">
+                          No test subject participation Karam credited yet. Rewards follow pre-agreed participation rules independent of study outcome.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                          {mySubjectApplications
+                            .filter((a) => (a.awardedKaram || 0) > 0)
+                            .map((app) => (
+                              <div key={`sr-${app.id}`} className="p-2 rounded-lg border border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <span className="font-semibold text-emerald-700">QaSubjectReward</span>
+                                  <span className="ak-text-muted ml-2">
+                                    {app.applicationCode} · {app.entryName} ({app.rewardRuleApplied})
+                                  </span>
+                                </div>
+                                <div className="font-mono-num font-bold text-emerald-700">
+                                  +{Number(app.awardedKaram || 0).toFixed(2)} K · {app.rewardClaimed ? 'Credited' : 'Ready to Claim'}
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. My Certificates & 6. Certificate Verification Links */}
+                <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-2.5">
+                  <h3 className="font-cinzel font-bold text-sm">
+                    5 & 6. My Certificates & Verification Links ({myCertificates.length})
+                  </h3>
+                  {myCertificates.length === 0 ? (
+                    <p className="text-xs ak-text-muted">
+                      No QA student certificates issued yet. Complete approved research entries, pass Practical Competency assessments, or publish verified innovations.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {myCertificates.map((cert) => (
+                        <div key={cert.id} className="ak-gold-container rounded-xl p-3.5 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-cinzel font-bold text-sm">{cert.certificateCategory}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                cert.status === 'Active'
+                                  ? 'bg-emerald-600/20 text-emerald-900'
+                                  : 'bg-red-600/20 text-red-900'
+                              }`}
+                            >
+                              {cert.status}
+                            </span>
+                          </div>
+                          <div>Field: <strong>{cert.entryName}</strong> · Verified by {cert.verifiedByName}</div>
+                          <div className="font-mono-num text-[11px]">
+                            ID: {cert.certificateNumber} · Issued: {new Date(cert.certificationDate).toLocaleDateString()}
+                          </div>
+                          {cert.certificateCategory === 'Healthcare Research Certificate' && (
+                            <p className="text-[10px] text-amber-950 bg-amber-500/20 px-2 py-1 rounded">
+                              Research knowledge certificate only — does not authorize clinical diagnosis, prescribing, or regulated practice.
+                            </p>
+                          )}
+                          <div className="text-[11px] font-mono-num break-all bg-white/70 text-[#1A1610] px-2 py-1 rounded border border-[#96722D]/30">
+                            {cert.verificationUrl}
+                          </div>
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => openQaCertificateModal(cert.certificateNumber)}
+                              className="px-2.5 py-1 rounded ak-gold-btn text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Award className="w-3 h-3" /> Open Diploma
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(cert.verificationUrl);
+                                showToast('Verification link copied to clipboard.', 'success');
+                              }}
+                              className="px-2.5 py-1 rounded border border-[#96722D] bg-white text-[#1A1610] text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" /> Copy Verification Link
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 7. My Innovations, 8. Patent Check Results, 9. Patent Status */}
+                <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-cinzel font-bold text-sm flex items-center gap-1.5">
+                      <Shield className="w-4 h-4 text-[#96722D]" />
+                      7, 8 & 9. My Innovations, Internal Akrmna Patent Checks & Status ({visibleInventions.length})
+                    </h3>
+                    {hiddenConfidentialCount > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 font-semibold">
+                        <Lock className="w-3 h-3" /> {hiddenConfidentialCount} Confidential Pre-Publication record(s) protected
+                      </span>
+                    )}
+                  </div>
+                  {visibleInventions.length === 0 ? (
+                    <p className="text-xs ak-text-muted">
+                      {hiddenConfidentialCount > 0
+                        ? 'This researcher holds confidential pre-publication inventions restricted to authorized inventors and reviewers.'
+                        : 'No submitted inventions yet.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {visibleInventions.map((inv) => (
+                        <div key={inv.id} className="p-3 rounded-lg border border-[var(--ak-border)] text-xs space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-semibold flex items-center gap-1.5">
+                              {inv.isConfidential && <Lock className="w-3.5 h-3.5 text-amber-600" />}
+                              <span>{inv.title}</span>
+                            </div>
+                            <span className="px-2 py-0.5 rounded bg-[#C5A059]/20 text-[#96722D] font-semibold text-[11px]">
+                              {inv.patentStatus}
+                            </span>
+                          </div>
+                          <p className="text-[11px] ak-text-muted">{inv.originalityAssessment}</p>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] ak-text-muted">
+                            <span>Internal Registry Checked: <strong>{inv.saipChecked ? 'Yes' : 'No'}</strong></span>
+                            <span>Internal Matches: <strong>{inv.similarInventions.length}</strong></span>
+                            <span>Independent Exam: <strong>{inv.independentVerified ? 'Verified' : 'Pending'}</strong></span>
+                            {inv.filingOrGrantNumber && (
+                              <span className="font-mono-num">Ref: <strong>{inv.filingOrGrantNumber}</strong></span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <span className="px-2.5 py-1 rounded border border-[var(--ak-border)] text-[11px] inline-flex items-center gap-1 ak-text-muted">
+                              <Shield className="w-3 h-3 text-[#96722D]" /> Internal Akrmna Patent Registry
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleCloseProfile();
+                                setActiveSection('qa_services');
+                                openQaEntryById(inv.entryId);
+                              }}
+                              className="px-2.5 py-1 rounded ak-gold-btn text-[11px] cursor-pointer"
+                            >
+                              View Invention & Licensing
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 10. Licensing Revenue & 11. My 20% Earnings Ledger */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-2.5">
+                    <h3 className="font-cinzel font-bold text-sm flex items-center gap-1.5">
+                      <DollarSign className="w-4 h-4 text-[#96722D]" />
+                      10. Licensing Revenue ({myLicenses.length})
+                    </h3>
+                    {myLicenses.length === 0 ? (
+                      <p className="text-xs ak-text-muted">No commercial licensing agreements associated with your innovations yet.</p>
+                    ) : (
+                      <div className="space-y-2 text-xs">
+                        {myLicenses.map((lic) => (
+                          <div key={lic.id} className="p-2.5 rounded-lg border border-[var(--ak-border)] space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono-num font-bold">{lic.agreementRef}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-black/5 text-[10px] font-semibold">{lic.status}</span>
+                            </div>
+                            <div className="font-semibold">{lic.inventionTitle}</div>
+                            <div className="text-[11px] ak-text-muted">
+                              Licensee: {lic.licenseeName} ({lic.licenseeUin}) · Revenue Base: {lic.eligibleRevenueDefinition}
+                            </div>
+                            <div className="font-mono-num text-[11px]">
+                              Eligible Revenue: <strong>{lic.totalEligibleRevenueKaram.toFixed(2)} K</strong> · 20% Contractual Pool:{' '}
+                              <strong className="text-emerald-700">{lic.totalInventor20PctKaram.toFixed(2)} K</strong>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-2.5">
+                    <h3 className="font-cinzel font-bold text-sm">11. My 20% Royalty Payout Splits</h3>
+                    {myRoyaltySplits.length === 0 ? (
+                      <p className="text-xs ak-text-muted">No 20% innovation royalty distributions recorded yet.</p>
+                    ) : (
+                      <div className="space-y-2 text-xs">
+                        {myRoyaltySplits.map((sp, idx) => (
+                          <div key={`${sp.payoutId}-${idx}`} className="p-2.5 rounded-lg border border-[var(--ak-border)] space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold truncate">{sp.inventionTitle}</span>
+                              <span className="font-mono-num font-bold text-emerald-700">
+                                +{sp.amountKaram.toFixed(2)} K (${sp.amountUsd.toLocaleString()})
+                              </span>
+                            </div>
+                            <div className="text-[11px] ak-text-muted">
+                              {sp.periodLabel} · Ownership Split: {sp.sharePct}% of 20% Pool · {new Date(sp.recordedAt).toLocaleDateString()}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 13. Test Subject Applications & Participation Rewards */}
+                <div className="p-4 rounded-xl border border-[var(--ak-border)] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-cinzel font-bold text-sm flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#96722D]" />
+                      13. Test Subject Applications & Participation Rewards ({mySubjectApplications.length})
+                    </h3>
+                    <span className="text-[11px] ak-text-muted">
+                      Pre-agreed participation Karam is strictly independent of Positive or Negative study outcomes.
+                    </span>
+                  </div>
+                  {mySubjectApplications.length === 0 ? (
+                    <p className="text-xs ak-text-muted">
+                      No QA test subject applications submitted yet. Visit any QA & Hands-On Services study with open enrollment to apply.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 text-xs">
+                      {mySubjectApplications.map((app) => (
+                        <div key={app.id} className="p-3 rounded-lg border border-[var(--ak-border)] space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-semibold flex flex-wrap items-center gap-2">
+                              <span className="font-mono-num text-[11px] text-[#96722D]">{app.applicationCode}</span>
+                              <span>{app.projectTitle}</span>
+                              <span className="text-[11px] ak-text-muted">({app.entrySourceNumber})</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {app.assignedSubjectCode && (
+                                <span className="px-1.5 py-0.5 rounded bg-black/5 font-mono-num text-[10px] font-semibold">
+                                  Subject: {app.assignedSubjectCode}
+                                </span>
+                              )}
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                  app.status === 'Approved'
+                                    ? 'bg-emerald-600/15 text-emerald-700'
+                                    : app.status === 'Rejected'
+                                      ? 'bg-red-600/15 text-red-700'
+                                      : app.status === 'Withdrawn'
+                                        ? 'bg-slate-500/15 text-slate-700 dark:text-slate-300'
+                                        : 'bg-amber-500/15 text-amber-700'
+                                }`}
+                              >
+                                {app.status}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] ak-text-muted">
+                            <span>Category: <strong>{app.category}</strong></span>
+                            <span>Pre-Agreed Reward: <strong className="font-mono-num">{app.agreedRewardKaram.toFixed(2)} K</strong></span>
+                            <span>
+                              Awarded:{' '}
+                              <strong className="font-mono-num text-emerald-700">
+                                {app.awardedKaram > 0 ? `${app.awardedKaram.toFixed(2)} K` : '0.00 K'}
+                              </strong>
+                            </span>
+                            <span>Rule: <strong>{app.rewardRuleApplied}</strong></span>
+                            <span>
+                              Payout:{' '}
+                              <strong>
+                                {app.rewardClaimed
+                                  ? 'Credited to Balance'
+                                  : app.awardedKaram > 0
+                                    ? 'Ready to Claim'
+                                    : app.status === 'Approved'
+                                      ? 'Eligible Upon Completion'
+                                      : 'N/A'}
+                              </strong>
+                            </span>
+                          </div>
+                          {app.status === 'Rejected' && app.rejectionReason && (
+                            <p className="text-[11px] text-red-700 bg-red-500/10 px-2 py-1 rounded">
+                              Documented Rejection Reason: {app.rejectionReason}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleCloseProfile();
+                                setActiveSection('qa_services');
+                                openQaEntryById(app.entryId);
+                              }}
+                              className="px-2.5 py-1 rounded ak-gold-btn text-[11px] cursor-pointer"
+                            >
+                              Open Research Study
+                            </button>
+                            {isSelf && (app.status === 'Pending' || app.status === 'Approved') && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void withdrawQaSubjectApplication(app.id, 'Withdrawn by applicant from Profile dashboard')
+                                }
+                                className="px-2.5 py-1 rounded border border-[var(--ak-border)] text-[11px] hover:border-red-500 text-red-700 cursor-pointer"
+                              >
+                                Withdraw Application
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })() : (
             <div className="space-y-2">
               {user.notifications.length === 0 ? (
                 <p className="text-sm ak-text-muted">No notifications.</p>
