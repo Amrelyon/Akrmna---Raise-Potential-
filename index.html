@@ -17,8 +17,78 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <script type="text/javascript">
-      function googleTranslateElementInit() {
-        if (window.google && window.google.translate) {
+      window.__akClearGoogTrans = function () {
+        var names = ['googtrans'];
+        var paths = ['/', ''];
+        var segs = (window.location.pathname || '/').split('/').filter(Boolean);
+        var builtPath = '';
+        for (var p = 0; p < segs.length; p++) {
+          builtPath += '/' + segs[p];
+          paths.push(builtPath);
+          paths.push(builtPath + '/');
+        }
+        var hostParts = (window.location.hostname || '').split('.').filter(Boolean);
+        var domains = [''];
+        for (var i = 0; i < hostParts.length; i++) {
+          var sub = hostParts.slice(i).join('.');
+          if (sub) {
+            domains.push(sub);
+            domains.push('.' + sub);
+          }
+        }
+        var attrs = ['', '; SameSite=Lax', '; SameSite=None; Secure'];
+        for (var n = 0; n < names.length; n++) {
+          for (var pi = 0; pi < paths.length; pi++) {
+            for (var di = 0; di < domains.length; di++) {
+              for (var ai = 0; ai < attrs.length; ai++) {
+                var domainPart = domains[di] ? '; domain=' + domains[di] : '';
+                var pathPart = paths[pi] ? '; path=' + paths[pi] : '';
+                document.cookie =
+                  names[n] +
+                  '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0' +
+                  pathPart +
+                  domainPart +
+                  attrs[ai];
+              }
+            }
+          }
+        }
+        try {
+          if (window.location.hash && window.location.hash.indexOf('googtrans') !== -1) {
+            var nextHash = window.location.hash.replace(/#?googtrans\([^)]*\)/gi, '');
+            window.history.replaceState(
+              null,
+              '',
+              window.location.pathname + window.location.search + (nextHash && nextHash !== '#' ? nextHash : '')
+            );
+          }
+        } catch (e) {}
+      };
+
+      (function () {
+        var resetFlag = false;
+        var savedLang = 'en';
+        try {
+          resetFlag = sessionStorage.getItem('ak_lang_reset') === '1';
+          if (resetFlag) sessionStorage.removeItem('ak_lang_reset');
+          savedLang = localStorage.getItem('ak_selected_lang') || 'en';
+        } catch (e) {}
+        if (resetFlag || savedLang === 'en') {
+          window.__akClearGoogTrans();
+          window.__akSuppressAutoTranslate = true;
+          document.documentElement.lang = 'en';
+          document.documentElement.dir = 'ltr';
+          document.documentElement.classList.remove('translated-ltr', 'translated-rtl');
+        } else {
+          window.__akSuppressAutoTranslate = false;
+        }
+      })();
+
+      function googleTranslateElementInit(force) {
+        if (!force && window.__akSuppressAutoTranslate) return;
+        if (window.__akTranslateInitialized) return;
+        if (window.google && window.google.translate && window.google.translate.TranslateElement) {
+          window.__akTranslateInitialized = true;
           new window.google.translate.TranslateElement(
             {
               pageLanguage: 'en',

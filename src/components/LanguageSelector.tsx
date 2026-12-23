@@ -1,5 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Globe, X } from 'lucide-react';
+
+declare global {
+  interface Window {
+    __akClearGoogTrans?: () => void;
+    __akSuppressAutoTranslate?: boolean;
+    __akTranslateInitialized?: boolean;
+    googleTranslateElementInit?: (force?: boolean) => void;
+  }
+}
 
 const LANGUAGES = [
   { code: 'en', label: 'English (Default)' },
@@ -25,41 +34,198 @@ const LANGUAGES = [
   { code: 'sw', label: 'Kiswahili (Swahili)' },
 ];
 
+const LANG_STORAGE_KEY = 'ak_selected_lang';
+const LANG_RESET_KEY = 'ak_lang_reset';
+const LANG_EVENT = 'ak-lang-changed';
+
+function getGoogTransCookieLang(): string | null {
+  try {
+    const match = document.cookie.match(/(?:^|;\s*)googtrans=([^;]+)/);
+    if (!match) return null;
+    const decoded = decodeURIComponent(match[1]);
+    const parts = decoded.split('/');
+    const target = parts[parts.length - 1];
+    if (!target || target === 'en' || target === 'auto') return null;
+    return target;
+  } catch {
+    return null;
+  }
+}
+
+function readActiveLang(): string {
+  try {
+    const stored = localStorage.getItem(LANG_STORAGE_KEY);
+    if (stored && stored !== 'en') return stored;
+    if (stored === 'en') return 'en';
+  } catch {
+    // ignore storage errors
+  }
+  return getGoogTransCookieLang() || 'en';
+}
+
+function clearGoogTransCookies(): void {
+  if (typeof window.__akClearGoogTrans === 'function') {
+    window.__akClearGoogTrans();
+    return;
+  }
+  const paths = ['/', ''];
+  const hostParts = (window.location.hostname || '').split('.').filter(Boolean);
+  const domains = [''];
+  for (let i = 0; i < hostParts.length; i += 1) {
+    const sub = hostParts.slice(i).join('.');
+    if (sub) {
+      domains.push(sub);
+      domains.push(`.${sub}`);
+    }
+  }
+  const attrs = ['', '; SameSite=Lax', '; SameSite=None; Secure'];
+  for (const path of paths) {
+    for (const domain of domains) {
+      for (const attr of attrs) {
+        const d = domain ? `; domain=${domain}` : '';
+        const p = path ? `; path=${path}` : '';
+        document.cookie = `googtrans=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0${p}${d}${attr}`;
+      }
+    }
+  }
+}
+
+function triggerComboChange(langCode: string): boolean {
+  const combo = document.querySelector('.goog-te-combo') as HTMLSelectElement | null;
+  if (!combo) return false;
+  combo.value = langCode === 'en' ? '' : langCode;
+  combo.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+
+function tryClickGoogleRestore(): void {
+  const selectors = [
+    'iframe.goog-te-banner-frame',
+    'iframe.VIpgJd-ZVi9od-ORHb-OEVmcd',
+    'iframe.skiptranslate',
+  ];
+  for (const sel of selectors) {
+    const frames = document.querySelectorAll(sel);
+    frames.forEach((el) => {
+      try {
+        const iframe = el as HTMLIFrameElement;
+        const doc = iframe.contentDocument;
+        if (!doc) return;
+        const btn = doc.querySelector('[id*="restore"], button[id*="close"]') as HTMLElement | null;
+        btn?.click();
+      } catch {
+        // cross-origin iframe — ignore safely
+      }
+    });
+  }
+}
+
+function isDomTranslated(): boolean {
+  const html = document.documentElement;
+  if (html.classList.contains('translated-ltr') || html.classList.contains('translated-rtl')) return true;
+  if (html.lang && html.lang.toLowerCase() !== 'en') return true;
+  if (document.querySelector('font[style*="vertical-align"]')) return true;
+  if (getGoogTransCookieLang()) return true;
+  return false;
+}
+
 export const LanguageSelector: React.FC = () => {
-  const [selectedLang, setSelectedLang] = useState('en');
+  const [selectedLang, setSelectedLang] = useState<string>(() => readActiveLang());
 
-  const applyLanguage = (langCode: string) => {
+  useEffect(() => {
+    const sync = (evt?: Event) => {
+      const custom = evt as CustomEvent<string> | undefined;
+      if (custom?.detail) {
+        setSelectedLang(custom.detail);
+      } else {
+        setSelectedLang(readActiveLang());
+      }
+    };
+    window.addEventListener(LANG_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(LANG_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const broadcastLang = (langCode: string) => {
     setSelectedLang(langCode);
+    window.dispatchEvent(new CustomEvent<string>(LANG_EVENT, { detail: langCode }));
+  };
 
-    // Update googtrans cookie for reliable Google Page Translator switching
-    if (langCode === 'en') {
-      document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
-      document.cookie = `googtrans=/en/en; path=/;`;
-    } else {
-      document.cookie = `googtrans=/en/${langCode}; path=/;`;
+  const resetToEnglish = () => {
+    const hadTranslation = selectedLang !== 'en' || isDomTranslated();
+    broadcastLang('en');
+
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, 'en');
+      sessionStorage.setItem(LANG_RESET_KEY, '1');
+    } catch {
+      // ignore storage errors
     }
 
-    const combo = document.querySelector('.goog-te-combo') as HTMLSelectElement | null;
-    if (combo) {
-      combo.value = langCode === 'en' ? '' : langCode;
-      combo.dispatchEvent(new Event('change'));
-    }
+    window.__akSuppressAutoTranslate = true;
+    clearGoogTransCookies();
+    tryClickGoogleRestore();
+    triggerComboChange('en');
 
-    // If resetting to English when Google Translate already mutated the DOM
-    if (langCode === 'en') {
-      const restoreBtn = document.querySelector('iframe.goog-te-banner-frame') as HTMLIFrameElement | null;
-      if (restoreBtn?.contentDocument) {
-        const innerBtn = restoreBtn.contentDocument.querySelector('[id*="restore"]') as HTMLElement | null;
-        innerBtn?.click();
-      }
-      if (document.documentElement.classList.contains('translated-ltr') || document.documentElement.classList.contains('translated-rtl')) {
-        window.location.reload();
-      }
+    document.documentElement.lang = 'en';
+    document.documentElement.dir = 'ltr';
+    document.documentElement.classList.remove('translated-ltr', 'translated-rtl');
+
+    if (hadTranslation) {
+      window.location.reload();
     }
   };
 
+  const applyLanguage = (langCode: string) => {
+    if (langCode === 'en') {
+      resetToEnglish();
+      return;
+    }
+
+    broadcastLang(langCode);
+
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, langCode);
+      sessionStorage.removeItem(LANG_RESET_KEY);
+    } catch {
+      // ignore storage errors
+    }
+
+    window.__akSuppressAutoTranslate = false;
+    clearGoogTransCookies();
+    document.cookie = `googtrans=/en/${langCode}; path=/; SameSite=Lax`;
+
+    if (triggerComboChange(langCode)) {
+      return;
+    }
+
+    // Lazily initialize Google Translate if it was suppressed after an English reset.
+    if (typeof window.googleTranslateElementInit === 'function') {
+      window.googleTranslateElementInit(true);
+    }
+
+    let attempts = 0;
+    const poll = window.setInterval(() => {
+      attempts += 1;
+      if (triggerComboChange(langCode)) {
+        window.clearInterval(poll);
+        return;
+      }
+      if (attempts === 4 && typeof window.googleTranslateElementInit === 'function') {
+        window.googleTranslateElementInit(true);
+      }
+      if (attempts >= 20) {
+        window.clearInterval(poll);
+        window.location.reload();
+      }
+    }, 200);
+  };
+
   return (
-    <div className="flex items-center gap-1.5 shrink-0">
+    <div className="flex items-center gap-1.5 shrink-0 notranslate">
       <div className="flex items-center gap-1.5 ak-gold-container rounded-lg px-2.5 py-1.5 text-xs">
         <Globe className="w-3.5 h-3.5 shrink-0" />
         <select
@@ -78,7 +244,7 @@ export const LanguageSelector: React.FC = () => {
       {selectedLang !== 'en' && (
         <button
           type="button"
-          onClick={() => applyLanguage('en')}
+          onClick={resetToEnglish}
           title="Cancel translation and return to English"
           className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn whitespace-nowrap shrink-0 cursor-pointer"
         >
