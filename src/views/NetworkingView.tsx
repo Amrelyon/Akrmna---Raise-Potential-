@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -60,6 +60,8 @@ export const NetworkingView: React.FC = () => {
     submitReport,
     syncRecordToFirestore,
     deleteRecordFromFirestore,
+    focusedShareItem,
+    clearFocusedShareItem,
     showToast,
     globalSearch,
   } = useAkrmna();
@@ -70,6 +72,22 @@ export const NetworkingView: React.FC = () => {
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | InterestResponse['status']>('all');
+  const [focusedPostId, setFocusedPostId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focusedShareItem || focusedShareItem.section !== 'networking') return;
+    const targetId = focusedShareItem.itemId;
+    setTab('feed');
+    setCatFilter('all');
+    setDateFilter('all');
+    setFocusedPostId(targetId);
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(`interest-post-${targetId}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      clearFocusedShareItem();
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [focusedShareItem, clearFocusedShareItem]);
 
   // Create Interest Post
   const [showCreate, setShowCreate] = useState(false);
@@ -1033,8 +1051,15 @@ export const NetworkingView: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {filteredPosts.map((p) => {
               const hasResponses = interestResponses.some((ir) => ir.postId === p.id);
+              const isFocused = focusedPostId === p.id;
               return (
-              <div key={p.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3">
+              <div
+                id={`interest-post-${p.id}`}
+                key={p.id}
+                className={`rounded-2xl border bg-[var(--ak-surface)] p-5 space-y-3 transition-shadow ${
+                  isFocused ? 'border-[#C5A059] ring-2 ring-[#C5A059]' : 'border-[var(--ak-border)]'
+                }`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wider text-[#C5A059]">
                     {p.interestCategory} · {p.scope} · {p.paymentType}

@@ -349,6 +349,7 @@ interface AkrmnaContextValue {
   toggleBookmark: (item: { section: NavSection; itemId: string; title: string; summary?: string }) => Promise<void>;
   sharePost: (item: { section: NavSection; itemId: string; title: string; summary?: string }) => Promise<void>;
   focusedShareItem: { section: NavSection; itemId: string; nonce: number } | null;
+  setFocusedShareItem: React.Dispatch<React.SetStateAction<{ section: NavSection; itemId: string; nonce: number } | null>>;
   clearFocusedShareItem: () => void;
 
   // Platform Announcements
@@ -1250,11 +1251,15 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     void testFirestoreConnection();
   }, []);
 
-  // Parse deep-link query params (?section=<sec>&item=<id>) for shared posts
+  // Parse deep-link query params (?section=<sec>&item=<id> or ?profile=<uidOrUin>) for shared posts and profiles
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('widgetCheckout') === '1') return;
+      const profileParam = (params.get('profile') || '').trim();
+      if (profileParam) {
+        setProfileModalUid(profileParam);
+      }
       const sectionParam = params.get('section') as NavSection | null;
       const itemParam = params.get('item');
       const allowedSections: NavSection[] = [
@@ -7706,6 +7711,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         toggleBookmark,
         sharePost,
         focusedShareItem,
+        setFocusedShareItem,
         clearFocusedShareItem,
         announcements,
         setAnnouncements,

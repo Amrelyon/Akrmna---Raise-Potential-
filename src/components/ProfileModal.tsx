@@ -1,10 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Camera,
   CheckCircle2,
   Clock,
+  Copy,
+  HeartHandshake,
   MapPin,
+  Share2,
   ShieldCheck,
   ThumbsDown,
   ThumbsUp,
@@ -29,7 +33,7 @@ import { useAkrmna } from '../context/AkrmnaContext';
 import { ASSETS } from '../data/seedData';
 import { ServiceLogMatcher } from './ServiceLogMatcher';
 import { CertificatePreviewModal } from './CertificatePreviewModal';
-import { resolveDisplayImageUrl, sanitizeHttpUrl } from './MediaBlock';
+import { MediaBlock, resolveDisplayImageUrl, sanitizeHttpUrl } from './MediaBlock';
 import {
   computeAvailabilityMatch,
   evaluateRecognitionAntiCheat,
@@ -90,6 +94,7 @@ export const ProfileModal: React.FC = () => {
     marketplaceListings,
     rooms,
     educationLessons,
+    interestPosts,
     peaceCandidates,
     peaceTasks,
     notifyTaggedUsers,
@@ -101,6 +106,9 @@ export const ProfileModal: React.FC = () => {
     claimVerifiedKaram,
     submitReport,
     syncRecordToFirestore,
+    setActiveSection,
+    setFocusedShareItem,
+    sharePost,
     showToast,
   } = useAkrmna();
 
@@ -170,6 +178,7 @@ export const ProfileModal: React.FC = () => {
   useEffect(() => {
     setResumeDraft(buildInitialResume(user));
     setEditing(false);
+    setTab('overview');
   }, [profileModalUid, user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -240,6 +249,60 @@ export const ProfileModal: React.FC = () => {
   if (!profileModalUid || !user) return null;
   const isSelf = isSignedIn && user.uid === currentUser.uid;
   const displayedResume = isSelf ? resumeDraft : buildInitialResume(user);
+  const profileShareUrl = `${window.location.origin}/?profile=${encodeURIComponent(user.uid)}`;
+
+  const handleCloseProfile = () => {
+    stopCamera();
+    openProfileModal(null);
+    if (window.location.search.includes('profile=')) {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('profile');
+        const cleaned = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+        window.history.replaceState({}, '', cleaned || '/');
+      } catch {
+        // ignore URL cleanup error
+      }
+    }
+  };
+
+  const handleShareProfile = async (preferCopyOnly = false) => {
+    if (!preferCopyOnly && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `${user.displayName} (${user.uin}) — Akrmna Profile`,
+          text: `${user.displayName} (${user.uin}) on Akrmna`,
+          url: profileShareUrl,
+        });
+        showToast('Profile shared.', 'success');
+        return;
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+      }
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(profileShareUrl);
+        showToast('Profile share link copied to clipboard.', 'success');
+        return;
+      }
+    } catch {
+      // fall through to textarea fallback
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = profileShareUrl;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('Profile share link copied to clipboard.', 'success');
+    } catch {
+      showToast(`Profile Link: ${profileShareUrl}`, 'info');
+    }
+  };
 
   const persistResume = async (next: UserResumeData, toastMsg?: string) => {
     setResumeDraft(next);
@@ -511,6 +574,9 @@ export const ProfileModal: React.FC = () => {
 
   const userPins = mapPins.filter((p) => p.ownerUid === user.uid);
   const userLessons = educationLessons.filter((l) => l.ownerUid === user.uid);
+  const userInterestPosts = [...interestPosts]
+    .filter((p) => p.ownerUid === user.uid || p.ownerUin.toUpperCase() === user.uin.toUpperCase())
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   const receivedRecognitions = recognitions.filter((r) => r.toUid === user.uid);
   const givenRecognitions = recognitions.filter((r) => r.fromUid === user.uid);
 
@@ -549,10 +615,7 @@ export const ProfileModal: React.FC = () => {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2.5 sm:p-5 overflow-y-auto overscroll-contain"
-      onClick={() => {
-        stopCamera();
-        openProfileModal(null);
-      }}
+      onClick={handleCloseProfile}
     >
       <div
         className="w-full max-w-4xl ak-surface border rounded-xl shadow-2xl overflow-hidden my-auto max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] flex flex-col min-w-0"
@@ -588,12 +651,20 @@ export const ProfileModal: React.FC = () => {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleShareProfile(false)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#96722D]/60 bg-white/75 text-[#1A1610] hover:bg-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              title="Share Profile Link"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#96722D]" /> Share Profile
+            </button>
             {isSelf ? (
               <button
                 type="button"
                 onClick={() => (editing ? setEditing(false) : startEdit())}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn cursor-pointer"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn cursor-pointer whitespace-nowrap shrink-0"
               >
                 {editing ? 'Cancel Edit' : 'Edit Profile'}
               </button>
@@ -605,14 +676,14 @@ export const ProfileModal: React.FC = () => {
                     if (!requireAuth('request a live video verification call')) return;
                     showToast(`Video verification call request sent to ${user.displayName} & Admin.`, 'info');
                   }}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn inline-flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold ak-gold-btn inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Video className="w-3.5 h-3.5" /> Video Verify
                 </button>
                 <button
                   type="button"
                   onClick={() => submitReport('User', user.uid, user.displayName, 'Profile verification audit requested')}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium border border-red-600/50 text-red-700 hover:bg-red-50 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium border border-red-600/50 text-red-700 hover:bg-red-50 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   Report
                 </button>
@@ -620,10 +691,7 @@ export const ProfileModal: React.FC = () => {
             )}
             <button
               type="button"
-              onClick={() => {
-                stopCamera();
-                openProfileModal(null);
-              }}
+              onClick={handleCloseProfile}
               aria-label="Close profile"
               className="p-1.5 rounded-lg hover:bg-black/10 cursor-pointer"
             >
@@ -770,6 +838,106 @@ export const ProfileModal: React.FC = () => {
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Shareable Profile Link */}
+              <div className="p-3.5 rounded-xl border border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="font-semibold text-[#B89246]">Share Profile Link</div>
+                  <div className="font-mono-num ak-text-muted break-all">{profileShareUrl}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleShareProfile(true)}
+                  className="px-3 py-1.5 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1.5 hover:bg-[#C5A059]/10 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5 text-[#B89246]" /> Copy Profile Link
+                </button>
+              </div>
+
+              {/* Current Interest Network Posts (What They Are Looking For) */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                    <HeartHandshake className="w-4 h-4 text-[#B89246]" /> Current Interest Network Posts ({userInterestPosts.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleCloseProfile();
+                      setActiveSection('networking');
+                    }}
+                    className="px-3 py-1 rounded-md border border-[#C5A059] text-xs font-semibold cursor-pointer hover:bg-[#C5A059]/10 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <ArrowUpRight className="w-3.5 h-3.5" /> {isSelf ? 'Manage in Network' : 'Open Interest Network'}
+                  </button>
+                </div>
+                {userInterestPosts.length === 0 ? (
+                  <p className="text-xs ak-text-muted">
+                    {isSelf
+                      ? 'You have no active Interest Network posts yet. Publish what you are and what you are looking for in the Interest Network.'
+                      : `${user.displayName} has no active Interest Network posts right now.`}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {userInterestPosts.map((post) => (
+                      <div key={post.id} className="p-3.5 rounded-xl border border-[var(--ak-border)] space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[#C5A059]">
+                            {post.interestCategory} · {post.scope} · {post.paymentType}
+                          </span>
+                          <span className="font-mono-num ak-text-muted">
+                            {post.optionalPrice !== undefined && post.optionalPrice > 0
+                              ? `${post.optionalPrice} K · `
+                              : ''}
+                            {new Date(post.createdAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <div className="space-y-1 text-sm">
+                          <p>
+                            <strong>I&apos;m:</strong> {post.iAm}
+                          </p>
+                          <p>
+                            <strong>Looking For:</strong> {post.lookingFor}
+                          </p>
+                          {post.obligation && (
+                            <p className="text-xs opacity-75">
+                              <strong>Obligation:</strong> {post.obligation}
+                            </p>
+                          )}
+                        </div>
+                        <MediaBlock media={post.media} compact />
+                        <div className="pt-2 border-t border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void sharePost({
+                                section: 'networking',
+                                itemId: post.id,
+                                title: post.lookingFor,
+                                summary: post.iAm,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded border border-[var(--ak-border)] font-medium inline-flex items-center gap-1 hover:border-[#C5A059] cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <Share2 className="w-3 h-3" /> Share
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFocusedShareItem({ section: 'networking', itemId: post.id, nonce: Date.now() });
+                              handleCloseProfile();
+                              setActiveSection('networking');
+                            }}
+                            className="px-2.5 py-1 rounded ak-gold-btn font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <ArrowUpRight className="w-3.5 h-3.5" /> {isSelf ? 'View Post' : 'Open & Respond'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">

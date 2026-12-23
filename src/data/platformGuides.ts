@@ -299,11 +299,11 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       'Networking & Community lets members publish Interest Posts ("I am" / "Looking for"), negotiate offers step by step, and log verified work Recognitions that mint Karam through the Akrmna Service Log Equation with full anti-cheat escrow protection.',
     audienceAndAccess:
       'Guests can browse public interest posts and recognitions. Signed-in members can publish interest posts, send deal responses, negotiate in threaded messages, log service recognitions, and click any member’s name or avatar to inspect their full profile and resume.',
-    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    defaultGuideUpdatedAt: '2026-12-23T04:03:00.000Z',
     keyHighlights: [
       {
-        label: 'Clickable Member Profiles',
-        detail: 'Click any user’s name or avatar across Interests, Responses, and Recognitions to open their profile modal, UIN, bio, resume, and live picture history.',
+        label: 'Shareable Member Profiles & Active Looking-For Feed',
+        detail: 'Click any user’s name or avatar across the platform—or open a shared ?profile= link—to view their Profile front tab displaying their live Interest Network posts ("I’m" / "Looking For") and copyable Share Profile link.',
       },
       {
         label: 'Karam Service Log Equation',
