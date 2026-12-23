@@ -14,6 +14,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   health: 'Healthcare',
   associations: 'Associations',
   marketplace: 'Marketplace',
+  qa_services: 'QA & Services',
   bank: 'Akrmna Bank',
   guide: 'Akrmna Guide',
   admin: 'Admin Panel',
@@ -33,6 +34,7 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({ open, onClose 
     openNewsById,
     openRoomById,
     openPeaceSection,
+    openQaEntryById,
     isSignedIn,
     signInWithGoogle,
   } = useAkrmna();
@@ -64,6 +66,7 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({ open, onClose 
     if (section === 'news') openNewsById(itemId);
     else if (section === 'schedule') openRoomById(itemId);
     else if (section === 'peace') openPeaceSection({ recordId: itemId });
+    else if (section === 'qa_services') openQaEntryById(itemId);
     else setActiveSection(section);
     onClose();
   };

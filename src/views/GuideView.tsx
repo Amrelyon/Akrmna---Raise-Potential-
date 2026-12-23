@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Cpu,
+  FlaskConical,
   GraduationCap,
   HeartPulse,
   Landmark,
@@ -40,6 +41,7 @@ const SECTION_ICONS: Record<GuideSectionId, React.ComponentType<{ className?: st
   health: HeartPulse,
   associations: Building2,
   marketplace: Store,
+  qa_services: FlaskConical,
   bank: Landmark,
   admin: ShieldCheck,
 };

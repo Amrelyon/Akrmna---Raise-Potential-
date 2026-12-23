@@ -200,6 +200,39 @@
         "redeemedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "voucherHash", "maskedHint", "issuerUid", "issuerUin", "amountKaram", "status", "issuedAt"]
+    },
+    "QaResearchEntry": {
+      "title": "QaResearchEntry",
+      "description": "Research & hands-on knowledge entry (Materials, Engineering, Programming, Healthcare) identified by a unique Source Number.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sourceNumber": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "enum": ["Materials", "Engineering", "Programming", "Healthcare"] },
+        "name": { "type": "string", "maxLength": 240 },
+        "workflowStatus": { "type": "string", "enum": ["Draft", "SubmittedForReview", "ChangesRequested", "Approved", "Rejected"] },
+        "evidenceClassification": { "type": "string", "enum": ["UnverifiedClaim", "SourcedInformation", "IndependentlyReviewed"] },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "addedValueScore": { "type": "number" },
+        "studentCompletionFeeKaram": { "type": "number" },
+        "completionCount": { "type": "number" },
+        "totalFundedKaram": { "type": "number" }
+      },
+      "required": ["id", "sourceNumber", "category", "name", "workflowStatus", "evidenceClassification", "authorUid"]
+    },
+    "QaSubjectPrivateContact": {
+      "title": "QaSubjectPrivateContact",
+      "description": "PII-isolated verification contact details for QA test subjects; readable only by subject, consented tester, QA reviewer, or administrator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectCode": { "type": "string", "maxLength": 64 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "testerUid": { "type": "string", "maxLength": 128 },
+        "consentGiven": { "type": "boolean" }
+      },
+      "required": ["id", "subjectId", "subjectCode", "projectId", "testerUid", "consentGiven"]
     }
   },
   "firestore": {
@@ -246,6 +279,50 @@
     "/platform_config/{configId}": {
       "schema": { "$ref": "#/entities/PlatformRecord" },
       "description": "Global exchange reference, fees, 22-category basket, Akrmna Guide explainer videos & timestamps, and admin settings."
+    },
+    "/qa_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/QaResearchEntry" },
+      "description": "Research knowledge library entries across Materials, Engineering, Programming, and Healthcare."
+    },
+    "/qa_testing_projects/{projectId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Pre-registered QA testing protocols and study summaries."
+    },
+    "/qa_test_subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Non-PII coded test subject status records preserving successful, failed, inconclusive, incomplete, and withdrawn outcomes."
+    },
+    "/qa_subject_contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/QaSubjectPrivateContact" },
+      "description": "PII-isolated verification contact vault restricted to subject, consented tester, QA reviewer, and administrator."
+    },
+    "/qa_test_results/{resultId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Published QA outcome totals (immutable once published; corrections logged in qa_revisions)."
+    },
+    "/qa_testimonies/{testimonyId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Subject and tester testimonies linked to verification proofs."
+    },
+    "/qa_reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Independent reviewer workflow decisions and evidence classification sign-offs."
+    },
+    "/qa_revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Append-only documented revision history for QA entries and results."
+    },
+    "/qa_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Append-only QA governance and integrity audit log."
+    },
+    "/qa_permissions/{permUid}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "QA role assignments managed by administrators."
+    },
+    "/qa_completions/{completionId}": {
+      "schema": { "$ref": "#/entities/PlatformRecord" },
+      "description": "Student research completion records triggering proportional Karam funding for researchers."
     }
   }
 }

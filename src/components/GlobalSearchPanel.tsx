@@ -4,6 +4,7 @@ import {
   Building2,
   Cpu,
   DoorOpen,
+  FlaskConical,
   GraduationCap,
   HeartPulse,
   MapPin as MapPinIcon,
@@ -43,6 +44,7 @@ export const GlobalSearchPanel: React.FC<GlobalSearchPanelProps> = ({ open, onCl
     openNewsById,
     openRoomById,
     openPeaceSection,
+    openQaEntryById,
     openGuideTab,
     setSosFocusCoords,
     users,
@@ -59,6 +61,7 @@ export const GlobalSearchPanel: React.FC<GlobalSearchPanelProps> = ({ open, onCl
     peaceRecords,
     aiFunctions,
     physicalProducts,
+    qaEntries,
   } = useAkrmna();
 
   const q = globalSearch.trim().toLowerCase();
@@ -343,6 +346,27 @@ export const GlobalSearchPanel: React.FC<GlobalSearchPanelProps> = ({ open, onCl
     ];
     if (techItems.length) out.push({ label: 'Technology & Engineering', icon: Cpu, items: techItems });
 
+    // 11b. Quality Assurance & Hands-On Services
+    const qaItems: SearchResultItem[] = qaEntries
+      .filter((qe) =>
+        `${qe.sourceNumber} ${qe.name} ${qe.category} ${qe.usageSummary} ${qe.location} ${qe.authorName} ${qe.authorUin}`
+          .toLowerCase()
+          .includes(q)
+      )
+      .slice(0, 5)
+      .map((qe) => ({
+        id: `qa-${qe.id}`,
+        group: 'QA & Hands-On Services',
+        title: `${qe.sourceNumber} · ${qe.name}`,
+        subtitle: `${qe.category} · ${qe.authorName} · ${qe.studentCompletionFeeKaram} K funding`,
+        badge: qe.workflowStatus,
+        onSelect: () => {
+          openQaEntryById(qe.id);
+          onClose();
+        },
+      }));
+    if (qaItems.length) out.push({ label: 'QA & Hands-On Services', icon: FlaskConical, items: qaItems });
+
     // 11. Akrmna Guide Tabs
     const guideItems: SearchResultItem[] = GUIDE_SECTION_ORDER.filter((id) => {
       const g = PLATFORM_SECTION_GUIDES[id];
@@ -382,12 +406,14 @@ export const GlobalSearchPanel: React.FC<GlobalSearchPanelProps> = ({ open, onCl
     peaceRecords,
     aiFunctions,
     physicalProducts,
+    qaEntries,
     openProfileModal,
     setActiveSection,
     setSosFocusCoords,
     openNewsById,
     openRoomById,
     openPeaceSection,
+    openQaEntryById,
     openGuideTab,
     onClose,
   ]);

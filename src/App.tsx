@@ -15,6 +15,7 @@ import { TechnologyEngineeringView } from './views/TechnologyEngineeringView';
 import { HealthView } from './views/HealthView';
 import { AssociationsView } from './views/AssociationsView';
 import { MarketplaceLogisticsView } from './views/MarketplaceLogisticsView';
+import { QualityAssuranceView } from './views/QualityAssuranceView';
 import { BankEconomyView } from './views/BankEconomyView';
 import { GuideView } from './views/GuideView';
 import { AdminPanelView } from './views/AdminPanelView';
@@ -171,6 +172,8 @@ const AkrmnaWorkspace: React.FC = () => {
         return <AssociationsView />;
       case 'marketplace':
         return <MarketplaceLogisticsView />;
+      case 'qa_services':
+        return <QualityAssuranceView />;
       case 'bank':
         return <BankEconomyView />;
       case 'guide':

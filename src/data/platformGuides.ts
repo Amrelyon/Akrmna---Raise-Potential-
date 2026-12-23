@@ -37,6 +37,7 @@ export const GUIDE_SECTION_ORDER: GuideSectionId[] = [
   'health',
   'associations',
   'marketplace',
+  'qa_services',
   'bank',
   'admin',
 ];
@@ -688,6 +689,68 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       'Unverified Karam and the 100 K Locked Trial credit cannot be transferred, traded on P2P Escrow, or printed as vouchers until verified/graduated and claimed after the 24h anti-cheat window.',
       'Save or print your Printed Karam voucher code immediately—plaintext codes are never stored in Firestore.',
       'External websites cannot forge PN prices or receiver splits; Akrmna Pay always re-verifies canonical Firestore records before executing a TID.',
+    ],
+  },
+
+  qa_services: {
+    id: 'qa_services',
+    tabLabel: 'QA & Services',
+    sectionTitle: 'Akrmna Quality Assurance & Hands-On Services',
+    subtitle: 'Interconnected Materials, Engineering, Programming, and Healthcare research library with pre-registered testing, denominator transparency, AI auditing, 20% Patent Verification, and Student Completion Karam funding.',
+    overview:
+      'Quality Assurance & Hands-On Services combines a standardized practical knowledge base across Materials (19 fields), Engineering (18 fields), Programming (18 fields), and Healthcare (20 fields) with a rigorous real-world evidence & pre-registered testing ledger. Every entry carries a unique Source Number for cross-category linking, transparent outcome formulas, privacy-isolated subject records, AI verification & plain-language tutoring, 20% Creator Patent protection, and proportional Karam rewards paid to researchers when students complete verified entries.',
+    audienceAndAccess:
+      'Visitors and Guests can browse approved entries, inspect practical implementation specs, and audit test statistics cleanly. Verified members can contribute drafts, participate in pre-registered testing cohorts, log testimonies, use the AI Research/QA/Learning assistant, complete verified entries to fund researchers in Karam, and claim 20% patents on unpatented breakthroughs.',
+    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    keyHighlights: [
+      {
+        label: 'Four Standardized Category Schemas',
+        detail: 'Exact field blueprints for Materials (19 fields), Engineering (18 fields), Programming (18 fields), and Healthcare (20 fields) linked cleanly via immutable Source Numbers.',
+      },
+      {
+        label: 'Pre-Registration & Statistical Truth',
+        detail: 'Evaluated = Successful + Failed; Incomplete, Inconclusive, and Withdrawn subjects are never deleted or misclassified, and untested cohorts display "Not Tested" or "Insufficient Data" instead of 0%.',
+      },
+      {
+        label: 'Student Completion Karam Funding & 20% Patents',
+        detail: 'Students who complete approved entries fund the researcher in Karam scaled by Added Value Score (1–10). Unpatented innovations checked by AI can be claimed as the discoverer’s 20% Akrmna Patent.',
+      },
+      {
+        label: 'Privacy Vault & AI Guardrails',
+        detail: 'Only anonymized Subject Identification Codes appear publicly; personal/medical contacts live in a consent-restricted vault, and AI never fabricates data or approves medical treatments.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Publishing & Cross-Linking Research Entries',
+        summary: 'Document Materials, Engineering hardware, Programming software, and Healthcare protocols with connected Source Numbers.',
+        steps: [
+          'Click "New Research Entry", choose a category, assign a unique Source Number (e.g. SRC-MAT-002), and fill out the numbered specification fields including the Practical Implementation Video URL.',
+          'Select related Source Numbers to connect dependent materials, devices, firmware, and medical protocols without duplicating records.',
+          'Set your Added Value Score (1–10) to establish the Karam fee students contribute upon completing the entry, run an AI Patent Check (claiming a 20% patent if unpatented), and Submit for Independent Review.',
+        ],
+      },
+      {
+        heading: '02. Pre-Registered Testing, Testimonies & Denominators',
+        summary: 'Prevent survivorship bias by locking subject rosters before evaluation begins.',
+        steps: [
+          'Open any entry’s Section D (Quality Assurance), create a Testing Study with Methodology and Eligibility Criteria, and pre-register coded subjects (SUBJ-001, ...).',
+          'Lock the Pre-Registration Roster before starting evaluation. Record individual Successful, Failed, Inconclusive, Incomplete, and Withdrawn outcomes alongside supporting proof URLs and testimonies.',
+          'Once test results are published, numeric counts cannot be silently overwritten—Reviewer corrections create a documented entry in Revision History.',
+        ],
+      },
+      {
+        heading: '03. Completing Studies & Using AI Assistance',
+        summary: 'Learn practical implementations, ask the guarded AI Tutor, and fund researchers.',
+        steps: [
+          'Inspect Section C (Practical Implementation) and Section D (QA Evidence), or open the AI Research, QA & Learning Assistant for a plain-language explanation and audit check.',
+          'Click "Complete Research & Fund [X] K" on Approved entries to log your completion and send Karam directly to the researcher’s UIN based on their Added Value Score.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Success Rate = Successful ÷ (Successful + Failed) × 100 and is always presented alongside exact numerator/denominator counts.',
+      'Healthcare entries strictly require qualified professional instructions, contraindications, ethical review confirmation, and non-public coded participant tracking.',
     ],
   },
 

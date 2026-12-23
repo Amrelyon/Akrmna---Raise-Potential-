@@ -1414,6 +1414,304 @@ Rules:
   }
 });
 
+// Akrmna QA & Hands-On Services: AI Research / QA Auditing / Educational Assistant (strict guardrails enforced)
+app.post('/api/qa/ai-assist', requireFirebaseAuth, aiRateLimiter, async (req, res) => {
+  try {
+    const {
+      mode = 'research',
+      category = 'Materials',
+      sourceNumber = '',
+      entryName = '',
+      fields = {},
+      testingSummary = {},
+      testimonies = [],
+      catalogSources = [],
+      userQuestion = '',
+    } = req.body as {
+      mode?: 'research' | 'qa_audit' | 'explain';
+      category?: string;
+      sourceNumber?: string;
+      entryName?: string;
+      fields?: Record<string, unknown>;
+      testingSummary?: Record<string, unknown>;
+      testimonies?: Array<{ authorType?: string; displayLabel?: string; statement?: string; verificationUrl?: string }>;
+      catalogSources?: Array<{ sourceNumber?: string; category?: string; name?: string }>;
+      userQuestion?: string;
+    };
+
+    if (!['research', 'qa_audit', 'explain'].includes(mode)) {
+      res.status(400).json({ error: 'Invalid AI assist mode requested.' });
+      return;
+    }
+
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured in Settings > Secrets. Please configure GEMINI_API_KEY.',
+      });
+      return;
+    }
+
+    const safeCat = String(category || 'Materials').slice(0, 40);
+    const safeSrc = String(sourceNumber || '').slice(0, 40);
+    const safeName = String(entryName || 'Untitled Research Entry').slice(0, 180);
+    const safeQuestion = typeof userQuestion === 'string' ? userQuestion.trim().slice(0, 800) : '';
+    const safeFieldsJson = JSON.stringify(fields || {}).slice(0, 6000);
+    const safeTestingJson = JSON.stringify(testingSummary || {}).slice(0, 3000);
+    const safeTestimoniesJson = JSON.stringify((testimonies || []).slice(0, 12)).slice(0, 2500);
+    const safeCatalogJson = JSON.stringify((catalogSources || []).slice(0, 30)).slice(0, 2500);
+
+    const modeDirective =
+      mode === 'research'
+        ? 'Mode: RESEARCH ASSISTANCE. Review the category fields for missing scientific/technical/clinical details, terminology inconsistencies, and suggest ONLY verified matching Source Numbers from catalogSources above (do NOT invent any Source Number).'
+        : mode === 'qa_audit'
+          ? 'Mode: QUALITY ASSURANCE AUDIT. Audit whether Registered vs Successful/Failed/Inconclusive/Incomplete/Withdrawn counts reconcile, check if written conclusions contradict numerical data or testimonies, verify pre-registration transparency, and flag missing supporting proof. NEVER compute or invent replacement test results.'
+          : 'Mode: EDUCATIONAL EXPLANATION. Translate technical/scientific concepts from the recorded fields into plain language for a student preparing to complete this research entry, include practical safety precautions, and provide 3 study review questions.';
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      input: `Evaluate this Akrmna Quality Assurance & Hands-On Services record:
+Category: ${safeCat}
+Source Number: ${safeSrc}
+Entry Name: ${safeName}
+${safeQuestion ? `User Question: ${safeQuestion}\n` : ''}
+Recorded Category Fields:
+${safeFieldsJson}
+
+Recorded QA Testing Summary & Subject Metrics:
+${safeTestingJson}
+
+Recorded Testimonies:
+${safeTestimoniesJson}
+
+Existing Catalog Source Numbers (suggest ONLY from this list if relevant):
+${safeCatalogJson}
+
+${modeDirective}`,
+      system_instruction: `You are the Akrmna Quality Assurance & Hands-On Research Assistant.
+CRITICAL STRICT RESTRICTIONS (NEVER VIOLATE):
+1. NEVER invent, fabricate, or hallucinate references, citations, testimonies, subject IDs, statistical outcomes, or verification contacts.
+2. NEVER modify, overwrite, or inflate recorded test outcomes or recommend hiding Failed / Inconclusive / Withdrawn subjects.
+3. For Healthcare entries, NEVER approve medical treatments, diagnose individuals, recommend unverified clinical interventions, or claim to replace qualified healthcare professionals or ethics reviewers.
+4. State clearly whenever data is Not Tested or Insufficient Data; never report 0% when evaluated subjects equal zero.`,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            headline: { type: 'string' },
+            summary: { type: 'string' },
+            findings: { type: 'array', items: { type: 'string' } },
+            missingOrWeakFields: { type: 'array', items: { type: 'string' } },
+            suggestedSourceNumbers: { type: 'array', items: { type: 'string' } },
+            guardrailNotice: { type: 'string' },
+          },
+          required: ['headline', 'summary', 'findings', 'missingOrWeakFields', 'suggestedSourceNumbers', 'guardrailNotice'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((interaction.output_text ?? '{}').trim()) as {
+      headline?: string;
+      summary?: string;
+      findings?: string[];
+      missingOrWeakFields?: string[];
+      suggestedSourceNumbers?: string[];
+      guardrailNotice?: string;
+    };
+
+    const validCatalogNums = new Set(
+      (catalogSources || []).map((c) => String(c?.sourceNumber || '').trim()).filter(Boolean)
+    );
+
+    res.json({
+      assistance: {
+        mode,
+        headline: String(parsed.headline || `${safeName} — ${mode} guidance`).slice(0, 200),
+        summary: String(parsed.summary || '').slice(0, 2500),
+        findings: Array.isArray(parsed.findings) ? parsed.findings.slice(0, 10).map((s) => String(s).slice(0, 400)) : [],
+        missingOrWeakFields: Array.isArray(parsed.missingOrWeakFields)
+          ? parsed.missingOrWeakFields.slice(0, 12).map((s) => String(s).slice(0, 200))
+          : [],
+        suggestedSourceNumbers: Array.isArray(parsed.suggestedSourceNumbers)
+          ? parsed.suggestedSourceNumbers.map((s) => String(s).trim()).filter((s) => validCatalogNums.has(s))
+          : [],
+        guardrailNotice:
+          String(
+            parsed.guardrailNotice ||
+              'AI Advisory Only: Never substitutes for human reviewers, pre-registered evidence, or qualified healthcare oversight.'
+          ).slice(0, 320),
+        generatedAt: new Date().toISOString(),
+      },
+    });
+  } catch (err) {
+    console.error('QA AI assist error:', err);
+    res.status(500).json({
+      error: getSafePublicError(err, 'Failed to generate Quality Assurance AI assistance.'),
+    });
+  }
+});
+
+// Akrmna QA & Hands-On Services: AI Patent Check (20% creator patent registration if unpatented)
+app.post('/api/qa/patent-check', requireFirebaseAuth, aiRateLimiter, async (req, res) => {
+  try {
+    const {
+      sourceNumber = '',
+      category = 'Engineering',
+      name = '',
+      summary = '',
+      authorName = '',
+      platformPatents = [],
+    } = req.body as {
+      sourceNumber?: string;
+      category?: string;
+      name?: string;
+      summary?: string;
+      authorName?: string;
+      platformPatents?: Array<{
+        title?: string;
+        description?: string;
+        patentOwnerName?: string;
+        patentOwnerUid?: string;
+        patentOwnerUin?: string;
+        patentNumberOrRef?: string;
+        patentSummary?: string;
+      }>;
+    };
+
+    if (typeof name !== 'string' || name.trim().length < 3) {
+      res.status(400).json({ error: 'Provide an entry name (at least 3 characters) to run an AI patent check.' });
+      return;
+    }
+
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured in Settings > Secrets. Please configure GEMINI_API_KEY.',
+      });
+      return;
+    }
+
+    const safeName = name.trim().slice(0, 180);
+    const safeCat = String(category || 'Engineering').slice(0, 40);
+    const safeSrc = String(sourceNumber || '').slice(0, 40);
+    const safeSummary = String(summary || safeName).slice(0, 2000);
+    const safePlatformPatents = Array.isArray(platformPatents)
+      ? platformPatents.slice(0, 40).map((p) => ({
+          title: String(p?.title || '').slice(0, 140),
+          description: String(p?.description || '').slice(0, 260),
+          patentOwnerName: String(p?.patentOwnerName || '').slice(0, 120),
+          patentOwnerUid: p?.patentOwnerUid ? String(p.patentOwnerUid).slice(0, 128) : undefined,
+          patentOwnerUin: p?.patentOwnerUin ? String(p.patentOwnerUin).slice(0, 32) : undefined,
+          patentNumberOrRef: p?.patentNumberOrRef ? String(p.patentNumberOrRef).slice(0, 80) : undefined,
+          patentSummary: p?.patentSummary ? String(p.patentSummary).slice(0, 300) : undefined,
+        }))
+      : [];
+
+    let searchSummary = '';
+    try {
+      const searchInteraction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: `Search patent registries (USPTO, WIPO, EPO, Google Patents) for active enforceable patents covering:
+Category: ${safeCat}
+Research Title: "${safeName}"
+Technical Summary: "${safeSummary}"
+
+Determine if any active, enforceable patent already claims this exact method, formulation, mechanism, or firmware architecture, OR whether no active patent claims it.`,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+      searchSummary = (searchInteraction.output_text || '').slice(0, 6000);
+    } catch (searchErr) {
+      console.warn('QA patent Google Search fallback:', searchErr instanceof Error ? searchErr.message : searchErr);
+    }
+
+    const evalInteraction = await ai.interactions.create({
+      model: 'gemini-4-hydrogen',
+      input: `Assess patent status for Akrmna QA Research Entry:
+Source Number: ${safeSrc}
+Category: ${safeCat}
+Title: "${safeName}"
+Contributor: "${String(authorName || '').slice(0, 120)}"
+Summary: "${safeSummary}"
+
+${safePlatformPatents.length > 0 ? `Existing Akrmna Platform Patents:\n${JSON.stringify(safePlatformPatents)}\n` : ''}
+${searchSummary ? `External Patent Search Notes:\n${searchSummary}\n` : ''}
+
+Decision Rules:
+- First check if Existing Akrmna Platform Patents already hold a match for this exact method/design. If yes, set isPatented=true and reference that owner & patentNumberOrRef.
+- Otherwise check External Patent Search Notes. If an active specific patent covers it, set isPatented=true and record that patent owner & ref (20% commercial share).
+- If NO active patent claims this specific contribution, set isPatented=false and explain that it is unpatented and eligible to be registered as the researcher's own 20% Akrmna Patent whenever anyone uses or commercializes it.`,
+      system_instruction:
+        'You are the Akrmna Intellectual Property & 20% Royalty Examiner. Do not invent fake patent IDs; return UNPATENTED when no active blocking patent is found.',
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            isPatented: { type: 'boolean' },
+            patentStatusLabel: { type: 'string' },
+            patentOwnerName: { type: 'string' },
+            patentNumberOrRef: { type: 'string' },
+            patentSummary: { type: 'string' },
+          },
+          required: ['isPatented', 'patentStatusLabel', 'patentOwnerName', 'patentNumberOrRef', 'patentSummary'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((evalInteraction.output_text ?? '{}').trim()) as {
+      isPatented?: boolean;
+      patentStatusLabel?: string;
+      patentOwnerName?: string;
+      patentNumberOrRef?: string;
+      patentSummary?: string;
+    };
+
+    const isPatented = Boolean(parsed.isPatented);
+    const matchedPlatform = safePlatformPatents.find(
+      (p) =>
+        (parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()) ||
+        (parsed.patentOwnerName && p.patentOwnerName && parsed.patentOwnerName.toLowerCase().includes(p.patentOwnerName.toLowerCase()))
+    );
+
+    res.json({
+      patentInfo: {
+        checkedAt: new Date().toISOString(),
+        isPatented,
+        patentStatusLabel: String(
+          parsed.patentStatusLabel ||
+            (isPatented
+              ? 'Existing Patent Identified (20% Share)'
+              : 'Unpatented — Eligible as Your 20% Akrmna Patent')
+        ).slice(0, 120),
+        patentOwnerName: String(
+          parsed.patentOwnerName ||
+            (isPatented ? 'Registered Patent Holder' : authorName || 'Contributor (Claim Your 20% Patent)')
+        ).slice(0, 140),
+        patentOwnerUid: isPatented ? matchedPlatform?.patentOwnerUid : undefined,
+        patentOwnerUin: isPatented ? matchedPlatform?.patentOwnerUin : undefined,
+        patentNumberOrRef: String(parsed.patentNumberOrRef || (isPatented ? 'PATENT-REF' : 'UNPATENTED')).slice(0, 80),
+        patentSummary: String(
+          parsed.patentSummary ||
+            (isPatented
+              ? 'An active patent covers this method. Anyone commercializing it routes 20% of net profit to the patent holder.'
+              : 'No active blocking patent found. Claiming this discovery as your Akrmna Patent entitles you to 20% from anyone who uses or commercializes it.')
+        ).slice(0, 600),
+        royaltySharePct: 20,
+        patentSource: isPatented ? (matchedPlatform ? 'creator_claimed' : 'external') : 'unpatented',
+      },
+    });
+  } catch (err) {
+    console.error('QA patent check error:', err);
+    res.status(500).json({
+      error: getSafePublicError(err, 'Failed to run AI patent check for this research entry.'),
+    });
+  }
+});
+
 // Akrmna Bank Cross-Platform Widget JS SDK endpoint (Widget 1: PID Checkout Widget + Widget 2: PN Product Widget)
 app.get('/api/widget/sdk.js', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');

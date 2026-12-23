@@ -11,6 +11,7 @@ export type NavSection =
   | 'health'
   | 'associations'
   | 'marketplace'
+  | 'qa_services'
   | 'bank'
   | 'guide'
   | 'admin';
@@ -485,7 +486,8 @@ export interface LedgerTransaction {
     | 'PaySubscription'
     | 'CommunityService'
     | 'PrintedKaramIssue'
-    | 'PrintedKaramRedeem';
+    | 'PrintedKaramRedeem'
+    | 'QaStudentCompletion';
   tid?: string;
   pid?: string;
   pn?: string;
@@ -1830,6 +1832,7 @@ export type GuideSectionId =
   | 'health'
   | 'associations'
   | 'marketplace'
+  | 'qa_services'
   | 'bank'
   | 'admin';
 
@@ -1847,3 +1850,351 @@ export interface PlatformGuideConfig {
   guidesUpdatedAt: string;
   sections: Partial<Record<GuideSectionId, GuideSectionOverride>>;
 }
+
+// ---------------------------------------------------------------------------
+// Akrmna Quality Assurance & Hands-On Services
+// ---------------------------------------------------------------------------
+
+export type QaCategory = 'Materials' | 'Engineering' | 'Programming' | 'Healthcare';
+
+export type QaWorkflowStatus =
+  | 'Draft'
+  | 'SubmittedForReview'
+  | 'ChangesRequested'
+  | 'Approved'
+  | 'Rejected';
+
+export type QaEvidenceClassification =
+  | 'UnverifiedClaim'
+  | 'SourcedInformation'
+  | 'IndependentlyReviewed';
+
+export type QaSubjectOutcome =
+  | 'Registered'
+  | 'Successful'
+  | 'Failed'
+  | 'Inconclusive'
+  | 'Incomplete'
+  | 'Withdrawn';
+
+export type QaTestingStatus =
+  | 'NotTested'
+  | 'InProgress'
+  | 'Completed'
+  | 'InsufficientData';
+
+export type QaRole =
+  | 'Visitor'
+  | 'RegisteredUser'
+  | 'Contributor'
+  | 'Tester'
+  | 'TestSubject'
+  | 'Reviewer'
+  | 'Administrator';
+
+export interface QaMaterialsFields {
+  sourceNumber: string; // 1. Source Number
+  materialName: string; // 2. Material Name
+  sourceAndOrigin: string; // 3. Source and Origin
+  extractionOrProductionMethod: string; // 4. Extraction or Production Method
+  appearanceAndProperties: string; // 5. Appearance and Properties
+  composition: string; // 6. Composition
+  scientificPrinciples: string; // 7. Scientific Principles
+  functions: string; // 8. Functions
+  reactionsAndInteractions: string; // 9. Reactions and Interactions
+  applicationsAndUsage: string; // 10. Applications and Usage
+  requirementsAndEquipment: string; // 11. Requirements and Equipment
+  measurementsAndSpecifications: string; // 12. Measurements and Specifications
+  testingAndVerification: string; // 13. Testing and Verification
+  precautionsAndLimitations: string; // 14. Precautions and Limitations
+  storageAndPreservation: string; // 15. Storage and Preservation
+  marketValue: string; // 16. Market Value
+  location: string; // 17. Location
+  referencesAndLastUpdated: string; // 18. References and Last Updated
+  practicalImplementationVideoUrl: string; // 19. Practical Implementation Video URL
+}
+
+export interface QaEngineeringFields {
+  sourceNumber: string; // 1. Source Number
+  productName: string; // 2. Product Name
+  componentsAndMaterials: string; // 3. Components and Materials
+  assemblyAndManufacturingMethod: string; // 4. Assembly and Manufacturing Method
+  appearanceAndDesign: string; // 5. Appearance and Design
+  scientificPrinciples: string; // 6. Scientific Principles
+  functions: string; // 7. Functions
+  reactionsAndInteractions: string; // 8. Reactions and Interactions
+  applicationsAndUsage: string; // 9. Applications and Usage
+  requirementsAndEquipment: string; // 10. Requirements and Equipment
+  measurementsAndSpecifications: string; // 11. Measurements and Specifications
+  testingAndVerification: string; // 12. Testing and Verification
+  precautionsAndLimitations: string; // 13. Precautions and Limitations
+  maintenanceAndRepair: string; // 14. Maintenance and Repair
+  marketValue: string; // 15. Market Value
+  location: string; // 16. Location
+  referencesAndLastUpdated: string; // 17. References and Last Updated
+  practicalImplementationVideoUrl: string; // 18. Practical Implementation Video URL
+}
+
+export interface QaProgrammingFields {
+  sourceNumber: string; // 1. Source Number
+  programName: string; // 2. Program Name
+  programmingLanguageAndSourceCode: string; // 3. Programming Language and Source Code
+  installationAndConfiguration: string; // 4. Installation and Configuration
+  appearanceAndInterface: string; // 5. Appearance and Interface
+  scientificAndComputationalPrinciples: string; // 6. Scientific and Computational Principles
+  functions: string; // 7. Functions
+  interactionsAndDependencies: string; // 8. Interactions and Dependencies
+  applicationsAndUsage: string; // 9. Applications and Usage
+  systemRequirements: string; // 10. System Requirements
+  parametersAndSpecifications: string; // 11. Parameters and Specifications
+  testingAndVerification: string; // 12. Testing and Verification
+  precautionsSecurityAndLimitations: string; // 13. Precautions, Security, and Limitations
+  maintenanceAndUpdates: string; // 14. Maintenance and Updates
+  marketValue: string; // 15. Market Value
+  location: string; // 16. Location
+  referencesAndLastUpdated: string; // 17. References and Last Updated
+  practicalImplementationVideoUrl: string; // 18. Practical Implementation Video URL
+}
+
+export interface QaHealthcareFields {
+  sourceNumber: string; // 1. Source Number
+  conditionName: string; // 2. Condition Name
+  causesAndRiskFactors: string; // 3. Causes and Risk Factors
+  symptomsAndDiagnosis: string; // 4. Symptoms and Diagnosis
+  availableTreatments: string; // 5. Available Treatments
+  treatmentImplementationByQualifiedProfessionals: string; // 6. Treatment Implementation by Qualified Professionals
+  appearanceAndClinicalIndicators: string; // 7. Appearance and Clinical Indicators
+  biologicalAndScientificPrinciples: string; // 8. Biological and Scientific Principles
+  treatmentFunctions: string; // 9. Treatment Functions
+  treatmentInteractionsAndResponses: string; // 10. Treatment Interactions and Responses
+  applicationsAndIndications: string; // 11. Applications and Indications
+  requirementsAndMedicalEquipment: string; // 12. Requirements and Medical Equipment
+  measurementsAndClinicalParameters: string; // 13. Measurements and Clinical Parameters
+  testingAndTreatmentEffectiveness: string; // 14. Testing and Treatment Effectiveness
+  precautionsContraindicationsAndLimitations: string; // 15. Precautions, Contraindications, and Limitations
+  recoveryAndFollowUp: string; // 16. Recovery and Follow-up
+  treatmentCostsAndAvailability: string; // 17. Treatment Costs and Availability
+  location: string; // 18. Location
+  clinicalReferencesAndLastUpdated: string; // 19. Clinical References and Last Updated
+  practicalImplementationVideoUrl: string; // 20. Practical Implementation Video URL
+}
+
+export type QaCategoryFieldsUnion =
+  | QaMaterialsFields
+  | QaEngineeringFields
+  | QaProgrammingFields
+  | QaHealthcareFields;
+
+export interface QaPatentRecord {
+  checkedAt?: string;
+  isPatented: boolean;
+  patentStatusLabel: string;
+  patentOwnerName: string;
+  patentOwnerUid?: string;
+  patentOwnerUin?: string;
+  patentNumberOrRef?: string;
+  patentSummary?: string;
+  royaltySharePct: number;
+  patentSource: 'external' | 'creator_claimed' | 'unpatented';
+  claimedByAuthor?: boolean;
+}
+
+export interface QaResearchEntry {
+  id: string;
+  sourceNumber: string;
+  category: QaCategory;
+  name: string;
+  usageSummary: string;
+  location: string;
+  marketValue: string;
+  marketValueNumeric?: number;
+  fields: QaCategoryFieldsUnion;
+  linkedSourceNumbers: string[];
+  workflowStatus: QaWorkflowStatus;
+  evidenceClassification: QaEvidenceClassification;
+  ethicalReviewConfirmed?: boolean;
+  ethicalReviewNote?: string;
+  addedValueScore: number; // 1-10 Researcher added-value multiplier
+  studentCompletionFeeKaram: number; // Karam paid by student completing the study -> Researcher
+  completionCount: number;
+  totalFundedKaram: number;
+  patentInfo?: QaPatentRecord;
+  authorUid: string;
+  authorUin: string;
+  authorName: string;
+  lastUpdated: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface QaTestingProject {
+  id: string;
+  entryId: string;
+  entrySourceNumber: string;
+  entryName: string;
+  category: QaCategory;
+  title: string;
+  testingMethodology: string; // QA Field 1
+  examinationPeriod: string; // QA Field 2 (start/end or window)
+  examStartDate: string;
+  examEndDate?: string;
+  eligibilityCriteria: string;
+  testingStatus: QaTestingStatus;
+  preRegistrationLocked: boolean;
+  preRegistrationLockedAt?: string;
+  isPublished: boolean;
+  publishedAt?: string;
+  testerUid: string;
+  testerUin: string;
+  testerName: string;
+  supportingProofUrl?: string; // QA Field 9
+  testerNotes: string; // QA Field 11
+  reviewerNotes?: string; // QA Field 12
+  overallConclusion: string; // QA Field 13
+  ethicalApprovalRef?: string;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface QaTestSubject {
+  id: string;
+  projectId: string;
+  entryId: string;
+  subjectCode: string; // Public non-PII identifier e.g. SUBJ-MAT-001
+  preRegistered: boolean;
+  locked: boolean;
+  status: QaSubjectOutcome;
+  outcomeSummary?: string;
+  recordedByUid?: string;
+  recordedByUin?: string;
+  recordedAt?: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface QaSubjectPrivateContact {
+  id: string;
+  subjectId: string;
+  subjectCode: string;
+  projectId: string;
+  entryId: string;
+  subjectUid?: string;
+  testerUid: string;
+  fullName: string;
+  contactChannel: string; // Restricted phone/email/verified UIN handle
+  consentGiven: boolean;
+  consentNote?: string;
+  allowPublicAttribution: boolean;
+  medicalPrivacyRestricted: boolean;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface QaTestResult {
+  id: string;
+  projectId: string;
+  entryId: string;
+  registeredCount: number; // QA Field 3
+  successfulCount: number; // QA Field 4
+  failedCount: number; // QA Field 5
+  inconclusiveCount: number; // QA Field 6
+  incompleteCount: number;
+  withdrawnCount: number;
+  supportingProofUrl?: string; // QA Field 9
+  isPublished: boolean;
+  publishedAt?: string;
+  recordedByUid: string;
+  recordedByUin: string;
+  recordedByName: string;
+  createdAt: string;
+  updatedAt: string;
+  isMock?: boolean;
+}
+
+export interface QaTestimony {
+  id: string;
+  projectId: string;
+  entryId: string;
+  authorType: 'Subject' | 'Tester';
+  subjectCode?: string;
+  displayLabel: string; // Public safe handle or Subject Code (never leaks unconsented PII)
+  authorUid: string;
+  authorUin: string;
+  statement: string;
+  verificationUrl?: string;
+  hasConsentedContact: boolean;
+  consentVerifiedByReviewer?: boolean;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface QaReviewRecord {
+  id: string;
+  entryId: string;
+  projectId?: string;
+  reviewerUid: string;
+  reviewerUin: string;
+  reviewerName: string;
+  decision: 'Approved' | 'ChangesRequested' | 'Rejected';
+  classificationGranted: QaEvidenceClassification;
+  notes: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
+export interface QaRevisionEntry {
+  id: string;
+  targetType: 'entry' | 'project' | 'result';
+  targetId: string;
+  entryId: string;
+  fieldChanged: string;
+  previousValue: string;
+  newValue: string;
+  reason: string;
+  editorUid: string;
+  editorUin: string;
+  editorName: string;
+  createdAt: string;
+}
+
+export interface QaAuditLogEntry {
+  id: string;
+  action: string;
+  targetType: 'entry' | 'project' | 'subject' | 'result' | 'testimony' | 'review' | 'role' | 'completion' | 'patent';
+  targetId: string;
+  actorUid: string;
+  actorUin: string;
+  actorName: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface QaRoleAssignment {
+  uid: string;
+  uin: string;
+  displayName: string;
+  roles: QaRole[];
+  grantedByUid: string;
+  grantedByName: string;
+  updatedAt: string;
+}
+
+export interface QaStudentCompletion {
+  id: string;
+  entryId: string;
+  entrySourceNumber: string;
+  entryName: string;
+  studentUid: string;
+  studentUin: string;
+  studentName: string;
+  authorUid: string;
+  authorUin: string;
+  authorName: string;
+  addedValueScore: number;
+  feeKaram: number;
+  ledgerTxId?: string;
+  reflectionNote?: string;
+  completedAt: string;
+}
+

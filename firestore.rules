@@ -33,7 +33,24 @@ service cloud.firestore {
     function isAdmin() {
       return isVerified() && (
         request.auth.token.email == 'amrelyon@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/qa_permissions/$(request.auth.uid)) &&
+          'roles' in get(/databases/$(database)/documents/qa_permissions/$(request.auth.uid)).data &&
+          'Administrator' in get(/databases/$(database)/documents/qa_permissions/$(request.auth.uid)).data.roles
+        )
+      );
+    }
+
+    function isQaReviewer() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/qa_permissions/$(request.auth.uid)) &&
+        'roles' in get(/databases/$(database)/documents/qa_permissions/$(request.auth.uid)).data &&
+        (
+          'Reviewer' in get(/databases/$(database)/documents/qa_permissions/$(request.auth.uid)).data.roles ||
+          'Administrator' in get(/databases/$(database)/documents/qa_permissions/$(request.auth.uid)).data.roles
+        )
       );
     }
 
@@ -544,7 +561,7 @@ service cloud.firestore {
             claimId == 'claim_ledger_' + incoming().sourceId + '_' + request.auth.uid &&
             get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.fromUid != request.auth.uid &&
             get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.toUid == request.auth.uid &&
-            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription', 'PatentRoyalty', 'PidCheckout', 'PaySubscription', 'CommunityService'] &&
+            get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.type in ['Transfer', 'BatchPay', 'MarketplaceOrder', 'LogisticsDelivery', 'Investment', 'DoctorConsult', 'NewsDonation', 'TechSubscription', 'PatentRoyalty', 'PidCheckout', 'PaySubscription', 'CommunityService', 'QaStudentCompletion'] &&
             incoming().amountKaram >= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram - 0.02 &&
             incoming().amountKaram <= get(/databases/$(database)/documents/ledger/$(incoming().sourceId)).data.amountKaram + 0.02
           ) ||
@@ -1151,6 +1168,171 @@ service cloud.firestore {
       allow list: if isAdmin() || !(resource.data.id in ['admin_private', 'previous_version_backup']);
       allow create, update: if isValidId(configId) && isAdmin() && isValidPlatformRecord(incoming());
       allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // Akrmna Quality Assurance & Hands-On Services
+    // -----------------------------------------------------------------------
+
+    match /qa_entries/{entryId} {
+      allow get: if isValidId(entryId) && (
+        existing().workflowStatus == 'Approved' ||
+        isQaReviewer() ||
+        (isVerified() && existing().authorUid == request.auth.uid)
+      );
+      allow list: if true;
+      allow create: if isValidId(entryId) && isVerified() &&
+        incoming().id == entryId &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().category in ['Materials', 'Engineering', 'Programming', 'Healthcare'] &&
+        incoming().workflowStatus in ['Draft', 'SubmittedForReview'];
+      allow update: if isValidId(entryId) && isVerified() &&
+        incoming().id == existing().id &&
+        incoming().sourceNumber == existing().sourceNumber &&
+        incoming().authorUid == existing().authorUid && (
+          isQaReviewer() ||
+          (
+            existing().authorUid == request.auth.uid &&
+            incoming().workflowStatus in ['Draft', 'SubmittedForReview', 'Approved'] &&
+            (
+              existing().workflowStatus in ['Draft', 'ChangesRequested'] ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['fields', 'name', 'usageSummary', 'location', 'marketValue', 'marketValueNumeric', 'linkedSourceNumbers', 'patentInfo', 'lastUpdated'])
+            )
+          ) ||
+          (
+            existing().workflowStatus == 'Approved' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['completionCount', 'totalFundedKaram']) &&
+            incoming().completionCount == existing().completionCount + 1 &&
+            incoming().totalFundedKaram >= existing().totalFundedKaram
+          )
+        );
+      allow delete: if isValidId(entryId) && (
+        isAdmin() ||
+        (isVerified() && existing().authorUid == request.auth.uid && existing().workflowStatus == 'Draft')
+      );
+    }
+
+    match /qa_testing_projects/{projectId} {
+      allow get, list: if true;
+      allow create: if isValidId(projectId) && isVerified() &&
+        incoming().id == projectId &&
+        incoming().testerUid == request.auth.uid;
+      allow update: if isValidId(projectId) && isVerified() &&
+        incoming().id == existing().id &&
+        incoming().entryId == existing().entryId &&
+        incoming().testerUid == existing().testerUid && (
+          isQaReviewer() ||
+          (
+            existing().testerUid == request.auth.uid &&
+            (existing().preRegistrationLocked == false || incoming().preRegistrationLocked == true)
+          )
+        );
+      allow delete: if isValidId(projectId) && isAdmin() && existing().isPublished == false;
+    }
+
+    match /qa_test_subjects/{subjectId} {
+      allow get, list: if true;
+      allow create: if isValidId(subjectId) && isVerified() &&
+        incoming().id == subjectId &&
+        incoming().status in ['Registered', 'Successful', 'Failed', 'Inconclusive', 'Incomplete', 'Withdrawn'];
+      allow update: if isValidId(subjectId) && isVerified() &&
+        incoming().id == existing().id &&
+        incoming().projectId == existing().projectId &&
+        incoming().entryId == existing().entryId &&
+        incoming().subjectCode == existing().subjectCode &&
+        incoming().status in ['Registered', 'Successful', 'Failed', 'Inconclusive', 'Incomplete', 'Withdrawn'];
+      allow delete: if isValidId(subjectId) && isAdmin() && existing().locked == false;
+    }
+
+    match /qa_subject_contacts/{contactId} {
+      allow get: if isValidId(contactId) && isVerified() && (
+        isQaReviewer() ||
+        existing().testerUid == request.auth.uid ||
+        ('subjectUid' in existing() && existing().subjectUid == request.auth.uid)
+      );
+      allow list: if isQaReviewer() || (
+        isVerified() && resource.data.testerUid == request.auth.uid
+      );
+      allow create: if isValidId(contactId) && isVerified() &&
+        incoming().id == contactId &&
+        incoming().testerUid == request.auth.uid &&
+        incoming().consentGiven is bool;
+      allow update: if isValidId(contactId) && isVerified() && (
+        isQaReviewer() ||
+        existing().testerUid == request.auth.uid ||
+        ('subjectUid' in existing() && existing().subjectUid == request.auth.uid)
+      );
+      allow delete: if isValidId(contactId) && isAdmin();
+    }
+
+    match /qa_test_results/{resultId} {
+      allow get, list: if true;
+      allow create: if isValidId(resultId) && isVerified() &&
+        incoming().id == resultId &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().registeredCount is number && incoming().registeredCount >= 0 &&
+        incoming().successfulCount is number && incoming().successfulCount >= 0 &&
+        incoming().failedCount is number && incoming().failedCount >= 0;
+      allow update: if isValidId(resultId) && isVerified() &&
+        incoming().id == existing().id &&
+        incoming().projectId == existing().projectId &&
+        incoming().entryId == existing().entryId && (
+          isQaReviewer() ||
+          (existing().recordedByUid == request.auth.uid && existing().isPublished == false)
+        );
+      allow delete: if false;
+    }
+
+    match /qa_testimonies/{testimonyId} {
+      allow get, list: if true;
+      allow create: if isValidId(testimonyId) && isVerified() &&
+        incoming().id == testimonyId &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().authorType in ['Subject', 'Tester'];
+      allow update: if isValidId(testimonyId) && isVerified() && (
+        isQaReviewer() || existing().authorUid == request.auth.uid
+      );
+      allow delete: if isValidId(testimonyId) && isAdmin();
+    }
+
+    match /qa_reviews/{reviewId} {
+      allow get, list: if true;
+      allow create: if isValidId(reviewId) && isQaReviewer() &&
+        incoming().id == reviewId &&
+        incoming().reviewerUid == request.auth.uid;
+      allow update, delete: if isValidId(reviewId) && isAdmin();
+    }
+
+    match /qa_revisions/{revisionId} {
+      allow get, list: if true;
+      allow create: if isValidId(revisionId) && isVerified() &&
+        incoming().id == revisionId &&
+        incoming().editorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /qa_audit_logs/{logId} {
+      allow get, list: if isQaReviewer();
+      allow create: if isValidId(logId) && isVerified() &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /qa_permissions/{permUid} {
+      allow get: if isValidId(permUid) && (isQaReviewer() || isOwner(permUid));
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(permUid) && isAdmin();
+    }
+
+    match /qa_completions/{completionId} {
+      allow get: if isValidId(completionId) && isVerified();
+      allow list: if true;
+      allow create: if isValidId(completionId) && isVerified() &&
+        incoming().id == completionId &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().feeKaram is number && incoming().feeKaram > 0;
+      allow update, delete: if false;
     }
   }
 }

@@ -21,6 +21,23 @@ import { applyConfirmationVote, resolveAreaLeaderForScope } from '../lib/service
 import { computeSnapshotChecksum, getUtf8ByteLength } from '../lib/exportUtils';
 import { DEFAULT_GUIDE_BASELINE_ISO, GUIDE_SECTION_ORDER } from '../data/platformGuides';
 import {
+  calculateStudentCompletionKaram,
+  extractMarketValueFromFields,
+  extractPrimaryNameFromFields,
+  extractUsageFromFields,
+  parseNumericMarketValue,
+} from '../lib/qaCalculations';
+import {
+  SEED_QA_AUDIT_LOGS,
+  SEED_QA_ENTRIES,
+  SEED_QA_PROJECTS,
+  SEED_QA_RESULTS,
+  SEED_QA_REVIEWS,
+  SEED_QA_REVISIONS,
+  SEED_QA_SUBJECTS,
+  SEED_QA_TESTIMONIES,
+} from '../data/qaSeedData';
+import {
   ASSETS,
   DEFAULT_ADMIN_CONFIG,
   DEFAULT_SCHEDULE_META,
@@ -102,6 +119,23 @@ import type {
   PostBookmark,
   PreviousVersionBackup,
   PrintedKaramVoucher,
+  QaAuditLogEntry,
+  QaCategory,
+  QaCategoryFieldsUnion,
+  QaEvidenceClassification,
+  QaPatentRecord,
+  QaResearchEntry,
+  QaReviewRecord,
+  QaRevisionEntry,
+  QaRole,
+  QaRoleAssignment,
+  QaStudentCompletion,
+  QaSubjectOutcome,
+  QaSubjectPrivateContact,
+  QaTestingProject,
+  QaTestimony,
+  QaTestResult,
+  QaTestSubject,
   RecognitionRecord,
   SavedBatchPayment,
   ScheduleMeta,
@@ -421,6 +455,123 @@ interface AkrmnaContextValue {
   resolveCommunityRefundExamination: (tid: string, approve: boolean, note: string) => Promise<boolean>;
   issuePrintedKaram: (amountKaram: number) => Promise<PrintedKaramVoucher | null>;
   redeemPrintedKaram: (referenceCode: string) => Promise<{ ok: boolean; amountKaram?: number; message: string }>;
+  // Akrmna Quality Assurance & Hands-On Services
+  qaEntries: QaResearchEntry[];
+  qaProjects: QaTestingProject[];
+  qaSubjects: QaTestSubject[];
+  qaSubjectContacts: QaSubjectPrivateContact[];
+  qaResults: QaTestResult[];
+  qaTestimonies: QaTestimony[];
+  qaReviews: QaReviewRecord[];
+  qaRevisions: QaRevisionEntry[];
+  qaAuditLogs: QaAuditLogEntry[];
+  qaPermissions: QaRoleAssignment[];
+  qaCompletions: QaStudentCompletion[];
+  currentUserQaRoles: QaRole[];
+  qaFocusEntryId: string | null;
+  setQaFocusEntryId: React.Dispatch<React.SetStateAction<string | null>>;
+  openQaEntryById: (entryIdOrSource: string) => void;
+  saveQaResearchEntry: (
+    draft: {
+      id?: string;
+      sourceNumber: string;
+      category: QaCategory;
+      fields: QaCategoryFieldsUnion;
+      linkedSourceNumbers: string[];
+      addedValueScore: number;
+      ethicalReviewConfirmed?: boolean;
+      ethicalReviewNote?: string;
+      patentInfo?: QaPatentRecord;
+      submitForReview?: boolean;
+    },
+    revisionReason?: string
+  ) => Promise<QaResearchEntry | null>;
+  submitQaEntryForReview: (entryId: string) => Promise<boolean>;
+  reviewQaEntry: (
+    entryId: string,
+    decision: 'Approved' | 'ChangesRequested' | 'Rejected',
+    classificationGranted: QaEvidenceClassification,
+    notes: string,
+    ethicalApproved?: boolean
+  ) => Promise<boolean>;
+  runQaAiAssist: (params: {
+    mode: 'research' | 'qa_audit' | 'explain';
+    entry: QaResearchEntry;
+    testingSummary?: Record<string, unknown>;
+    testimonies?: QaTestimony[];
+    userQuestion?: string;
+  }) => Promise<{
+    mode: string;
+    headline: string;
+    summary: string;
+    findings: string[];
+    missingOrWeakFields: string[];
+    suggestedSourceNumbers: string[];
+    guardrailNotice: string;
+    generatedAt: string;
+  } | null>;
+  runQaPatentCheck: (params: {
+    sourceNumber: string;
+    category: QaCategory;
+    name: string;
+    summary: string;
+    authorName?: string;
+  }) => Promise<QaPatentRecord | null>;
+  claimQaEntryPatent: (entryId: string) => Promise<boolean>;
+  createQaTestingProject: (params: {
+    entryId: string;
+    title: string;
+    testingMethodology: string;
+    examinationPeriod: string;
+    examStartDate: string;
+    examEndDate?: string;
+    eligibilityCriteria: string;
+    supportingProofUrl?: string;
+    testerNotes: string;
+    ethicalApprovalRef?: string;
+  }) => Promise<QaTestingProject | null>;
+  addQaPreRegisteredSubject: (params: {
+    projectId: string;
+    entryId: string;
+    subjectCode: string;
+    fullName?: string;
+    contactChannel?: string;
+    subjectUid?: string;
+    consentGiven: boolean;
+    allowPublicAttribution?: boolean;
+    medicalPrivacyRestricted?: boolean;
+  }) => Promise<boolean>;
+  lockQaPreRegistration: (projectId: string) => Promise<boolean>;
+  recordQaSubjectOutcome: (subjectId: string, status: QaSubjectOutcome, outcomeSummary: string) => Promise<boolean>;
+  saveQaTestResult: (
+    params: {
+      id?: string;
+      projectId: string;
+      entryId: string;
+      registeredCount: number;
+      successfulCount: number;
+      failedCount: number;
+      inconclusiveCount: number;
+      incompleteCount: number;
+      withdrawnCount: number;
+      supportingProofUrl?: string;
+      overallConclusion?: string;
+      publishNow?: boolean;
+    },
+    revisionReason?: string
+  ) => Promise<QaTestResult | null>;
+  submitQaTestimony: (params: {
+    projectId: string;
+    entryId: string;
+    authorType: 'Subject' | 'Tester';
+    subjectCode?: string;
+    displayLabel: string;
+    statement: string;
+    verificationUrl?: string;
+    hasConsentedContact: boolean;
+  }) => Promise<boolean>;
+  assignQaRoles: (targetUid: string, roles: QaRole[]) => Promise<boolean>;
+  completeQaResearchStudy: (entryId: string, reflectionNote?: string) => Promise<boolean>;
 }
 
 const TREASURY_FEE_TYPES = new Set<LedgerTransaction['type']>([
@@ -443,6 +594,7 @@ const CLAIMABLE_LEDGER_TYPES = new Set<LedgerTransaction['type']>([
   'PidCheckout',
   'PaySubscription',
   'CommunityService',
+  'QaStudentCompletion',
 ]);
 
 function toIsoDate(val: unknown): string | undefined {
@@ -759,6 +911,34 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [announcements, _setAnnouncements] = useState<PlatformAnnouncement[]>([]);
   const [decisionEntries, _setDecisionEntries] = useState<DecisionEntry[]>([]);
   const [previousVersionBackup, _setPreviousVersionBackup] = useState<PreviousVersionBackup | null>(null);
+  const [qaFocusEntryId, setQaFocusEntryId] = useState<string | null>(null);
+  const [qaEntries, _setQaEntries] = useState<QaResearchEntry[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_ENTRIES
+  );
+  const [qaProjects, _setQaProjects] = useState<QaTestingProject[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_PROJECTS
+  );
+  const [qaSubjects, _setQaSubjects] = useState<QaTestSubject[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_SUBJECTS
+  );
+  const [qaSubjectContacts, _setQaSubjectContacts] = useState<QaSubjectPrivateContact[]>([]);
+  const [qaResults, _setQaResults] = useState<QaTestResult[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_RESULTS
+  );
+  const [qaTestimonies, _setQaTestimonies] = useState<QaTestimony[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_TESTIMONIES
+  );
+  const [qaReviews, _setQaReviews] = useState<QaReviewRecord[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_REVIEWS
+  );
+  const [qaRevisions, _setQaRevisions] = useState<QaRevisionEntry[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_REVISIONS
+  );
+  const [qaAuditLogs, _setQaAuditLogs] = useState<QaAuditLogEntry[]>(() =>
+    isMockDataDisabledLocally() ? [] : SEED_QA_AUDIT_LOGS
+  );
+  const [qaPermissions, _setQaPermissions] = useState<QaRoleAssignment[]>([]);
+  const [qaCompletions, _setQaCompletions] = useState<QaStudentCompletion[]>([]);
   const [adminConfig, _setAdminConfig] = useState<AdminConfig>(() => {
     const mockDisabled = isMockDataDisabledLocally();
     try {
@@ -1264,7 +1444,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const itemParam = params.get('item');
       const allowedSections: NavSection[] = [
         'map', 'news', 'schedule', 'peace', 'networking', 'education',
-        'technology', 'health', 'associations', 'marketplace', 'bank', 'guide',
+        'technology', 'health', 'associations', 'marketplace', 'qa_services', 'bank', 'guide',
       ];
       if (sectionParam && allowedSections.includes(sectionParam)) {
         _setActiveSection(sectionParam);
@@ -1281,6 +1461,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
           if (sectionParam === 'peace') {
             setPeaceFocusTarget({ recordId: itemParam, nonce: Date.now() });
+          }
+          if (sectionParam === 'qa_services') {
+            setQaFocusEntryId(itemParam);
           }
         }
       }
@@ -1328,6 +1511,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         _setSavedBatches((prev) => prev.filter((b) => !isMockRecordEntry(b)));
         _setRecognitions((prev) => prev.filter((r) => !isMockRecordEntry(r)));
         _setP2pOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+        _setQaEntries((prev) => prev.filter((x) => !x.isMock));
+        _setQaProjects((prev) => prev.filter((x) => !x.isMock));
+        _setQaSubjects((prev) => prev.filter((x) => !x.isMock));
+        _setQaResults((prev) => prev.filter((x) => !x.isMock));
+        _setQaTestimonies((prev) => prev.filter((x) => !x.isMock));
+        _setQaReviews((prev) => prev.filter((x) => !x.isMock));
       } else if (wasDisabledLocally) {
         _setUsers((prev) => mergeMockUsers(prev, SEED_USERS));
         _setMapPins((prev) => mergeSeedById(prev, SEED_MAP_PINS));
@@ -1351,6 +1540,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         _setLedger((prev) => mergeSeedById(prev, SEED_LEDGER));
         _setSavedBatches((prev) => mergeSeedById(prev, SEED_SAVED_BATCHES));
         _setRecognitions((prev) => mergeSeedById(prev, SEED_RECOGNITIONS));
+        _setQaEntries((prev) => mergeSeedById(prev, SEED_QA_ENTRIES));
+        _setQaProjects((prev) => mergeSeedById(prev, SEED_QA_PROJECTS));
+        _setQaSubjects((prev) => mergeSeedById(prev, SEED_QA_SUBJECTS));
+        _setQaResults((prev) => mergeSeedById(prev, SEED_QA_RESULTS));
+        _setQaTestimonies((prev) => mergeSeedById(prev, SEED_QA_TESTIMONIES));
+        _setQaReviews((prev) => mergeSeedById(prev, SEED_QA_REVIEWS));
       }
     };
 
@@ -1813,6 +2008,37 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       )
     );
 
+    // 6. QA & Hands-On Services public realtime listeners
+    const subscribeQaCollection = <T extends { id: string; isMock?: boolean }>(
+      colName: string,
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+      maxDocs = 200
+    ) => {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, colName), limit(maxDocs)),
+          (snap) => {
+            const loaded = snap.docs
+              .map((d) => d.data() as T)
+              .filter((item) => !(remoteMockDisabled && item.isMock));
+            mergeDomain<T>(colName, setter, loaded);
+          },
+          (err) => {
+            console.warn(`Realtime QA sync unavailable (${colName}):`, err?.message || err);
+          }
+        )
+      );
+    };
+
+    subscribeQaCollection<QaResearchEntry>('qa_entries', _setQaEntries);
+    subscribeQaCollection<QaTestingProject>('qa_testing_projects', _setQaProjects);
+    subscribeQaCollection<QaTestSubject>('qa_test_subjects', _setQaSubjects);
+    subscribeQaCollection<QaTestResult>('qa_test_results', _setQaResults);
+    subscribeQaCollection<QaTestimony>('qa_testimonies', _setQaTestimonies);
+    subscribeQaCollection<QaReviewRecord>('qa_reviews', _setQaReviews);
+    subscribeQaCollection<QaRevisionEntry>('qa_revisions', _setQaRevisions);
+    subscribeQaCollection<QaStudentCompletion>('qa_completions', _setQaCompletions);
+
     return () => {
       unsubs.forEach((unsub) => {
         try {
@@ -1954,6 +2180,61 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         )
       );
     }
+
+    // Signed-in user's own QA role assignment, consented contacts, and Reviewer/Admin audit logs
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'qa_permissions', uid),
+        (permSnap) => {
+          if (!permSnap.exists()) return;
+          const rec = permSnap.data() as QaRoleAssignment;
+          _setQaPermissions((prev) => [rec, ...prev.filter((p) => p.uid !== uid)]);
+        },
+        () => {}
+      )
+    );
+
+    if (isFounder) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'qa_permissions'), limit(200)),
+          (snap) => {
+            const loaded = snap.docs.map((d) => d.data() as QaRoleAssignment);
+            _setQaPermissions(loaded);
+          },
+          () => {}
+        )
+      );
+    }
+
+    unsubs.push(
+      onSnapshot(
+        isFounder
+          ? query(collection(db, 'qa_subject_contacts'), limit(200))
+          : query(collection(db, 'qa_subject_contacts'), where('testerUid', '==', uid), limit(200)),
+        (snap) => {
+          const loaded = snap.docs.map((d) => d.data() as QaSubjectPrivateContact);
+          _setQaSubjectContacts(loaded);
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'qa_audit_logs'), limit(250)),
+        (snap) => {
+          const loaded = snap.docs
+            .map((d) => d.data() as QaAuditLogEntry)
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          _setQaAuditLogs((prev) => {
+            const ids = new Set(loaded.map((l) => l.id));
+            return [...loaded, ...prev.filter((l) => !ids.has(l.id))];
+          });
+        },
+        () => {}
+      )
+    );
 
     return () => {
       unsubs.forEach((unsub) => {
@@ -5397,6 +5678,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     _setSavedBatches((prev) => prev.filter((b) => !isMockRecordEntry(b)));
     _setRecognitions((prev) => prev.filter((r) => !isMockRecordEntry(r)));
     _setP2pOrders((prev) => prev.filter((o) => !isMockRecordEntry(o)));
+    _setQaEntries((prev) => prev.filter((x) => !x.isMock));
+    _setQaProjects((prev) => prev.filter((x) => !x.isMock));
+    _setQaSubjects((prev) => prev.filter((x) => !x.isMock));
+    _setQaResults((prev) => prev.filter((x) => !x.isMock));
+    _setQaTestimonies((prev) => prev.filter((x) => !x.isMock));
+    _setQaReviews((prev) => prev.filter((x) => !x.isMock));
     _setReports((prev) => prev.filter((r) => r.reporterUin !== 'UIN-2' && !SEED_RECORD_ID_SET.has(r.targetId)));
 
     const nextCfg: AdminConfig = {
@@ -5568,6 +5855,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     _setLedger((prev) => mergeSeedById(prev, SEED_LEDGER));
     _setSavedBatches((prev) => mergeSeedById(prev, SEED_SAVED_BATCHES));
     _setRecognitions((prev) => mergeSeedById(prev, SEED_RECOGNITIONS));
+    _setQaEntries((prev) => mergeSeedById(prev, SEED_QA_ENTRIES));
+    _setQaProjects((prev) => mergeSeedById(prev, SEED_QA_PROJECTS));
+    _setQaSubjects((prev) => mergeSeedById(prev, SEED_QA_SUBJECTS));
+    _setQaResults((prev) => mergeSeedById(prev, SEED_QA_RESULTS));
+    _setQaTestimonies((prev) => mergeSeedById(prev, SEED_QA_TESTIMONIES));
+    _setQaReviews((prev) => mergeSeedById(prev, SEED_QA_REVIEWS));
 
     const existingRealDelegates = (adminConfigRef.current.delegates || []).filter(
       (d) => !d.isMock && d.uid !== 'user-2'
@@ -7559,6 +7852,1068 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, requireAuth, showToast]
   );
 
+  // -------------------------------------------------------------------------
+  // Akrmna Quality Assurance & Hands-On Services Actions
+  // -------------------------------------------------------------------------
+
+  const currentUserQaRoles = useMemo<QaRole[]>(() => {
+    if (!isSignedIn) return ['Visitor'];
+    const base: Set<QaRole> = new Set(['RegisteredUser', 'Contributor', 'Tester', 'TestSubject']);
+    if (isAdminUser) {
+      base.add('Reviewer');
+      base.add('Administrator');
+    }
+    const perm = qaPermissions.find((p) => p.uid === currentUser.uid);
+    if (perm?.roles) {
+      perm.roles.forEach((r) => base.add(r));
+    }
+    return Array.from(base);
+  }, [currentUser.uid, isAdminUser, isSignedIn, qaPermissions]);
+
+  const appendQaAuditLog = useCallback(
+    async (params: {
+      action: string;
+      targetType: QaAuditLogEntry['targetType'];
+      targetId: string;
+      summary: string;
+    }) => {
+      const fb = firebaseUserRef.current;
+      const actor = fb ? usersRef.current.find((u) => u.uid === fb.uid) || currentUser : currentUser;
+      const logEntry: QaAuditLogEntry = {
+        id: `qaaudit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        action: params.action,
+        targetType: params.targetType,
+        targetId: params.targetId,
+        actorUid: fb?.uid || actor.uid,
+        actorUin: actor.uin,
+        actorName: actor.displayName,
+        summary: params.summary.slice(0, 400),
+        createdAt: new Date().toISOString(),
+      };
+      _setQaAuditLogs((prev) => [logEntry, ...prev]);
+      if (fb) {
+        try {
+          await setDoc(doc(db, 'qa_audit_logs', logEntry.id), stripUndefinedDeep(logEntry));
+        } catch (err) {
+          console.warn('QA audit log sync warning:', err);
+        }
+      }
+    },
+    [currentUser]
+  );
+
+  const openQaEntryById = useCallback(
+    (entryIdOrSource: string) => {
+      const target = qaEntries.find(
+        (e) =>
+          e.id === entryIdOrSource ||
+          e.sourceNumber.toLowerCase() === entryIdOrSource.trim().toLowerCase()
+      );
+      setQaFocusEntryId(target ? target.id : entryIdOrSource);
+      _setActiveSection('qa_services');
+    },
+    [qaEntries]
+  );
+
+  const saveQaResearchEntry = useCallback(
+    async (
+      draft: {
+        id?: string;
+        sourceNumber: string;
+        category: QaCategory;
+        fields: QaCategoryFieldsUnion;
+        linkedSourceNumbers: string[];
+        addedValueScore: number;
+        ethicalReviewConfirmed?: boolean;
+        ethicalReviewNote?: string;
+        patentInfo?: QaPatentRecord;
+        submitForReview?: boolean;
+      },
+      revisionReason?: string
+    ): Promise<QaResearchEntry | null> => {
+      if (!requireAuth('create or update a Quality Assurance research entry')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+
+      const cleanSource = draft.sourceNumber.trim().toUpperCase();
+      if (!cleanSource || cleanSource.length < 3) {
+        showToast('A unique Source Number (e.g. SRC-MAT-002) is required.', 'error');
+        return null;
+      }
+
+      const duplicateSource = qaEntries.find(
+        (e) => e.sourceNumber.toUpperCase() === cleanSource && e.id !== draft.id
+      );
+      if (duplicateSource) {
+        showToast(`Source Number ${cleanSource} already belongs to "${duplicateSource.name}". Cross-link to it instead of overwriting.`, 'error');
+        return null;
+      }
+
+      const existing = draft.id ? qaEntries.find((e) => e.id === draft.id) : undefined;
+      const name = extractPrimaryNameFromFields(draft.category, draft.fields).trim();
+      if (!name) {
+        showToast('Please enter the primary name/title in Field #2.', 'error');
+        return null;
+      }
+
+      const nowIso = new Date().toISOString();
+      const clampedScore = Math.max(1, Math.min(10, Math.round(draft.addedValueScore || 5)));
+      const feeKaram = calculateStudentCompletionKaram(clampedScore);
+      const marketVal = extractMarketValueFromFields(draft.category, draft.fields).trim() || 'Not Specified';
+      const fRec = draft.fields as unknown as Record<string, string>;
+      const loc = (fRec.location || actor.city || 'Global').trim();
+      const usageSummary = extractUsageFromFields(draft.category, draft.fields).trim() || name;
+
+      const nextStatus: QaResearchEntry['workflowStatus'] = draft.submitForReview
+        ? 'SubmittedForReview'
+        : existing?.workflowStatus === 'Approved'
+          ? 'Approved'
+          : 'Draft';
+
+      const entry: QaResearchEntry = {
+        id: existing?.id || `qa-entry-${Date.now()}`,
+        sourceNumber: cleanSource,
+        category: draft.category,
+        name,
+        usageSummary,
+        location: loc,
+        marketValue: marketVal,
+        marketValueNumeric: parseNumericMarketValue(marketVal),
+        fields: { ...draft.fields, sourceNumber: cleanSource } as QaCategoryFieldsUnion,
+        linkedSourceNumbers: Array.from(
+          new Set(draft.linkedSourceNumbers.map((s) => s.trim().toUpperCase()).filter((s) => s && s !== cleanSource))
+        ),
+        workflowStatus: nextStatus,
+        evidenceClassification:
+          existing?.evidenceClassification ||
+          (draft.fields && Object.values(draft.fields).some((v) => String(v).length > 20)
+            ? 'UnverifiedClaim'
+            : 'UnverifiedClaim'),
+        ethicalReviewConfirmed:
+          draft.category === 'Healthcare' ? Boolean(draft.ethicalReviewConfirmed) : undefined,
+        ethicalReviewNote: draft.ethicalReviewNote?.trim() || existing?.ethicalReviewNote,
+        addedValueScore: clampedScore,
+        studentCompletionFeeKaram: feeKaram,
+        completionCount: existing?.completionCount ?? 0,
+        totalFundedKaram: existing?.totalFundedKaram ?? 0,
+        patentInfo: draft.patentInfo ?? existing?.patentInfo,
+        authorUid: existing?.authorUid || fb.uid,
+        authorUin: existing?.authorUin || actor.uin,
+        authorName: existing?.authorName || actor.displayName,
+        lastUpdated: nowIso,
+        createdAt: existing?.createdAt || nowIso,
+        isMock: false,
+      };
+
+      try {
+        await setDoc(doc(db, 'qa_entries', entry.id), stripUndefinedDeep(entry));
+        _setQaEntries((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)]);
+
+        if (existing && (existing.workflowStatus === 'Approved' || revisionReason)) {
+          const rev: QaRevisionEntry = {
+            id: `qarev-${Date.now()}`,
+            targetType: 'entry',
+            targetId: entry.id,
+            entryId: entry.id,
+            fieldChanged: 'Research Entry Record',
+            previousValue: `${existing.name} (${existing.lastUpdated})`,
+            newValue: `${entry.name} (${nowIso})`,
+            reason: (revisionReason || 'Contributor updated research fields').slice(0, 300),
+            editorUid: fb.uid,
+            editorUin: actor.uin,
+            editorName: actor.displayName,
+            createdAt: nowIso,
+          };
+          await setDoc(doc(db, 'qa_revisions', rev.id), stripUndefinedDeep(rev));
+          _setQaRevisions((prev) => [rev, ...prev]);
+        }
+
+        await appendQaAuditLog({
+          action: existing ? 'ENTRY_UPDATED' : 'ENTRY_CREATED',
+          targetType: 'entry',
+          targetId: entry.id,
+          summary: `${existing ? 'Updated' : 'Created'} ${entry.category} entry ${entry.sourceNumber} (${entry.name}) [${entry.workflowStatus}].`,
+        });
+
+        showToast(
+          draft.submitForReview
+            ? `Saved & submitted ${entry.sourceNumber} for independent review.`
+            : `Saved ${entry.sourceNumber} (${entry.name}).`,
+          'success'
+        );
+        return entry;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to save QA research entry.', 'error');
+        return null;
+      }
+    },
+    [appendQaAuditLog, currentUser, qaEntries, requireAuth, showToast]
+  );
+
+  const submitQaEntryForReview = useCallback(
+    async (entryId: string): Promise<boolean> => {
+      if (!requireAuth('submit this research entry for independent review')) return false;
+      const entry = qaEntries.find((e) => e.id === entryId);
+      if (!entry) return false;
+      const fb = firebaseUserRef.current!;
+      if (entry.authorUid !== fb.uid && !isAdminRef.current) {
+        showToast('Only the research entry author or administrator can submit it for review.', 'error');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'qa_entries', entryId), {
+          workflowStatus: 'SubmittedForReview',
+          lastUpdated: nowIso,
+        });
+        _setQaEntries((prev) =>
+          prev.map((e) => (e.id === entryId ? { ...e, workflowStatus: 'SubmittedForReview', lastUpdated: nowIso } : e))
+        );
+        await appendQaAuditLog({
+          action: 'ENTRY_SUBMITTED_FOR_REVIEW',
+          targetType: 'entry',
+          targetId: entryId,
+          summary: `Submitted ${entry.sourceNumber} (${entry.name}) for independent review.`,
+        });
+        showToast(`Submitted ${entry.sourceNumber} to reviewers.`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to submit for review.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, qaEntries, requireAuth, showToast]
+  );
+
+  const reviewQaEntry = useCallback(
+    async (
+      entryId: string,
+      decision: 'Approved' | 'ChangesRequested' | 'Rejected',
+      classificationGranted: QaEvidenceClassification,
+      notes: string,
+      ethicalApproved?: boolean
+    ): Promise<boolean> => {
+      if (!requireAuth('review and verify QA research entries')) return false;
+      if (!currentUserQaRoles.includes('Reviewer') && !currentUserQaRoles.includes('Administrator')) {
+        showToast('Restricted: Only qualified QA Reviewers or Administrators can sign off entries.', 'error');
+        return false;
+      }
+      const entry = qaEntries.find((e) => e.id === entryId);
+      if (!entry) return false;
+      if (entry.category === 'Healthcare' && decision === 'Approved' && !ethicalApproved && !entry.ethicalReviewConfirmed) {
+        showToast('Healthcare entries require explicit Ethical Review & Qualified Professional notice confirmation before Approval.', 'error');
+        return false;
+      }
+
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+
+      const reviewRec: QaReviewRecord = {
+        id: `qarevrec-${Date.now()}`,
+        entryId,
+        reviewerUid: fb.uid,
+        reviewerUin: actor.uin,
+        reviewerName: actor.displayName,
+        decision,
+        classificationGranted,
+        notes: notes.trim() || `Marked ${decision} (${classificationGranted}).`,
+        createdAt: nowIso,
+        isMock: false,
+      };
+
+      try {
+        await Promise.all([
+          setDoc(doc(db, 'qa_reviews', reviewRec.id), stripUndefinedDeep(reviewRec)),
+          updateDoc(doc(db, 'qa_entries', entryId), {
+            workflowStatus: decision,
+            evidenceClassification: classificationGranted,
+            ...(entry.category === 'Healthcare' ? { ethicalReviewConfirmed: Boolean(ethicalApproved ?? entry.ethicalReviewConfirmed) } : {}),
+            lastUpdated: nowIso,
+          }),
+        ]);
+        _setQaReviews((prev) => [reviewRec, ...prev]);
+        _setQaEntries((prev) =>
+          prev.map((e) =>
+            e.id === entryId
+              ? {
+                  ...e,
+                  workflowStatus: decision,
+                  evidenceClassification: classificationGranted,
+                  ethicalReviewConfirmed:
+                    entry.category === 'Healthcare' ? Boolean(ethicalApproved ?? e.ethicalReviewConfirmed) : e.ethicalReviewConfirmed,
+                  lastUpdated: nowIso,
+                }
+              : e
+          )
+        );
+        await appendQaAuditLog({
+          action: `REVIEW_${decision.toUpperCase()}`,
+          targetType: 'review',
+          targetId: entryId,
+          summary: `Reviewer ${actor.uin} marked ${entry.sourceNumber} as ${decision} (${classificationGranted}).`,
+        });
+        showToast(`Entry ${entry.sourceNumber} marked ${decision}.`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Review sign-off failed.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, currentUserQaRoles, qaEntries, requireAuth, showToast]
+  );
+
+  const runQaAiAssist = useCallback(
+    async (params: {
+      mode: 'research' | 'qa_audit' | 'explain';
+      entry: QaResearchEntry;
+      testingSummary?: Record<string, unknown>;
+      testimonies?: QaTestimony[];
+      userQuestion?: string;
+    }) => {
+      if (!requireAuth('use the AI Research & QA Assistant')) return null;
+      const fb = firebaseUserRef.current!;
+      try {
+        const token = await fb.getIdToken();
+        const res = await fetch('/api/qa/ai-assist', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            mode: params.mode,
+            category: params.entry.category,
+            sourceNumber: params.entry.sourceNumber,
+            entryName: params.entry.name,
+            fields: params.entry.fields,
+            testingSummary: params.testingSummary || {},
+            testimonies: (params.testimonies || []).map((t) => ({
+              authorType: t.authorType,
+              displayLabel: t.displayLabel,
+              statement: t.statement,
+              verificationUrl: t.verificationUrl,
+            })),
+            catalogSources: qaEntries
+              .filter((e) => e.id !== params.entry.id)
+              .map((e) => ({
+                sourceNumber: e.sourceNumber,
+                category: e.category,
+                name: e.name,
+              })),
+            userQuestion: params.userQuestion || '',
+          }),
+        });
+        const data = (await res.json()) as {
+          assistance?: {
+            mode: string;
+            headline: string;
+            summary: string;
+            findings: string[];
+            missingOrWeakFields: string[];
+            suggestedSourceNumbers: string[];
+            guardrailNotice: string;
+            generatedAt: string;
+          };
+          error?: string;
+        };
+        if (!res.ok || !data.assistance) {
+          showToast(data.error || 'AI Assistant could not analyze this entry.', 'error');
+          return null;
+        }
+        return data.assistance;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Network error calling QA AI Assistant.', 'error');
+        return null;
+      }
+    },
+    [qaEntries, requireAuth, showToast]
+  );
+
+  const runQaPatentCheck = useCallback(
+    async (params: {
+      sourceNumber: string;
+      category: QaCategory;
+      name: string;
+      summary: string;
+      authorName?: string;
+    }): Promise<QaPatentRecord | null> => {
+      if (!requireAuth('run an AI Patent Check')) return null;
+      const fb = firebaseUserRef.current!;
+      try {
+        const token = await fb.getIdToken();
+        const existingPatents = [
+          ...qaEntries
+            .filter((e) => e.patentInfo?.isPatented)
+            .map((e) => ({
+              title: e.name,
+              description: e.usageSummary,
+              patentOwnerName: e.patentInfo?.patentOwnerName,
+              patentOwnerUid: e.patentInfo?.patentOwnerUid || e.authorUid,
+              patentOwnerUin: e.patentInfo?.patentOwnerUin || e.authorUin,
+              patentNumberOrRef: e.patentInfo?.patentNumberOrRef,
+              patentSummary: e.patentInfo?.patentSummary,
+            })),
+          ...physicalProducts
+            .filter((p) => p.patentInfo?.isPatented)
+            .map((p) => ({
+              title: p.title,
+              description: p.description,
+              patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
+              patentOwnerUid: p.patentInfo?.patentOwnerUid || p.engineerUid,
+              patentOwnerUin: p.patentInfo?.patentOwnerUin || p.engineerUin,
+              patentNumberOrRef: p.patentInfo?.patentNumberOrRef,
+              patentSummary: p.patentInfo?.patentSummary,
+            })),
+        ];
+
+        const res = await fetch('/api/qa/patent-check', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            sourceNumber: params.sourceNumber,
+            category: params.category,
+            name: params.name,
+            summary: params.summary,
+            authorName: params.authorName || currentUser.displayName,
+            platformPatents: existingPatents,
+          }),
+        });
+        const data = (await res.json()) as { patentInfo?: QaPatentRecord; error?: string };
+        if (!res.ok || !data.patentInfo) {
+          showToast(data.error || 'AI Patent Check failed.', 'error');
+          return null;
+        }
+        return data.patentInfo;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Network error calling AI Patent Check.', 'error');
+        return null;
+      }
+    },
+    [currentUser.displayName, physicalProducts, qaEntries, requireAuth, showToast]
+  );
+
+  const claimQaEntryPatent = useCallback(
+    async (entryId: string): Promise<boolean> => {
+      if (!requireAuth('register your 20% Akrmna Patent')) return false;
+      const entry = qaEntries.find((e) => e.id === entryId);
+      if (!entry) return false;
+      const fb = firebaseUserRef.current!;
+      if (entry.authorUid !== fb.uid && !isAdminRef.current) {
+        showToast('Only the research entry discoverer/author can register an unpatented finding as their Akrmna Patent.', 'error');
+        return false;
+      }
+      if (entry.patentInfo?.isPatented && entry.patentInfo.patentSource === 'external') {
+        showToast('Cannot override an existing external patent.', 'error');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      const patRef = `AKRMNA-PAT-${entry.sourceNumber.replace(/[^A-Z0-9-]/gi, '')}`;
+      const claimedPatent: QaPatentRecord = {
+        checkedAt: nowIso,
+        isPatented: true,
+        patentStatusLabel: 'Akrmna Creator Patent (20% Commercial Share)',
+        patentOwnerName: entry.authorName,
+        patentOwnerUid: entry.authorUid,
+        patentOwnerUin: entry.authorUin,
+        patentNumberOrRef: patRef,
+        patentSummary:
+          entry.patentInfo?.patentSummary ||
+          `${entry.name} (${entry.sourceNumber}) registered as creator Akrmna Patent — earns 20% net profit from anyone who uses or commercializes it.`,
+        royaltySharePct: 20,
+        patentSource: 'creator_claimed',
+        claimedByAuthor: true,
+      };
+      try {
+        await updateDoc(doc(db, 'qa_entries', entryId), {
+          patentInfo: stripUndefinedDeep(claimedPatent),
+          lastUpdated: nowIso,
+        });
+        _setQaEntries((prev) =>
+          prev.map((e) => (e.id === entryId ? { ...e, patentInfo: claimedPatent, lastUpdated: nowIso } : e))
+        );
+        await appendQaAuditLog({
+          action: 'PATENT_REGISTERED_20PCT',
+          targetType: 'patent',
+          targetId: entryId,
+          summary: `${entry.authorUin} registered ${patRef} on ${entry.sourceNumber} (20% commercial share).`,
+        });
+        showToast(`Patent ${patRef} registered to ${entry.authorUin} (20% royalty on commercialization)!`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to register creator patent.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, qaEntries, requireAuth, showToast]
+  );
+
+  const createQaTestingProject = useCallback(
+    async (params: {
+      entryId: string;
+      title: string;
+      testingMethodology: string;
+      examinationPeriod: string;
+      examStartDate: string;
+      examEndDate?: string;
+      eligibilityCriteria: string;
+      supportingProofUrl?: string;
+      testerNotes: string;
+      ethicalApprovalRef?: string;
+    }): Promise<QaTestingProject | null> => {
+      if (!requireAuth('create a pre-registered QA testing project')) return null;
+      const entry = qaEntries.find((e) => e.id === params.entryId);
+      if (!entry) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+
+      const project: QaTestingProject = {
+        id: `qaproj-${Date.now()}`,
+        entryId: entry.id,
+        entrySourceNumber: entry.sourceNumber,
+        entryName: entry.name,
+        category: entry.category,
+        title: params.title.trim(),
+        testingMethodology: params.testingMethodology.trim(),
+        examinationPeriod: params.examinationPeriod.trim(),
+        examStartDate: params.examStartDate,
+        examEndDate: params.examEndDate || undefined,
+        eligibilityCriteria: params.eligibilityCriteria.trim(),
+        testingStatus: 'InProgress',
+        preRegistrationLocked: false,
+        isPublished: false,
+        testerUid: fb.uid,
+        testerUin: actor.uin,
+        testerName: actor.displayName,
+        supportingProofUrl: params.supportingProofUrl?.trim() || undefined,
+        testerNotes: params.testerNotes.trim(),
+        overallConclusion: 'Pre-registration opened — add subjects and lock list before evaluating.',
+        ethicalApprovalRef: params.ethicalApprovalRef?.trim() || undefined,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+
+      try {
+        await setDoc(doc(db, 'qa_testing_projects', project.id), stripUndefinedDeep(project));
+        _setQaProjects((prev) => [project, ...prev]);
+        await appendQaAuditLog({
+          action: 'TESTING_PROJECT_CREATED',
+          targetType: 'project',
+          targetId: project.id,
+          summary: `Created testing project "${project.title}" for ${entry.sourceNumber}.`,
+        });
+        showToast('Pre-registration study opened. Add subjects and lock the roster before recording results.', 'success');
+        return project;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to create QA testing project.', 'error');
+        return null;
+      }
+    },
+    [appendQaAuditLog, currentUser, qaEntries, requireAuth, showToast]
+  );
+
+  const addQaPreRegisteredSubject = useCallback(
+    async (params: {
+      projectId: string;
+      entryId: string;
+      subjectCode: string;
+      fullName?: string;
+      contactChannel?: string;
+      subjectUid?: string;
+      consentGiven: boolean;
+      allowPublicAttribution?: boolean;
+      medicalPrivacyRestricted?: boolean;
+    }): Promise<boolean> => {
+      if (!requireAuth('register a QA test subject')) return false;
+      const proj = qaProjects.find((p) => p.id === params.projectId);
+      if (!proj) return false;
+      const code = params.subjectCode.trim().toUpperCase();
+      if (!code) {
+        showToast('Provide a Subject Identification Code (e.g. SUBJ-001).', 'error');
+        return false;
+      }
+      if (qaSubjects.some((s) => s.projectId === params.projectId && s.subjectCode.toUpperCase() === code)) {
+        showToast(`Subject code ${code} is already registered in this study.`, 'error');
+        return false;
+      }
+
+      const fb = firebaseUserRef.current!;
+      const nowIso = new Date().toISOString();
+      const subjId = `qasubj-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+
+      const publicSubject: QaTestSubject = {
+        id: subjId,
+        projectId: params.projectId,
+        entryId: params.entryId,
+        subjectCode: code,
+        preRegistered: !proj.preRegistrationLocked,
+        locked: proj.preRegistrationLocked,
+        status: 'Registered',
+        createdAt: nowIso,
+        isMock: false,
+      };
+
+      const hasContactInfo = Boolean(params.fullName?.trim() || params.contactChannel?.trim());
+      const privateContact: QaSubjectPrivateContact | null = hasContactInfo
+        ? {
+            id: `qacontact-${subjId}`,
+            subjectId: subjId,
+            subjectCode: code,
+            projectId: params.projectId,
+            entryId: params.entryId,
+            subjectUid: params.subjectUid?.trim() || undefined,
+            testerUid: fb.uid,
+            fullName: (params.fullName || code).trim().slice(0, 120),
+            contactChannel: (params.contactChannel || '').trim().slice(0, 200),
+            consentGiven: Boolean(params.consentGiven),
+            allowPublicAttribution: Boolean(params.allowPublicAttribution),
+            medicalPrivacyRestricted: Boolean(params.medicalPrivacyRestricted ?? proj.category === 'Healthcare'),
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          }
+        : null;
+
+      try {
+        await setDoc(doc(db, 'qa_test_subjects', subjId), stripUndefinedDeep(publicSubject));
+        _setQaSubjects((prev) => [...prev, publicSubject]);
+        if (privateContact) {
+          await setDoc(doc(db, 'qa_subject_contacts', privateContact.id), stripUndefinedDeep(privateContact));
+          _setQaSubjectContacts((prev) => [...prev, privateContact]);
+        }
+        await appendQaAuditLog({
+          action: 'SUBJECT_PRE_REGISTERED',
+          targetType: 'subject',
+          targetId: subjId,
+          summary: `Pre-registered coded subject ${code} under study ${proj.title} (PII isolated).`,
+        });
+        showToast(`Registered ${code} (contact details isolated securely).`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to register test subject.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, qaProjects, qaSubjects, requireAuth, showToast]
+  );
+
+  const lockQaPreRegistration = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      if (!requireAuth('lock pre-registered subjects')) return false;
+      const proj = qaProjects.find((p) => p.id === projectId);
+      if (!proj) return false;
+      const fb = firebaseUserRef.current!;
+      if (proj.testerUid !== fb.uid && !currentUserQaRoles.includes('Reviewer') && !isAdminRef.current) {
+        showToast('Only the assigned study Tester, Reviewer, or Administrator can lock pre-registration.', 'error');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'qa_testing_projects', projectId), {
+          preRegistrationLocked: true,
+          preRegistrationLockedAt: nowIso,
+          updatedAt: nowIso,
+        });
+        const projSubjects = qaSubjects.filter((s) => s.projectId === projectId && !s.locked);
+        await Promise.all(
+          projSubjects.map((s) =>
+            updateDoc(doc(db, 'qa_test_subjects', s.id), { locked: true, preRegistered: true }).catch(() => {})
+          )
+        );
+        _setQaProjects((prev) =>
+          prev.map((p) =>
+            p.id === projectId
+              ? { ...p, preRegistrationLocked: true, preRegistrationLockedAt: nowIso, updatedAt: nowIso }
+              : p
+          )
+        );
+        _setQaSubjects((prev) =>
+          prev.map((s) => (s.projectId === projectId ? { ...s, locked: true, preRegistered: true } : s))
+        );
+        await appendQaAuditLog({
+          action: 'PRE_REGISTRATION_LOCKED',
+          targetType: 'project',
+          targetId: projectId,
+          summary: `Locked pre-registered roster (${projSubjects.length} subjects) for study "${proj.title}".`,
+        });
+        showToast('Pre-registration list is now locked. All subjects must be accounted for.', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to lock pre-registration.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUserQaRoles, qaProjects, qaSubjects, requireAuth, showToast]
+  );
+
+  const recordQaSubjectOutcome = useCallback(
+    async (subjectId: string, status: QaSubjectOutcome, outcomeSummary: string): Promise<boolean> => {
+      if (!requireAuth('record a subject test outcome')) return false;
+      const subj = qaSubjects.find((s) => s.id === subjectId);
+      if (!subj) return false;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const nowIso = new Date().toISOString();
+
+      try {
+        await updateDoc(doc(db, 'qa_test_subjects', subjectId), {
+          status,
+          outcomeSummary: outcomeSummary.trim(),
+          recordedByUid: fb.uid,
+          recordedByUin: actor.uin,
+          recordedAt: nowIso,
+        });
+        _setQaSubjects((prev) =>
+          prev.map((s) =>
+            s.id === subjectId
+              ? {
+                  ...s,
+                  status,
+                  outcomeSummary: outcomeSummary.trim(),
+                  recordedByUid: fb.uid,
+                  recordedByUin: actor.uin,
+                  recordedAt: nowIso,
+                }
+              : s
+          )
+        );
+        await appendQaAuditLog({
+          action: 'SUBJECT_OUTCOME_RECORDED',
+          targetType: 'subject',
+          targetId: subjectId,
+          summary: `Recorded outcome "${status}" for coded subject ${subj.subjectCode}.`,
+        });
+        showToast(`Recorded ${status} outcome for ${subj.subjectCode}.`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to record subject outcome.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, qaSubjects, requireAuth, showToast]
+  );
+
+  const saveQaTestResult = useCallback(
+    async (
+      params: {
+        id?: string;
+        projectId: string;
+        entryId: string;
+        registeredCount: number;
+        successfulCount: number;
+        failedCount: number;
+        inconclusiveCount: number;
+        incompleteCount: number;
+        withdrawnCount: number;
+        supportingProofUrl?: string;
+        overallConclusion?: string;
+        publishNow?: boolean;
+      },
+      revisionReason?: string
+    ): Promise<QaTestResult | null> => {
+      if (!requireAuth('record QA test statistics')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const existing = params.id
+        ? qaResults.find((r) => r.id === params.id)
+        : qaResults.find((r) => r.projectId === params.projectId);
+
+      if (existing?.isPublished) {
+        if (!currentUserQaRoles.includes('Reviewer') && !currentUserQaRoles.includes('Administrator')) {
+          showToast('Published results are immutable. Only Reviewers/Administrators can log a documented Revision.', 'error');
+          return null;
+        }
+        if (!revisionReason?.trim()) {
+          showToast('Updating published test results requires a documented Revision Reason (preserved transparently).', 'error');
+          return null;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const willPublish = Boolean(params.publishNow ?? existing?.isPublished);
+
+      const resultDoc: QaTestResult = {
+        id: existing?.id || `qares-${Date.now()}`,
+        projectId: params.projectId,
+        entryId: params.entryId,
+        registeredCount: Math.max(0, Math.round(params.registeredCount)),
+        successfulCount: Math.max(0, Math.round(params.successfulCount)),
+        failedCount: Math.max(0, Math.round(params.failedCount)),
+        inconclusiveCount: Math.max(0, Math.round(params.inconclusiveCount)),
+        incompleteCount: Math.max(0, Math.round(params.incompleteCount)),
+        withdrawnCount: Math.max(0, Math.round(params.withdrawnCount)),
+        supportingProofUrl: params.supportingProofUrl?.trim() || existing?.supportingProofUrl,
+        isPublished: willPublish,
+        publishedAt: willPublish ? existing?.publishedAt || nowIso : existing?.publishedAt,
+        recordedByUid: existing?.recordedByUid || fb.uid,
+        recordedByUin: existing?.recordedByUin || actor.uin,
+        recordedByName: existing?.recordedByName || actor.displayName,
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+      };
+
+      try {
+        await setDoc(doc(db, 'qa_test_results', resultDoc.id), stripUndefinedDeep(resultDoc));
+        _setQaResults((prev) => [resultDoc, ...prev.filter((r) => r.id !== resultDoc.id)]);
+
+        const nextTestingStatus =
+          resultDoc.successfulCount + resultDoc.failedCount > 0 && willPublish
+            ? 'Completed'
+            : resultDoc.registeredCount > 0
+              ? 'InProgress'
+              : 'InsufficientData';
+
+        await updateDoc(doc(db, 'qa_testing_projects', params.projectId), {
+          isPublished: willPublish,
+          ...(willPublish ? { publishedAt: resultDoc.publishedAt } : {}),
+          testingStatus: nextTestingStatus,
+          ...(params.supportingProofUrl?.trim() ? { supportingProofUrl: params.supportingProofUrl.trim() } : {}),
+          ...(params.overallConclusion?.trim() ? { overallConclusion: params.overallConclusion.trim() } : {}),
+          updatedAt: nowIso,
+        });
+        _setQaProjects((prev) =>
+          prev.map((p) =>
+            p.id === params.projectId
+              ? {
+                  ...p,
+                  isPublished: willPublish,
+                  publishedAt: willPublish ? resultDoc.publishedAt : p.publishedAt,
+                  testingStatus: nextTestingStatus,
+                  supportingProofUrl: params.supportingProofUrl?.trim() || p.supportingProofUrl,
+                  overallConclusion: params.overallConclusion?.trim() || p.overallConclusion,
+                  updatedAt: nowIso,
+                }
+              : p
+          )
+        );
+
+        if (existing?.isPublished && revisionReason?.trim()) {
+          const rev: QaRevisionEntry = {
+            id: `qarev-res-${Date.now()}`,
+            targetType: 'result',
+            targetId: resultDoc.id,
+            entryId: resultDoc.entryId,
+            fieldChanged: 'Published Test Outcomes',
+            previousValue: `Reg:${existing.registeredCount} Ok:${existing.successfulCount} Fail:${existing.failedCount} Inc:${existing.inconclusiveCount} Wd:${existing.withdrawnCount}`,
+            newValue: `Reg:${resultDoc.registeredCount} Ok:${resultDoc.successfulCount} Fail:${resultDoc.failedCount} Inc:${resultDoc.inconclusiveCount} Wd:${resultDoc.withdrawnCount}`,
+            reason: revisionReason.trim(),
+            editorUid: fb.uid,
+            editorUin: actor.uin,
+            editorName: actor.displayName,
+            createdAt: nowIso,
+          };
+          await setDoc(doc(db, 'qa_revisions', rev.id), stripUndefinedDeep(rev));
+          _setQaRevisions((prev) => [rev, ...prev]);
+        }
+
+        await appendQaAuditLog({
+          action: existing?.isPublished ? 'PUBLISHED_RESULT_REVISED' : willPublish ? 'TEST_RESULT_PUBLISHED' : 'TEST_RESULT_SAVED',
+          targetType: 'result',
+          targetId: resultDoc.id,
+          summary: `${willPublish ? 'Published' : 'Saved'} outcomes (Reg ${resultDoc.registeredCount}, Ok ${resultDoc.successfulCount}, Fail ${resultDoc.failedCount}).`,
+        });
+
+        showToast(willPublish ? 'Test results published (immutable baseline locked).' : 'Test outcomes updated.', 'success');
+        return resultDoc;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to save QA test result.', 'error');
+        return null;
+      }
+    },
+    [appendQaAuditLog, currentUser, currentUserQaRoles, qaResults, requireAuth, showToast]
+  );
+
+  const submitQaTestimony = useCallback(
+    async (params: {
+      projectId: string;
+      entryId: string;
+      authorType: 'Subject' | 'Tester';
+      subjectCode?: string;
+      displayLabel: string;
+      statement: string;
+      verificationUrl?: string;
+      hasConsentedContact: boolean;
+    }): Promise<boolean> => {
+      if (!requireAuth('submit a QA testimony')) return false;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      if (!params.statement.trim()) {
+        showToast('Enter the testimony text before submitting.', 'error');
+        return false;
+      }
+      const nowIso = new Date().toISOString();
+      const testimony: QaTestimony = {
+        id: `qatest-${Date.now()}`,
+        projectId: params.projectId,
+        entryId: params.entryId,
+        authorType: params.authorType,
+        subjectCode: params.subjectCode?.trim().toUpperCase() || undefined,
+        displayLabel:
+          params.displayLabel.trim() ||
+          (params.authorType === 'Subject' && params.subjectCode ? `Participant · ${params.subjectCode.trim().toUpperCase()}` : actor.displayName),
+        authorUid: fb.uid,
+        authorUin: actor.uin,
+        statement: params.statement.trim(),
+        verificationUrl: params.verificationUrl?.trim() || undefined,
+        hasConsentedContact: Boolean(params.hasConsentedContact),
+        consentVerifiedByReviewer: false,
+        createdAt: nowIso,
+        isMock: false,
+      };
+      try {
+        await setDoc(doc(db, 'qa_testimonies', testimony.id), stripUndefinedDeep(testimony));
+        _setQaTestimonies((prev) => [testimony, ...prev]);
+        await appendQaAuditLog({
+          action: 'TESTIMONY_SUBMITTED',
+          targetType: 'testimony',
+          targetId: testimony.id,
+          summary: `${testimony.authorType} testimony added (${testimony.displayLabel}).`,
+        });
+        showToast('Testimony added and linked to verification record.', 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to submit testimony.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, requireAuth, showToast]
+  );
+
+  const assignQaRoles = useCallback(
+    async (targetUid: string, roles: QaRole[]): Promise<boolean> => {
+      if (!requireAuth('manage QA role assignments')) return false;
+      if (!isAdminRef.current) {
+        showToast('Restricted: Only Administrators can assign QA roles.', 'error');
+        return false;
+      }
+      const targetUser = usersRef.current.find((u) => u.uid === targetUid);
+      if (!targetUser) return false;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const cleanRoles: QaRole[] = Array.from(new Set(['RegisteredUser', ...roles]));
+      const rec: QaRoleAssignment = {
+        uid: targetUid,
+        uin: targetUser.uin,
+        displayName: targetUser.displayName,
+        roles: cleanRoles,
+        grantedByUid: fb.uid,
+        grantedByName: actor.displayName,
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        await setDoc(doc(db, 'qa_permissions', targetUid), stripUndefinedDeep(rec));
+        _setQaPermissions((prev) => [rec, ...prev.filter((p) => p.uid !== targetUid)]);
+        await appendQaAuditLog({
+          action: 'ROLES_UPDATED',
+          targetType: 'role',
+          targetId: targetUid,
+          summary: `Assigned QA roles [${cleanRoles.join(', ')}] to ${targetUser.uin} (${targetUser.displayName}).`,
+        });
+        showToast(`Updated QA roles for ${targetUser.displayName} (${targetUser.uin}).`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to update QA role permissions.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, requireAuth, showToast]
+  );
+
+  const completeQaResearchStudy = useCallback(
+    async (entryId: string, reflectionNote?: string): Promise<boolean> => {
+      if (!requireAuth('complete this research study and fund the researcher')) return false;
+      const entry = qaEntries.find((e) => e.id === entryId);
+      if (!entry) return false;
+      if (entry.workflowStatus !== 'Approved') {
+        showToast('Students can fund and complete Approved research entries only.', 'error');
+        return false;
+      }
+
+      const fb = firebaseUserRef.current!;
+      const student = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+
+      if (qaCompletions.some((c) => c.entryId === entryId && c.studentUid === fb.uid)) {
+        showToast('You have already completed and funded this research entry.', 'info');
+        return false;
+      }
+
+      const feeKaram = entry.studentCompletionFeeKaram || calculateStudentCompletionKaram(entry.addedValueScore || 5);
+      const isSelfAuthor = entry.authorUid === fb.uid;
+
+      if (!isSelfAuthor) {
+        const paid = await payKaram({
+          toUin: entry.authorUin,
+          amountKaram: feeKaram,
+          type: 'QaStudentCompletion',
+          description: `Student completion funding for ${entry.sourceNumber} (${entry.name}) — Value Score ${entry.addedValueScore}/10`,
+        });
+        if (!paid) return false;
+      }
+
+      const nowIso = new Date().toISOString();
+      const completion: QaStudentCompletion = {
+        id: `qacomp-${entryId}-${fb.uid}-${Date.now()}`,
+        entryId: entry.id,
+        entrySourceNumber: entry.sourceNumber,
+        entryName: entry.name,
+        studentUid: fb.uid,
+        studentUin: student.uin,
+        studentName: student.displayName,
+        authorUid: entry.authorUid,
+        authorUin: entry.authorUin,
+        authorName: entry.authorName,
+        addedValueScore: entry.addedValueScore,
+        feeKaram: isSelfAuthor ? 0 : feeKaram,
+        reflectionNote: reflectionNote?.trim() || undefined,
+        completedAt: nowIso,
+      };
+
+      try {
+        await Promise.all([
+          setDoc(doc(db, 'qa_completions', completion.id), stripUndefinedDeep(completion)),
+          updateDoc(doc(db, 'qa_entries', entry.id), {
+            completionCount: (entry.completionCount || 0) + 1,
+            totalFundedKaram: Number(((entry.totalFundedKaram || 0) + (isSelfAuthor ? 0 : feeKaram)).toFixed(2)),
+          }),
+        ]);
+        _setQaCompletions((prev) => [completion, ...prev]);
+        _setQaEntries((prev) =>
+          prev.map((e) =>
+            e.id === entry.id
+              ? {
+                  ...e,
+                  completionCount: (e.completionCount || 0) + 1,
+                  totalFundedKaram: Number(((e.totalFundedKaram || 0) + (isSelfAuthor ? 0 : feeKaram)).toFixed(2)),
+                }
+              : e
+          )
+        );
+        await appendQaAuditLog({
+          action: 'STUDENT_COMPLETED_RESEARCH',
+          targetType: 'completion',
+          targetId: entry.id,
+          summary: `${student.uin} completed ${entry.sourceNumber} (${isSelfAuthor ? 'self-study' : `${feeKaram} Karam funded to ${entry.authorUin}`}).`,
+        });
+        showToast(
+          isSelfAuthor
+            ? `Logged your study completion for ${entry.sourceNumber}.`
+            : `Study completed! Funded +${feeKaram} Karam to researcher ${entry.authorName} (${entry.authorUin}) based on Value Score ${entry.addedValueScore}/10.`,
+          'success'
+        );
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to log research completion.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUser, payKaram, qaCompletions, qaEntries, requireAuth, showToast]
+  );
+
   return (
     <AkrmnaContext.Provider
       value={{
@@ -7742,6 +9097,35 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         resolveCommunityRefundExamination,
         issuePrintedKaram,
         redeemPrintedKaram,
+        qaEntries,
+        qaProjects,
+        qaSubjects,
+        qaSubjectContacts,
+        qaResults,
+        qaTestimonies,
+        qaReviews,
+        qaRevisions,
+        qaAuditLogs,
+        qaPermissions,
+        qaCompletions,
+        currentUserQaRoles,
+        qaFocusEntryId,
+        setQaFocusEntryId,
+        openQaEntryById,
+        saveQaResearchEntry,
+        submitQaEntryForReview,
+        reviewQaEntry,
+        runQaAiAssist,
+        runQaPatentCheck,
+        claimQaEntryPatent,
+        createQaTestingProject,
+        addQaPreRegisteredSubject,
+        lockQaPreRegistration,
+        recordQaSubjectOutcome,
+        saveQaTestResult,
+        submitQaTestimony,
+        assignQaRoles,
+        completeQaResearchStudy,
       }}
     >
       {children}
