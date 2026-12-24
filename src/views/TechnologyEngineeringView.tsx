@@ -3072,117 +3072,253 @@ export const TechnologyEngineeringView: React.FC = () => {
           </div>
 
           {showNewPhys && (
-            <form onSubmit={(e) => void handleCreatePhysical(e)} className="ak-gold-container rounded-2xl p-5 space-y-3">
-              <h2 className="font-bold text-lg">Publish Physical Engineering Project & Step Guide</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
-                <select
-                  value={physForm.category}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, category: e.target.value }))}
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                >
-                  {PHYSICAL_ENGINEERING_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  required
-                  value={physForm.title}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, title: e.target.value }))}
-                  placeholder="Product / Blueprint Title"
-                  className="sm:col-span-2 px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  value={physForm.guidePriceKaram}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, guidePriceKaram: Number(e.target.value) }))}
-                  placeholder="Guide Price (K)"
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                />
+            <form onSubmit={(e) => void handleCreatePhysical(e)} className="ak-gold-container rounded-2xl p-5 space-y-5 text-[#1A1610]">
+              <div className="space-y-1 border-b border-[#C5A059]/40 pb-3">
+                <h2 className="font-bold text-lg">Publish Physical Engineering Project &amp; Step Guide</h2>
+                <p className="text-xs opacity-80">
+                  Fill out each section below. <strong>Public</strong> fields are shown to everyone so buyers understand what you offer. <strong>Locked</strong> fields stay hidden until an escrowed order is fulfilled and confirmed.
+                </p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                <input
-                  type="number"
-                  min={1}
-                  value={physForm.hirePriceKaram}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, hirePriceKaram: Number(e.target.value) }))}
-                  placeholder="Hire Engineer Price (K)"
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  value={physForm.productPriceKaram}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, productPriceKaram: Number(e.target.value) }))}
-                  placeholder="Physical Product Price (K)"
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  value={physForm.estimatedCost}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, estimatedCost: Number(e.target.value) }))}
-                  placeholder="Step 1 Estimated BOM Cost (K)"
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                />
+
+              {/* Section 1: Public Listing Details */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#9C7A35]">1. Public Listing Details</h3>
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 font-semibold">
+                    Public Preview
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Engineering Category <span className="text-red-700">*</span></span>
+                    <span className="block text-[11px] opacity-75">Choose the discipline this hardware or build belongs to.</span>
+                    <select
+                      value={physForm.category}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, category: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    >
+                      {PHYSICAL_ENGINEERING_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="sm:col-span-2 space-y-1 block">
+                    <span className="font-bold block">Product / Blueprint Title <span className="text-red-700">*</span></span>
+                    <span className="block text-[11px] opacity-75">Short, descriptive name of the physical item or machine (text).</span>
+                    <input
+                      type="text"
+                      required
+                      value={physForm.title}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, title: e.target.value }))}
+                      placeholder="e.g., Gravity Twin-Stage Field Water Purifier Unit"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    />
+                  </label>
+                </div>
+                <label className="space-y-1 block text-xs">
+                  <span className="font-bold block">Public Product Introduction</span>
+                  <span className="block text-[11px] opacity-75">
+                    Summary visible before purchase: explain what it does, key goals, and who it is for (do not put secret build steps or exact tolerances here).
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={physForm.description}
+                    onChange={(e) => setPhysForm((f) => ({ ...f, description: e.target.value }))}
+                    placeholder="e.g., Off-grid stainless purifier requiring no electricity; outputs up to 4.2 L/hr..."
+                    className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                  />
+                </label>
               </div>
-              <textarea
-                rows={2}
-                value={physForm.description}
-                onChange={(e) => setPhysForm((f) => ({ ...f, description: e.target.value }))}
-                placeholder="Public Product Introduction (only this summary is visible before fulfillment)..."
-                className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
-              />
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
-                <input
-                  type="text"
-                  value={physForm.stepTitle}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, stepTitle: e.target.value }))}
-                  placeholder="Step 1 Title (Locked until fulfillment)"
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                />
-                <input
-                  type="text"
-                  value={physForm.measurement}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, measurement: e.target.value }))}
-                  placeholder="Measurements"
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                />
-                <input
-                  type="text"
-                  value={physForm.tools}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, tools: e.target.value }))}
-                  placeholder="Required Tools"
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                />
-                <input
-                  type="text"
-                  value={physForm.materials}
-                  onChange={(e) => setPhysForm((f) => ({ ...f, materials: e.target.value }))}
-                  placeholder="Raw Materials"
-                  className="px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                />
+
+              {/* Section 2: Pricing & BOM Cost (Karam) */}
+              <div className="space-y-3 border-t border-[#C5A059]/40 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#9C7A35]">2. Pricing &amp; Estimated Build Cost (Karam)</h3>
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-white text-[#1A1610] border border-[#C5A059] font-semibold">
+                    Numeric · Karam
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Step Guide Price (Karam) <span className="text-red-700">*</span></span>
+                    <span className="block text-[11px] opacity-75">Fee to unlock instructions &amp; CAD files.</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step="any"
+                      required
+                      value={physForm.guidePriceKaram}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, guidePriceKaram: Number(e.target.value) }))}
+                      placeholder="25"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Hire Engineer Price (Karam) <span className="text-red-700">*</span></span>
+                    <span className="block text-[11px] opacity-75">Escrow fee to hire you to build it.</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step="any"
+                      required
+                      value={physForm.hirePriceKaram}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, hirePriceKaram: Number(e.target.value) }))}
+                      placeholder="100"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Physical Product Price (Karam) <span className="text-red-700">*</span></span>
+                    <span className="block text-[11px] opacity-75">Price for one finished built unit.</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step="any"
+                      required
+                      value={physForm.productPriceKaram}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, productPriceKaram: Number(e.target.value) }))}
+                      placeholder="350"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Est. Parts / BOM Cost (Karam)</span>
+                    <span className="block text-[11px] opacity-75">Raw material cost for Step 1 (0 if none).</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={physForm.estimatedCost}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, estimatedCost: Number(e.target.value) }))}
+                      placeholder="140"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                    />
+                  </label>
+                </div>
               </div>
-              <textarea
-                rows={2}
-                value={physForm.stepText}
-                onChange={(e) => setPhysForm((f) => ({ ...f, stepText: e.target.value }))}
-                placeholder="Step 1 Instructions & Safety Clearances (locked until fulfillment)..."
-                className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] text-xs"
-              />
-              <MediaAttachmentFields compact value={physMedia} onChange={setPhysMedia} />
+
+              {/* Section 3: Protected Step 1 Blueprint Details */}
+              <div className="space-y-3 border-t border-[#C5A059]/40 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#9C7A35]">3. Step 1 Blueprint &amp; Assembly Details</h3>
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-semibold inline-flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> Locked Until Fulfillment
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Step 1 Title</span>
+                    <span className="block text-[11px] opacity-75">Short name for the first build stage.</span>
+                    <input
+                      type="text"
+                      value={physForm.stepTitle}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, stepTitle: e.target.value }))}
+                      placeholder="e.g., Fabricate Main Assembly"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Measurements &amp; Tolerances</span>
+                    <span className="block text-[11px] opacity-75">Exact dimensions &amp; units (e.g., mm, ±).</span>
+                    <input
+                      type="text"
+                      value={physForm.measurement}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, measurement: e.target.value }))}
+                      placeholder="e.g., 100mm × 50mm ±0.1mm"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Required Tools</span>
+                    <span className="block text-[11px] opacity-75">Comma-separated tools needed to build.</span>
+                    <input
+                      type="text"
+                      value={physForm.tools}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, tools: e.target.value }))}
+                      placeholder="e.g., Digital Caliper, Hex Set, Drill"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Raw Materials &amp; Parts</span>
+                    <span className="block text-[11px] opacity-75">Comma-separated stock &amp; components.</span>
+                    <input
+                      type="text"
+                      value={physForm.materials}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, materials: e.target.value }))}
+                      placeholder="e.g., 6061 Aluminum Block, M6 Bolts"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Safety Warnings &amp; Precautions</span>
+                    <span className="block text-[11px] opacity-75">Hazards, required protective gear, or operating limits.</span>
+                    <input
+                      type="text"
+                      value={physForm.warnings}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, warnings: e.target.value }))}
+                      placeholder="e.g., Wear safety goggles and clamp workpiece before machining."
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Supplier / Parts Shopping Link (Optional URL)</span>
+                    <span className="block text-[11px] opacity-75">Direct https:// link where buyers can source materials.</span>
+                    <input
+                      type="url"
+                      value={physForm.shoppingLink}
+                      onChange={(e) => setPhysForm((f) => ({ ...f, shoppingLink: e.target.value }))}
+                      placeholder="https://example.com/supplier/part"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    />
+                  </label>
+                </div>
+                <label className="space-y-1 block text-xs">
+                  <span className="font-bold block">Step 1 Detailed Instructions &amp; Clearances</span>
+                  <span className="block text-[11px] opacity-75">
+                    Full build procedure, alignment checks, and quality tests (only unlocked after order fulfillment confirmation).
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={physForm.stepText}
+                    onChange={(e) => setPhysForm((f) => ({ ...f, stepText: e.target.value }))}
+                    placeholder="1) Cut aluminum stock to tolerance. 2) Deburr edges. 3) Verify clearances before assembly..."
+                    className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                  />
+                </label>
+              </div>
+
+              {/* Section 4: Media & Attachments */}
+              <div className="space-y-2 border-t border-[#C5A059]/40 pt-4 text-xs">
+                <div className="space-y-0.5">
+                  <h3 className="font-bold uppercase tracking-wider text-[#9C7A35]">4. Supporting Media &amp; Attachments (Optional)</h3>
+                  <p className="text-[11px] opacity-75">
+                    Add a public cover image URL, demo video URL, CAD/specification document URL, or external reference link.
+                  </p>
+                </div>
+                <MediaAttachmentFields compact value={physMedia} onChange={setPhysMedia} />
+              </div>
+
+              <div className="rounded-xl border border-[#C5A059]/60 bg-white/80 p-3 text-[11px] flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#9C7A35] shrink-0 mt-0.5" />
+                <p>
+                  <strong>Automated Internal Patent Check (Non-Exclusive 20% Profit-Share):</strong> On publish, Akrmna automatically scans internal records. Patents here are <strong>not exclusive</strong>—anyone may still build or sell the idea, and 20% of commercial net profit routes to the registered owner.
+                </p>
+              </div>
+
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowNewPhys(false)}
-                  className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg border border-[#C5A059] bg-white/80 text-xs font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
-                <button type="submit" className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">
+                <button type="submit" className="ak-gold-btn px-5 py-2 rounded-lg text-xs font-bold cursor-pointer">
                   Publish Blueprint
                 </button>
               </div>
