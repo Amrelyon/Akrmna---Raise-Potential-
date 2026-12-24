@@ -10,7 +10,9 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { collection, getDocs, limit, query } from 'firebase/firestore';
 import { useAkrmna } from '../context/AkrmnaContext';
+import { db } from '../lib/firebase';
 import { downloadJson } from '../lib/exportUtils';
 import { sanitizeHttpUrl } from './MediaBlock';
 import type {
@@ -19,6 +21,41 @@ import type {
   PlatformPreviewDraft,
   PlatformVersionSnapshotData,
 } from '../types/akrmna';
+
+const ALL_FIRESTORE_COLLECTIONS = [
+  'users_public',
+  'users_private',
+  'karam_claims',
+  'printed_karam',
+  'service_votes',
+  'map_pins',
+  'ledger',
+  'platform_records',
+  'reports',
+  'admins',
+  'platform_config',
+  'qa_entries',
+  'qa_testing_projects',
+  'qa_test_subjects',
+  'qa_subject_contacts',
+  'qa_test_results',
+  'qa_testimonies',
+  'qa_reviews',
+  'qa_revisions',
+  'qa_audit_logs',
+  'qa_permissions',
+  'qa_completions',
+  'qa_contributions',
+  'qa_inventions',
+  'qa_licenses',
+  'qa_royalty_payouts',
+  'qa_certificates',
+  'qa_subject_applications',
+  'private_messages',
+  'travel_requests',
+  'travel_offers',
+  'person_locations',
+] as const;
 
 const DOMAIN_LABELS: { key: keyof PlatformVersionSnapshotData; label: string }[] = [
   { key: 'newsPosts', label: 'News Posts' },
@@ -85,9 +122,64 @@ export const AdminUpdateRecoveryPanel: React.FC = () => {
   const [annBtnUrl, setAnnBtnUrl] = useState('');
 
   const [busy, setBusy] = useState(false);
+  const [exportingDb, setExportingDb] = useState(false);
   const [overwriteNewer, setOverwriteNewer] = useState(false);
   const [postApplyStatus, setPostApplyStatus] = useState<string | null>(null);
   const [selectedMissing, setSelectedMissing] = useState<Record<string, string[]>>({});
+
+  const handleExportFullDatabase = async () => {
+    if (!isAdminUser) {
+      showToast('Only administrators can export the full Firestore database.', 'error');
+      return;
+    }
+    setExportingDb(true);
+    try {
+      const collections: Record<string, Array<{ id: string } & Record<string, unknown>>> = {};
+      const summary: Record<string, { count: number; truncated?: boolean; error?: string }> = {};
+      let totalDocs = 0;
+
+      for (const colName of ALL_FIRESTORE_COLLECTIONS) {
+        try {
+          const snap = await getDocs(query(collection(db, colName), limit(1000)));
+          collections[colName] = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
+          summary[colName] = {
+            count: snap.size,
+            ...(snap.size >= 1000 ? { truncated: true } : {}),
+          };
+          totalDocs += snap.size;
+        } catch (err) {
+          collections[colName] = [];
+          summary[colName] = {
+            count: 0,
+            error: err instanceof Error ? err.message : 'Access denied or unavailable',
+          };
+        }
+      }
+
+      const dateTag = new Date().toISOString().slice(0, 10);
+      downloadJson(`akrmna-firestore-export-${dateTag}.json`, {
+        exportedAt: new Date().toISOString(),
+        exportedByUid: currentUser.uid,
+        exportedByUin: currentUser.uin,
+        maxPerCollection: 1000,
+        totalRecords: totalDocs,
+        summary,
+        collections,
+      });
+
+      const failedCols = Object.values(summary).filter((s) => Boolean(s.error)).length;
+      showToast(
+        failedCols > 0
+          ? `Exported ${totalDocs} records (${failedCols} restricted collection(s) noted in summary).`
+          : `Exported ${totalDocs} records across ${ALL_FIRESTORE_COLLECTIONS.length} collections.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to export database.', 'error');
+    } finally {
+      setExportingDb(false);
+    }
+  };
 
   // Compute missing/deleted records by comparing the single previous backup against live data
   const missingByDomain = useMemo(() => {
@@ -376,6 +468,15 @@ export const AdminUpdateRecoveryPanel: React.FC = () => {
             className="px-3 py-1.5 rounded-lg border border-[#C5A059] text-xs font-semibold hover:bg-[#C5A059]/10 cursor-pointer disabled:opacity-50"
           >
             Save / Replace Backup Now
+          </button>
+          <button
+            type="button"
+            disabled={exportingDb || !isAdminUser}
+            onClick={() => void handleExportFullDatabase()}
+            className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-[#C5A059]/15 text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#C5A059]/25 cursor-pointer disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {exportingDb ? 'Exporting DB...' : 'Export Full DB (JSON)'}
           </button>
           {previousVersionBackup && (
             <button

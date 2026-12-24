@@ -1303,11 +1303,13 @@ export const TechnologyEngineeringView: React.FC = () => {
       }
       if (!res.ok || !data.guide) {
         const fallbackMsg =
-          res.status === 504 || res.status === 502
-            ? `Build guide request timed out (HTTP ${res.status}). Please try again.`
-            : res.status === 413
-              ? 'Request payload too large (HTTP 413). Please try a shorter description.'
-              : `Could not generate AI Physical Engineering build guide (HTTP ${res.status}).`;
+          res.status === 405
+            ? 'AI build guide requires the live backend server (HTTP 405 — this URL is serving static files only without /api/* routes). Use the full-stack preview or Cloud Run backend, or add your blueprint manually.'
+            : res.status === 504 || res.status === 502
+              ? `Build guide request timed out (HTTP ${res.status}). Please try again.`
+              : res.status === 413
+                ? 'Request payload too large (HTTP 413). Please try a shorter description.'
+                : `Could not generate AI Physical Engineering build guide (HTTP ${res.status}).`;
         showToast(data.error || fallbackMsg, 'error');
         return;
       }
