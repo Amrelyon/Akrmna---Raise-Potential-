@@ -404,20 +404,20 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     id: 'technology',
     tabLabel: 'Technology',
     sectionTitle: 'AI Ecosystem, Physical Engineering & Patents',
-    subtitle: 'Universal AI Functions, Automated Object Lifecycle (AOL), AI Physical Engineering Build Guide (4 Karam), and 20% Patent Royalty protection.',
+    subtitle: 'Universal AI Functions, Automated Object Lifecycle (AOL), certified Physical Engineering blueprints, and Non-Exclusive 20% Profit-Share patents.',
     overview:
-      'Technology & Engineering bridges software AI capabilities with physical manufacturing. It houses the Universal AI Function Store, Automated Object Lifecycle (AOL) device workflows, certified Physical Engineering blueprints with escrow orders, and the AI Physical Engineering Build Guide.',
+      'Technology & Engineering bridges software capabilities with physical manufacturing. It houses the Universal AI Function Store, Automated Object Lifecycle (AOL) device workflows, and certified Physical Engineering blueprints with escrow orders and automated internal patent checks.',
     audienceAndAccess:
-      'Guests can browse AI Functions, Physical Engineering blueprints, and AOL device specs. Signed-in members can publish AI Functions or hardware blueprints, generate and save AI Physical Engineering Build Guides (4 Karam platform fee), and place escrowed engineering orders.',
+      'Guests can browse AI Functions, Physical Engineering blueprints, and AOL device specs. Signed-in members can publish AI Functions or hardware blueprints (with automatic internal non-exclusive 20% profit-share checking) and place escrowed engineering orders.',
     defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
     keyHighlights: [
       {
-        label: 'AI Physical Engineering Build Guide (4 Karam to Save/Publish)',
-        detail: 'Describe any physical object you want to build. AI generates a step-by-step build guide with estimated cost per stage, shopping links, and related YouTube video links. Saving/publishing costs 4 Karam paid to the platform.',
+        label: 'Certified Physical Engineering Blueprints',
+        detail: 'Publish structured hardware and fabrication blueprints with measurements, tools, materials, safety warnings, costs, and supplier links. Buyers unlock full steps after escrow fulfillment confirmation.',
       },
       {
-        label: 'Mandatory 20% Patent Royalty Rule',
-        detail: 'Every product or guide checks patent status: if already patented, the registered patent holder receives 20% of net profit; if unpatented, your original build/product secures your 20% patent royalty from anyone commercializing it.',
+        label: 'Non-Exclusive 20% Profit-Share Patent Check',
+        detail: 'Every blueprint automatically runs an internal Akrmna patent check on save: patents are non-exclusive profit-share records only — anyone may still build or commercialize the idea, routing 20% of commercial net profit to the registered owner.',
       },
       {
         label: 'Engineering Escrow Orders',
@@ -430,12 +430,12 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     ],
     chapters: [
       {
-        heading: '01. Generating an AI Physical Engineering Build Guide',
-        summary: 'Turn any physical hardware idea into a costed, video-linked fabrication blueprint.',
+        heading: '01. Publishing a Physical Engineering Blueprint',
+        summary: 'Document any hardware project with clear build stages, tooling, and pricing.',
         steps: [
-          'Open "Physical Engineering" → "AI Build Guide" and describe what you want to build (materials, scale, goal).',
-          'The AI outputs multi-step instructions with stage-by-stage cost estimates (Karam & USD), direct component shopping links, related YouTube tutorial links, and a Patent Ownership check.',
-          'Review the guide, then click "Save & Publish Build Guide (4 Karam)" to deduct 4 Karam to the platform and publish your blueprint with patent attribution.',
+          'Open "Physical Engineering" and click "Publish Blueprint".',
+          'Add your title, category, description, measurements, tools, materials, safety warnings, cost estimate, and pricing for the guide, hiring, or finished product.',
+          'On save, the platform automatically runs an internal non-exclusive 20% profit-share patent check against Akrmna records.',
         ],
       },
       {
@@ -456,7 +456,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       },
     ],
     tipsAndSafeguards: [
-      'Always verify your spendable Karam balance has at least 4 Karam before saving an AI Physical Engineering Build Guide.',
+      'Full blueprint steps, measurements, and tooling stay locked until order fulfillment confirmation protects both buyer and engineer.',
       'Engineering orders follow strict Firestore state transitions: EscrowedPendingFulfillment → DeliveredAwaitingConfirmation → FulfillmentConfirmed.',
     ],
   },
@@ -634,7 +634,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       },
       {
         label: 'Peace Force Rewards & 100 K Locked Trial Credit',
-        detail: 'Verified Peace Force civic missions issue task Karam rewards directly via claim receipts. New Google sign-ins also start with 100 non-transferable Trial Karam (usable only for platform fees like saving AI Build Guides) until an Admin graduates your account.',
+        detail: 'Verified Peace Force civic missions issue task Karam rewards directly via claim receipts. New Google sign-ins also start with 100 non-transferable Trial Karam (usable only for platform fees like certificates, room ad unlocks, and schedule exports) until an Admin graduates your account.',
       },
       {
         label: 'UIN · PID · PN · TID Architecture & Options 1–6',

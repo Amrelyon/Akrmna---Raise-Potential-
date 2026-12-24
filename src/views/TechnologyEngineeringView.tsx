@@ -62,35 +62,8 @@ import type {
 
 type MainTechTab = 'ai' | 'physical';
 type AiSubTab = 'store' | 'devai' | 'aol';
-type PhysSubTab = 'store' | 'aiguide';
 type AolSubTab = 'execute' | 'orchestrate' | 'devices';
 
-interface AiPhysicalBuildStep {
-  id: string;
-  stepNumber: number;
-  title: string;
-  instructions: string;
-  estimatedCostUsd: number;
-  estimatedCostKaram: number;
-  measurements: string;
-  tools: string;
-  materials: string;
-  warnings: string;
-  shoppingLinks: { label: string; url: string }[];
-  youtubeUrl: string;
-  youtubeTitle: string;
-}
-
-interface AiPhysicalBuildGuide {
-  projectName: string;
-  category: string;
-  summary: string;
-  totalEstimatedCostUsd: number;
-  totalEstimatedCostKaram: number;
-  patentInfo?: PatentAnalysis;
-  steps: AiPhysicalBuildStep[];
-  groundedSourcesCount?: number;
-}
 type DevAssistantMode =
   | 'create'
   | 'refactor'
@@ -257,7 +230,6 @@ export const TechnologyEngineeringView: React.FC = () => {
 
   const [mainTab, setMainTab] = useState<MainTechTab>('ai');
   const [aiSubTab, setAiSubTab] = useState<AiSubTab>('store');
-  const [physSubTab, setPhysSubTab] = useState<PhysSubTab>('store');
   const [aolSubTab, setAolSubTab] = useState<AolSubTab>('execute');
   const [showAddDevicePanel, setShowAddDevicePanel] = useState(false);
   const [expandedReviewsIds, setExpandedReviewsIds] = useState<Record<string, boolean>>({});
@@ -365,20 +337,6 @@ export const TechnologyEngineeringView: React.FC = () => {
     materials: '6061 Aluminum Block',
     warnings: 'Use safety goggles during machining.',
     shoppingLink: 'https://akrmna.com/suppliers/certified',
-  });
-
-  // AI Physical Engineering Build Guide State
-  const [aiPhysPrompt, setAiPhysPrompt] = useState('');
-  const [aiPhysCat, setAiPhysCat] = useState<string>('Auto');
-  const [aiPhysSkill, setAiPhysSkill] = useState<'Beginner' | 'Intermediate' | 'Advanced'>('Intermediate');
-  const [aiPhysBudget, setAiPhysBudget] = useState<string>('');
-  const [aiPhysLoading, setAiPhysLoading] = useState(false);
-  const [aiPhysSaving, setAiPhysSaving] = useState(false);
-  const [aiPhysGuide, setAiPhysGuide] = useState<AiPhysicalBuildGuide | null>(null);
-  const [aiPhysStorePrices, setAiPhysStorePrices] = useState({
-    guidePriceKaram: 15,
-    hirePriceKaram: 120,
-    productPriceKaram: 320,
   });
 
   // AOL State
@@ -1206,130 +1164,6 @@ export const TechnologyEngineeringView: React.FC = () => {
     showToast(`Published engineering blueprint "${created.title}" with automated internal non-exclusive 20% profit-share patent check.`, 'success');
   };
 
-  const handleGenerateAiPhysicalGuide = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!requireAuth('generate an AI Physical Engineering Build Guide')) return;
-    if (aiPhysPrompt.trim().length < 4) {
-      showToast('Describe what you want to physically build (at least 4 characters).', 'error');
-      return;
-    }
-    setAiPhysLoading(true);
-    try {
-      const parsedBudget = Number(aiPhysBudget);
-      const existingPlatformPatents = [
-        ...physicalProducts
-          .filter((p) => p.patentInfo?.isPatented)
-          .map((p) => ({
-            title: p.title,
-            description: p.description,
-            patentOwnerName: p.patentInfo!.patentOwnerName,
-            patentOwnerUid: p.patentInfo!.patentOwnerUid,
-            patentOwnerUin: p.patentInfo!.patentOwnerUin,
-            patentNumberOrRef: p.patentInfo!.patentNumberOrRef,
-            patentSummary: p.patentInfo!.patentSummary,
-          })),
-        ...qaEntries
-          .filter((q) => q.patentInfo?.isPatented)
-          .map((q) => ({
-            title: q.name,
-            description: q.usageSummary,
-            patentOwnerName: q.patentInfo!.patentOwnerName || q.authorName,
-            patentOwnerUid: q.patentInfo!.patentOwnerUid || q.authorUid,
-            patentOwnerUin: q.patentInfo!.patentOwnerUin || q.authorUin,
-            patentNumberOrRef: q.patentInfo!.patentNumberOrRef || q.sourceNumber,
-            patentSummary: q.patentInfo!.patentSummary,
-          })),
-        ...qaInventions
-          .filter((inv) => !inv.isConfidential)
-          .map((inv) => ({
-            title: inv.title,
-            description: inv.technicalSummary,
-            patentOwnerName: inv.inventorName,
-            patentOwnerUid: inv.inventorUid,
-            patentOwnerUin: inv.inventorUin,
-            patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
-            patentSummary: inv.originalityAssessment,
-          })),
-        ...marketplaceListings
-          .filter((l) => l.patentInfo?.isPatented)
-          .map((l) => ({
-            title: l.title,
-            description: l.description,
-            patentOwnerName: l.patentInfo!.patentOwnerName || l.ownerName,
-            patentOwnerUid: l.patentInfo!.patentOwnerUid || l.ownerUid,
-            patentOwnerUin: l.patentInfo!.patentOwnerUin || l.ownerUin,
-            patentNumberOrRef: l.patentInfo!.patentNumberOrRef || l.id,
-            patentSummary: l.patentInfo!.patentSummary,
-          })),
-      ];
-
-      const cappedPatents = existingPlatformPatents.slice(0, 30).map((p) => ({
-        title: (p.title || '').slice(0, 140),
-        description: (p.description || '').slice(0, 260),
-        patentOwnerName: (p.patentOwnerName || '').slice(0, 120),
-        patentOwnerUid: p.patentOwnerUid,
-        patentOwnerUin: p.patentOwnerUin,
-        patentNumberOrRef: p.patentNumberOrRef ? p.patentNumberOrRef.slice(0, 80) : undefined,
-        patentSummary: p.patentSummary ? p.patentSummary.slice(0, 260) : undefined,
-      }));
-
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 90_000);
-      let res: Response;
-      try {
-        res = await authFetch('/api/engineering/ai-build-guide', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            buildGoal: aiPhysPrompt.trim(),
-            category: aiPhysCat === 'Auto' ? '' : aiPhysCat,
-            skillLevel: aiPhysSkill,
-            budgetKaram: Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : undefined,
-            preferredRegion: `${currentUser.city || ''} ${currentUser.country || ''}`.trim(),
-            existingPlatformPatents: cappedPatents,
-          }),
-        });
-      } finally {
-        window.clearTimeout(timeoutId);
-      }
-
-      const rawText = await res.text();
-      let data: { guide?: AiPhysicalBuildGuide; error?: string } = {};
-      try {
-        data = rawText ? (JSON.parse(rawText) as { guide?: AiPhysicalBuildGuide; error?: string }) : {};
-      } catch {
-        data = {};
-      }
-      if (!res.ok || !data.guide) {
-        const fallbackMsg =
-          res.status === 405
-            ? 'AI build guide requires the live backend server (HTTP 405 — this URL is serving static files only without /api/* routes). Use the full-stack preview or Cloud Run backend, or add your blueprint manually.'
-            : res.status === 504 || res.status === 502
-              ? `Build guide request timed out (HTTP ${res.status}). Please try again.`
-              : res.status === 413
-                ? 'Request payload too large (HTTP 413). Please try a shorter description.'
-                : `Could not generate AI Physical Engineering build guide (HTTP ${res.status}).`;
-        showToast(data.error || fallbackMsg, 'error');
-        return;
-      }
-      setAiPhysGuide(data.guide);
-      showToast(
-        `Generated ${data.guide.steps.length}-stage build guide (~${data.guide.totalEstimatedCostKaram} K est. BOM) with non-exclusive 20% profit-share analysis.`,
-        'success'
-      );
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        showToast('AI build guide request timed out after 90 seconds. Please try again.', 'error');
-      } else {
-        const detail = err instanceof Error && err.message ? err.message : 'Connection failed';
-        showToast(`Could not reach /api/engineering/ai-build-guide: ${detail}`, 'error');
-      }
-    } finally {
-      setAiPhysLoading(false);
-    }
-  };
-
   const handleCheckPhysicalProductPatent = async (prod: PhysicalEngineeringProduct) => {
     if (!requireAuth('run a patent verification check')) return;
     setCheckingPhysPatentId(prod.id);
@@ -1456,131 +1290,6 @@ export const TechnologyEngineeringView: React.FC = () => {
       showToast('Could not save patent check result.', 'error');
     } finally {
       setCheckingPhysPatentId(null);
-    }
-  };
-
-  const handleSaveAndPublishAiPhysicalGuide = async () => {
-    if (!requireAuth('pay 4 Karam and publish your AI Physical Engineering Build Guide')) return;
-    if (!aiPhysGuide || aiPhysGuide.steps.length === 0) return;
-
-    setAiPhysSaving(true);
-    try {
-      const paid = await payKaram({
-        toUin: 'AKRMNA-TREASURY',
-        toName: 'Akrmna Platform Treasury',
-        amountKaram: 4,
-        type: 'EngineeringGuideSave',
-        description: `Save & publish AI Physical Engineering Build Guide: ${aiPhysGuide.projectName}`,
-        scope: 'Global',
-      });
-      if (!paid) return;
-
-      const resolvedCategory =
-        PHYSICAL_ENGINEERING_CATEGORIES.find(
-          (c) => c.toLowerCase() === aiPhysGuide.category.toLowerCase()
-        ) ||
-        (aiPhysCat !== 'Auto' ? aiPhysCat : PHYSICAL_ENGINEERING_CATEGORIES[0]);
-
-      const builtSteps = aiPhysGuide.steps.map((st, idx) => ({
-        id: st.id || `aiphys-st-${Date.now()}-${idx + 1}`,
-        stepNumber: idx + 1,
-        title: st.title,
-        text: st.instructions,
-        measurement: st.measurements || undefined,
-        tools: st.tools || undefined,
-        materials: st.materials || undefined,
-        warnings: st.warnings || undefined,
-        estimatedCost: st.estimatedCostKaram,
-        estimatedCostUsd: st.estimatedCostUsd,
-        shoppingLinks: st.shoppingLinks,
-        videoUrl: sanitizeHttpUrl(st.youtubeUrl) || undefined,
-        youtubeTitle: st.youtubeTitle || undefined,
-      }));
-
-      const totalCost = Number(
-        builtSteps.reduce((sum, s) => sum + Number(s.estimatedCost || 0), 0).toFixed(2)
-      );
-
-      const firstDirectVideo = builtSteps.find(
-        (s) => s.videoUrl && /youtube\.com\/watch|youtu\.be\//i.test(s.videoUrl)
-      )?.videoUrl;
-
-      const draftPatent = aiPhysGuide.patentInfo;
-      const savedPatentInfo: PatentAnalysis = draftPatent?.isPatented
-        ? {
-            ...draftPatent,
-            royaltySharePct: 20,
-            checkedAt: draftPatent.checkedAt || new Date().toISOString(),
-          }
-        : {
-            isPatented: true,
-            patentStatusLabel: 'Your Non-Exclusive 20% Profit-Share Patent',
-            patentOwnerName: currentUser.displayName,
-            patentOwnerUid: currentUser.uid,
-            patentOwnerUin: currentUser.uin,
-            patentNumberOrRef: `AKRMNA-PAT-${Date.now().toString().slice(-6)}`,
-            patentSummary: `Clear inside Akrmna — registered as ${currentUser.displayName}'s (${currentUser.uin}) non-exclusive 20% profit-share patent upon saving/publishing. Not exclusive: anyone may still build or sell it, paying 20% of net profit to you.`,
-            royaltySharePct: 20,
-            patentSource: 'creator_claimed',
-            checkedAt: new Date().toISOString(),
-          };
-
-      const created: PhysicalEngineeringProduct = {
-        id: `pep-ai-${Date.now()}`,
-        engineerUid: currentUser.uid,
-        engineerUin: currentUser.uin,
-        engineerName: currentUser.displayName,
-        category: resolvedCategory,
-        title: aiPhysGuide.projectName.trim() || 'AI Physical Build Guide',
-        description: aiPhysGuide.summary.trim(),
-        imageUrl: ASSETS.blueprintHardware,
-        media: firstDirectVideo ? { videoUrl: firstDirectVideo } : undefined,
-        editLog: [],
-        serviceLocations: [`${currentUser.city}, ${currentUser.country}`],
-        guidePriceKaram: Math.max(1, Number(aiPhysStorePrices.guidePriceKaram) || 15),
-        hirePriceKaram: Math.max(1, Number(aiPhysStorePrices.hirePriceKaram) || 120),
-        productPriceKaram: Math.max(1, Number(aiPhysStorePrices.productPriceKaram) || 320),
-        projectStructure: {
-          projectName: aiPhysGuide.projectName.trim() || 'AI Physical Build Guide',
-          functions: [
-            {
-              functionName: 'AI-Generated Step-by-Step Build Stages',
-              guides: [
-                {
-                  guideTitle: `Complete ${builtSteps.length}-Stage Build Sequence (BOM + Suppliers + YouTube)`,
-                  totalCost,
-                  steps: builtSteps,
-                },
-              ],
-            },
-          ],
-        },
-        patentInfo: savedPatentInfo,
-        unlockedByUins: [currentUser.uin],
-        unlockedByUids: [currentUser.uid],
-        deliveredToUins: [],
-        createdAt: new Date().toISOString(),
-        isMock: false,
-      };
-
-      setPhysicalProducts((prev) => [created, ...prev]);
-      await syncRecordToFirestore(
-        'physical_product',
-        created.id,
-        created.title,
-        created,
-        false,
-        currentUser.uid
-      );
-      setPhysSubTab('store');
-      showToast(
-        draftPatent?.isPatented
-          ? `Paid 4 K & saved "${created.title}". Patent holder: ${savedPatentInfo.patentOwnerName} (20% profit share).`
-          : `Paid 4 K & saved "${created.title}"! Registered as YOUR patent (${savedPatentInfo.patentNumberOrRef}) — 20% royalty from commercializers.`,
-        'success'
-      );
-    } finally {
-      setAiPhysSaving(false);
     }
   };
 
@@ -1892,24 +1601,7 @@ export const TechnologyEngineeringView: React.FC = () => {
             <>
               <button
                 type="button"
-                onClick={() => {
-                  setPhysSubTab((prev) => (prev === 'aiguide' ? 'store' : 'aiguide'));
-                  setShowNewPhys(false);
-                }}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                  physSubTab === 'aiguide'
-                    ? 'ak-gold-btn'
-                    : 'border border-[#C5A059] hover:bg-[#C5A059]/10'
-                }`}
-              >
-                <Sparkles className="w-4 h-4" /> AI Build Guide
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPhysSubTab('store');
-                  setShowNewPhys((s) => !s);
-                }}
+                onClick={() => setShowNewPhys((s) => !s)}
                 className="px-3.5 py-2 rounded-lg border border-[#C5A059] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer hover:bg-[#C5A059]/10"
               >
                 <Plus className="w-4 h-4" /> {showNewPhys ? 'Close Form' : 'Publish Blueprint'}
@@ -3330,44 +3022,24 @@ export const TechnologyEngineeringView: React.FC = () => {
       {/* ================= PRIMARY TAB 2: PHYSICAL ENGINEERING (STRICT INTRO-ONLY LOCK & ESCROW) ================= */}
       {mainTab === 'physical' && (
         <div className="space-y-5">
-          {/* Physical Engineering Sub-Tabs: Blueprint Store vs AI Physical Engineering Guide */}
+          {/* Physical Engineering Store Toolbar */}
           <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setPhysSubTab('store')}
-                className={`px-3.5 py-2 rounded-lg font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  physSubTab === 'store' ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'
-                }`}
-              >
+              <span className="px-3.5 py-2 rounded-lg ak-gold-btn font-semibold flex items-center gap-1.5 whitespace-nowrap">
                 <Wrench className="w-3.5 h-3.5" /> Blueprints &amp; Escrow Store ({filteredPhys.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPhysSubTab('aiguide');
-                  setShowNewPhys(false);
-                }}
-                className={`px-3.5 py-2 rounded-lg font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  physSubTab === 'aiguide' ? 'ak-gold-btn' : 'border border-[var(--ak-border)]'
-                }`}
+              </span>
+              <select
+                value={physCatFilter}
+                onChange={(e) => setPhysCatFilter(e.target.value)}
+                className="px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)] text-xs"
               >
-                <Sparkles className="w-3.5 h-3.5" /> AI Physical Engineering Guide (4 K Save/Publish)
-              </button>
-              {physSubTab === 'store' && (
-                <select
-                  value={physCatFilter}
-                  onChange={(e) => setPhysCatFilter(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-[var(--ak-border)] bg-[var(--ak-surface)] text-xs"
-                >
-                  <option value="all">All 25+ Physical Engineering Categories</option>
-                  {PHYSICAL_ENGINEERING_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              )}
+                <option value="all">All 25+ Physical Engineering Categories</option>
+                {PHYSICAL_ENGINEERING_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -3398,368 +3070,6 @@ export const TechnologyEngineeringView: React.FC = () => {
               })}
             </div>
           </div>
-
-          {physSubTab === 'aiguide' && (
-            <div className="space-y-5">
-              <form onSubmit={(e) => void handleGenerateAiPhysicalGuide(e)} className="ak-gold-container rounded-2xl p-5 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h2 className="font-bold text-lg flex items-center gap-2">
-                      <Sparkles className="w-5 h-5 text-[#9C7A35]" /> AI Physical Engineering Build Guide
-                    </h2>
-                    <p className="text-xs opacity-85 mt-0.5">
-                      Tell Akrmna AI what physical machine, hardware, structure, or device you want to build. It returns a step-by-step stage guide with per-stage costs, supplier shopping links, and the most related YouTube tutorial video for each step.
-                    </p>
-                  </div>
-                  <span className="px-3 py-1 rounded-lg bg-white/85 text-[#1A1610] border border-[#C5A059] font-mono-num text-xs font-bold inline-flex items-center gap-1.5 shrink-0">
-                    <Coins className="w-3.5 h-3.5 text-[#9C7A35]" /> Save &amp; Publish Fee: 4 Karam
-                  </span>
-                </div>
-
-                <textarea
-                  rows={3}
-                  required
-                  value={aiPhysPrompt}
-                  onChange={(e) => setAiPhysPrompt(e.target.value)}
-                  placeholder="Describe what you want to build (e.g., Solar-powered automated greenhouse drip irrigation controller, 3-axis desktop CNC router for aluminum & wood, or Electric cargo bike conversion)..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white text-[#1A1610] border border-[#C5A059] text-sm"
-                />
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                  <div>
-                    <label className="font-semibold block mb-1">Engineering Category</label>
-                    <select
-                      value={aiPhysCat}
-                      onChange={(e) => setAiPhysCat(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                    >
-                      <option value="Auto">Auto-Detect Category</option>
-                      {PHYSICAL_ENGINEERING_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="font-semibold block mb-1">Builder Skill Level</label>
-                    <select
-                      value={aiPhysSkill}
-                      onChange={(e) => setAiPhysSkill(e.target.value as 'Beginner' | 'Intermediate' | 'Advanced')}
-                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-                    >
-                      <option value="Beginner">Beginner / Hobbyist</option>
-                      <option value="Intermediate">Intermediate Maker</option>
-                      <option value="Advanced">Advanced / Industrial</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="font-semibold block mb-1">Target Budget (Optional Karam)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={aiPhysBudget}
-                      onChange={(e) => setAiPhysBudget(e.target.value)}
-                      placeholder="e.g. 250 K"
-                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] opacity-80">
-                    Generating a draft preview is free; paying <strong>4 Karam</strong> saves and publishes the build guide permanently to Physical Engineering.
-                  </span>
-                  <button
-                    type="submit"
-                    disabled={aiPhysLoading}
-                    className="ak-gold-btn px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    {aiPhysLoading ? 'Generating Build Stages, Costs & Links...' : 'Generate AI Build Guide'}
-                  </button>
-                </div>
-              </form>
-
-              {aiPhysGuide && (
-                <div className="rounded-2xl border-2 border-[#C5A059] bg-[var(--ak-surface)] p-5 space-y-5">
-                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-[var(--ak-border)] pb-4">
-                    <div className="space-y-2 flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="px-2.5 py-0.5 rounded bg-[#C5A059]/20 text-[#9C7A35] font-bold uppercase">
-                          {aiPhysGuide.category}
-                        </span>
-                        <span className="font-mono-num font-semibold opacity-80">
-                          {aiPhysGuide.steps.length} Stages · Total Est. BOM:{' '}
-                          <strong className="text-[#9C7A35]">{aiPhysGuide.totalEstimatedCostKaram} K</strong> (~${aiPhysGuide.totalEstimatedCostUsd} USD)
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        value={aiPhysGuide.projectName}
-                        onChange={(e) =>
-                          setAiPhysGuide((g) => (g ? { ...g, projectName: e.target.value } : g))
-                        }
-                        className="w-full px-3 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-lg font-bold focus:outline-none focus:border-[#C5A059]"
-                      />
-                      <textarea
-                        rows={2}
-                        value={aiPhysGuide.summary}
-                        onChange={(e) =>
-                          setAiPhysGuide((g) => (g ? { ...g, summary: e.target.value } : g))
-                        }
-                        className="w-full px-3 py-1.5 rounded-lg border border-[var(--ak-border)] bg-transparent text-xs opacity-90 focus:outline-none focus:border-[#C5A059]"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Patent Ownership & Mandatory 20% Profit Share Panel */}
-                  {aiPhysGuide.patentInfo && (
-                    <div
-                      className={`rounded-xl p-4 border text-xs space-y-1.5 ${
-                        aiPhysGuide.patentInfo.isPatented
-                          ? 'bg-amber-50 border-amber-400 text-[#1A1610]'
-                          : 'bg-emerald-50 border-emerald-400 text-[#1A1610]'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold text-sm flex items-center gap-1.5">
-                          {aiPhysGuide.patentInfo.isPatented ? (
-                            <ShieldAlert className="w-4 h-4 text-amber-700" />
-                          ) : (
-                            <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                          )}
-                          Patent Status: {aiPhysGuide.patentInfo.patentStatusLabel}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded bg-white border border-[#C5A059] font-mono-num font-bold text-[#9C7A35]">
-                          {aiPhysGuide.patentInfo.royaltySharePct || 20}% Net Profit Royalty
-                        </span>
-                      </div>
-                      <p>
-                        <strong>Patent Owner:</strong> {aiPhysGuide.patentInfo.patentOwnerName}
-                        {aiPhysGuide.patentInfo.patentNumberOrRef ? (
-                          <span className="ml-2 font-mono-num opacity-80">
-                            ({aiPhysGuide.patentInfo.patentNumberOrRef})
-                          </span>
-                        ) : null}
-                      </p>
-                      <p className="opacity-90 leading-relaxed">{aiPhysGuide.patentInfo.patentSummary}</p>
-                      <p className="font-semibold text-[11px] pt-0.5">
-                        {aiPhysGuide.patentInfo.isPatented
-                          ? `Commercialization Rule: 20% of net profit from selling this product goes to ${aiPhysGuide.patentInfo.patentOwnerName}.`
-                          : `Commercialization Rule: Saving & publishing registers this as YOUR patent (${currentUser.displayName} · ${currentUser.uin}) — anyone who commercializes it pays you 20% of their net profit.`}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Step-by-Step Build Stages with Stage Cost, Shopping Links & Related YouTube Video */}
-                  <div className="space-y-4">
-                    {aiPhysGuide.steps.map((st, idx) => {
-                      const directYtEmbed = /youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\//i.test(st.youtubeUrl);
-                      return (
-                        <div
-                          key={st.id}
-                          className="ak-gold-container rounded-2xl p-4 space-y-3 text-xs"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="font-bold text-sm">
-                              Stage {st.stepNumber}: {st.title}
-                            </div>
-                            <div className="flex items-center gap-2 font-mono-num">
-                              <span className="px-2.5 py-1 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-bold">
-                                Stage Cost: {st.estimatedCostKaram} K (~${st.estimatedCostUsd})
-                              </span>
-                            </div>
-                          </div>
-
-                          <p className="text-xs sm:text-sm leading-relaxed opacity-95">{st.instructions}</p>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-white/75 text-[#1A1610] rounded-xl p-3 border border-[#C5A059]/40">
-                            {st.measurements && (
-                              <p>
-                                <strong>Measurements:</strong> {st.measurements}
-                              </p>
-                            )}
-                            {st.tools && (
-                              <p>
-                                <strong>Tools:</strong> {st.tools}
-                              </p>
-                            )}
-                            {st.materials && (
-                              <p>
-                                <strong>Materials &amp; Parts:</strong> {st.materials}
-                              </p>
-                            )}
-                            {st.warnings && (
-                              <p className="text-red-700">
-                                <strong>Safety Warning:</strong> {st.warnings}
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Stage Shopping Links */}
-                          <div className="space-y-1.5">
-                            <span className="font-bold text-[11px] uppercase tracking-wider text-[#6F531B] flex items-center gap-1">
-                              <ShoppingBag className="w-3.5 h-3.5" /> Stage {st.stepNumber} Shopping Links
-                            </span>
-                            <div className="flex flex-wrap gap-2">
-                              {st.shoppingLinks.map((lnk, li) => {
-                                const safe = sanitizeHttpUrl(lnk.url);
-                                if (!safe) return null;
-                                return (
-                                  <a
-                                    key={li}
-                                    href={safe}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] hover:bg-[#FAF5E8] font-semibold"
-                                  >
-                                    <ShoppingCart className="w-3.5 h-3.5 text-[#9C7A35]" />
-                                    <span>{lnk.label}</span>
-                                    <ExternalLink className="w-3 h-3 opacity-70" />
-                                  </a>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* Stage Related YouTube Video */}
-                          <div className="space-y-2 pt-1 border-t border-[#C5A059]/40">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-bold text-[11px] uppercase tracking-wider text-[#6F531B] flex items-center gap-1">
-                                <Video className="w-3.5 h-3.5 text-red-600" /> Most Related YouTube Video
-                              </span>
-                              {sanitizeHttpUrl(st.youtubeUrl) && (
-                                <a
-                                  href={sanitizeHttpUrl(st.youtubeUrl)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700"
-                                >
-                                  <Play className="w-3 h-3" />
-                                  <span className="truncate max-w-[240px]">{st.youtubeTitle || 'Watch on YouTube'}</span>
-                                  <ExternalLink className="w-3 h-3 shrink-0" />
-                                </a>
-                              )}
-                            </div>
-
-                            {directYtEmbed && sanitizeHttpUrl(st.youtubeUrl) && (
-                              <MediaBlock media={{ videoUrl: st.youtubeUrl }} compact />
-                            )}
-
-                            <div className="flex items-center gap-2">
-                              <label className="text-[11px] opacity-80 shrink-0">Edit YouTube URL:</label>
-                              <input
-                                type="url"
-                                value={st.youtubeUrl}
-                                onChange={(e) => {
-                                  const nextUrl = e.target.value;
-                                  setAiPhysGuide((g) =>
-                                    g
-                                      ? {
-                                          ...g,
-                                          steps: g.steps.map((item, sIdx) =>
-                                            sIdx === idx ? { ...item, youtubeUrl: nextUrl } : item
-                                          ),
-                                        }
-                                      : g
-                                  );
-                                }}
-                                className="flex-1 px-2.5 py-1 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]/70 text-xs"
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Store Pricing + Pay 4 Karam to Save & Publish Footer */}
-                  <div className="ak-gold-container-soft rounded-xl p-4 border border-[#C5A059] space-y-3 text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <div>
-                        <label className="font-semibold block mb-1">Buyer Unlock Guide Price (K)</label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={aiPhysStorePrices.guidePriceKaram}
-                          onChange={(e) =>
-                            setAiPhysStorePrices((p) => ({ ...p, guidePriceKaram: Number(e.target.value) }))
-                          }
-                          className="w-full px-3 py-1.5 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                        />
-                      </div>
-                      <div>
-                        <label className="font-semibold block mb-1">Hire Build Assistance Price (K)</label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={aiPhysStorePrices.hirePriceKaram}
-                          onChange={(e) =>
-                            setAiPhysStorePrices((p) => ({ ...p, hirePriceKaram: Number(e.target.value) }))
-                          }
-                          className="w-full px-3 py-1.5 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                        />
-                      </div>
-                      <div>
-                        <label className="font-semibold block mb-1">Finished Product Price (K)</label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={aiPhysStorePrices.productPriceKaram}
-                          onChange={(e) =>
-                            setAiPhysStorePrices((p) => ({ ...p, productPriceKaram: Number(e.target.value) }))
-                          }
-                          className="w-full px-3 py-1.5 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#C5A059]/40">
-                      <div>
-                        <p className="font-bold text-sm">Ready to Save &amp; Publish to Physical Engineering?</p>
-                        <p className="opacity-80">
-                          Saving and publishing this build guide pays <strong>4 Karam</strong> to the Akrmna Platform Treasury and stores all stages, BOM costs, shopping links, and YouTube links on your blueprint.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={aiPhysSaving}
-                        onClick={() => void handleSaveAndPublishAiPhysicalGuide()}
-                        className="ak-gold-btn px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
-                      >
-                        <Coins className="w-4 h-4" />
-                        {aiPhysSaving ? 'Processing 4 Karam & Saving...' : 'Pay 4 Karam & Save + Publish Guide'}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {physSubTab === 'store' && (
-            <div className="space-y-5">
-              <div className="ak-gold-container-soft rounded-2xl p-4 border border-[#C5A059]/60 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="space-y-0.5">
-                  <div className="font-bold text-sm flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-[#9C7A35]" /> Want AI to plan a physical build step by step?
-                  </div>
-                  <p className="opacity-85">
-                    Ask the AI Physical Engineering Guide for stages, costs, shopping links &amp; YouTube videos (4 Karam to save &amp; publish).
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhysSubTab('aiguide');
-                    setShowNewPhys(false);
-                  }}
-                  className="ak-gold-btn px-3.5 py-2 rounded-lg font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5" /> Open AI Physical Guide
-                </button>
-              </div>
 
           {showNewPhys && (
             <form onSubmit={(e) => void handleCreatePhysical(e)} className="ak-gold-container rounded-2xl p-5 space-y-3">
@@ -4320,8 +3630,6 @@ export const TechnologyEngineeringView: React.FC = () => {
                 );
               })}
             </div>
-            </div>
-          )}
         </div>
       )}
 
