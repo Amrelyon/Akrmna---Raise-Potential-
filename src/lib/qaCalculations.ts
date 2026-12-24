@@ -385,6 +385,139 @@ export function remapCategoryFields(
   return next;
 }
 
+export interface InternalPatentCandidate {
+  title: string;
+  description: string;
+  patentOwnerName: string;
+  patentOwnerUid?: string;
+  patentOwnerUin?: string;
+  patentNumberOrRef?: string;
+  patentSummary?: string;
+}
+
+export interface LocalPatentScanResult {
+  checkedAt: string;
+  patentStatus: 'Existing Invention' | 'Potentially Original' | 'Requires Examination';
+  isPatented: boolean;
+  patentStatusLabel: string;
+  patentOwnerName: string;
+  patentOwnerUid?: string;
+  patentOwnerUin?: string;
+  patentNumberOrRef: string;
+  patentSummary: string;
+  originalityAssessment: string;
+  similarInventions: Array<{
+    title: string;
+    referenceNumber: string;
+    ownerOrAssignee: string;
+    sourceName: string;
+    comparisonNote: string;
+  }>;
+  supportingReferences: Array<{ title: string; source: string; url?: string }>;
+  royaltySharePct: number;
+  patentSource: 'creator_claimed' | 'unpatented';
+}
+
+const LOCAL_PATENT_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were',
+  'will', 'your', 'into', 'using', 'based', 'system', 'device', 'unit',
+  'product', 'service', 'method', 'tool', 'model', 'kit', 'pack', 'new',
+  'smart', 'pro', 'high', 'low', 'mini', 'auto', 'powered',
+]);
+
+function tokenizeUnicodePatentText(text: string): Set<string> {
+  const words = (text || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !LOCAL_PATENT_STOP_WORDS.has(w));
+  return new Set(words);
+}
+
+/**
+ * Automated, Unicode-safe internal Akrmna patent scan.
+ * Akrmna patents are NON-EXCLUSIVE profit-share records (20% of net profit) — never exclusive rights.
+ */
+export function runLocalInternalPatentScan(params: {
+  title: string;
+  summary: string;
+  authorName?: string;
+  platformPatents: InternalPatentCandidate[];
+  mode?: 'qa' | 'marketplace';
+}): LocalPatentScanResult {
+  const title = (params.title || '').trim();
+  const summary = (params.summary || title).trim();
+  const qTokens = tokenizeUnicodePatentText(`${title} ${summary}`);
+  const titleTokens = tokenizeUnicodePatentText(title);
+
+  const matches = params.platformPatents
+    .map((p) => {
+      const pTokens = tokenizeUnicodePatentText(`${p.title} ${p.description} ${p.patentSummary || ''}`);
+      const pTitleTokens = tokenizeUnicodePatentText(p.title);
+      let sharedAll = 0;
+      let sharedTitle = 0;
+      for (const tok of qTokens) if (pTokens.has(tok)) sharedAll += 1;
+      for (const tok of titleTokens) if (pTitleTokens.has(tok)) sharedTitle += 1;
+      const denom = Math.max(1, Math.min(qTokens.size || 1, pTokens.size || 1));
+      const titleDenom = Math.max(1, Math.min(titleTokens.size || 1, pTitleTokens.size || 1));
+      const score = (sharedAll / denom) * 0.55 + (sharedTitle / titleDenom) * 0.45;
+      return { patent: p, sharedAll, sharedTitle, score };
+    })
+    .filter((m) => m.sharedTitle >= 2 || (m.sharedAll >= 3 && m.score >= 0.42))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+
+  const matchThreshold = params.mode === 'marketplace' ? 0.52 : 0.58;
+  const top = matches[0];
+  const isPatented = Boolean(top && top.score >= matchThreshold);
+  const patentStatus: LocalPatentScanResult['patentStatus'] = isPatented
+    ? 'Existing Invention'
+    : matches.length > 0
+      ? 'Requires Examination'
+      : 'Potentially Original';
+
+  const scannedCount = params.platformPatents.length;
+  const originalityAssessment = isPatented
+    ? `Matched internal Akrmna record "${top.patent.title}" (${top.patent.patentNumberOrRef || 'AKRMNA-REF'}) owned by ${top.patent.patentOwnerName}. Non-exclusive profit-share only: anyone may still build or sell it, and 20% of net profit goes to the registered patent owner.`
+    : matches.length > 0
+      ? `Found ${matches.length} partially similar internal record(s) across ${scannedCount} scanned inside Akrmna. Patents are non-exclusive 20% profit-share records only; reviewer confirmation is recommended.`
+      : `Automated internal Akrmna scan checked ${scannedCount} record(s). No matching patent found — you may register this as a non-exclusive 20% profit-share record (not exclusive; others can still build or use it).`;
+
+  return {
+    checkedAt: new Date().toISOString(),
+    patentStatus,
+    isPatented,
+    patentStatusLabel: isPatented
+      ? 'Non-Exclusive Profit-Share Match (20% of Net Profit)'
+      : patentStatus === 'Requires Examination'
+        ? 'Requires Review — Non-Exclusive Profit-Share Check'
+        : 'Clear Inside Akrmna — Eligible for Non-Exclusive 20% Profit-Share',
+    patentOwnerName: isPatented
+      ? (top.patent.patentOwnerName || 'Akrmna Patent Owner')
+      : (params.authorName || 'Unpatented Inside Akrmna'),
+    patentOwnerUid: isPatented ? top.patent.patentOwnerUid : undefined,
+    patentOwnerUin: isPatented ? top.patent.patentOwnerUin : undefined,
+    patentNumberOrRef: isPatented ? (top.patent.patentNumberOrRef || 'AKRMNA-PAT-MATCH') : 'AKRMNA-CLEAR',
+    patentSummary: originalityAssessment,
+    originalityAssessment,
+    similarInventions: matches.map((m) => ({
+      title: m.patent.title,
+      referenceNumber: m.patent.patentNumberOrRef || 'AKRMNA-INTERNAL',
+      ownerOrAssignee: m.patent.patentOwnerName || 'Akrmna Creator',
+      sourceName: 'Internal Akrmna Patent Registry',
+      comparisonNote: `Internal similarity (${Math.round(m.score * 100)}% overlap): ${(m.patent.description || '').slice(0, 180)}`,
+    })),
+    supportingReferences: [
+      {
+        title: `Automated Internal Akrmna Registry Scan (${scannedCount} record(s))`,
+        source: 'Internal Akrmna Patent Registry',
+      },
+    ],
+    royaltySharePct: isPatented ? 20 : 0,
+    patentSource: isPatented ? 'creator_claimed' : 'unpatented',
+  };
+}
+
 export function parseNumericMarketValue(raw: string): number | undefined {
   const match = raw.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
   if (!match) return undefined;

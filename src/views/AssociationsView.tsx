@@ -23,6 +23,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
 import { SectionGuideButton } from '../components/SectionGuideButton';
 import { authFetch } from '../lib/firebase';
+import { runLocalInternalPatentScan } from '../lib/qaCalculations';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -438,27 +439,57 @@ export const AssociationsView: React.FC = () => {
             isPatented: true,
           })),
       ];
-      const res = await authFetch('/api/marketplace/patent-check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const fallbackScan = () => {
+        const scan = runLocalInternalPatentScan({
           title: targetTitle,
-          description: targetDescription,
-          category: selected.entityCategory,
-          listingType: 'AssociationProject',
-          sellerUid: selected.leaderUid,
-          sellerName: selected.name,
-          platformPatents,
-        }),
-      });
-      const data = (await res.json()) as { patentInfo?: PatentAnalysis; error?: string };
-      if (!res.ok || !data.patentInfo) {
-        throw new Error(data.error || 'Patent check failed.');
+          summary: targetDescription,
+          authorName: selected.name,
+          platformPatents: platformPatents.map((p) => ({
+            title: p.title,
+            description: p.description,
+            patentOwnerName: p.patentOwnerName,
+            patentOwnerUid: p.patentOwnerUid,
+            patentOwnerUin: p.patentOwnerUin,
+            patentNumberOrRef: p.patentNumberOrRef,
+          })),
+          mode: 'marketplace',
+        });
+        return {
+          isPatented: scan.isPatented,
+          patentStatusLabel: scan.patentStatusLabel,
+          patentOwnerName: scan.patentOwnerName,
+          patentOwnerUid: scan.patentOwnerUid,
+          patentOwnerUin: scan.patentOwnerUin,
+          patentNumberOrRef: scan.patentNumberOrRef,
+          patentSummary: scan.patentSummary,
+          royaltySharePct: scan.royaltySharePct,
+          patentSource: scan.patentSource,
+          checkedAt: scan.checkedAt,
+        } satisfies PatentAnalysis;
+      };
+
+      let resultPatent: PatentAnalysis;
+      try {
+        const res = await authFetch('/api/marketplace/patent-check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: targetTitle,
+            description: targetDescription,
+            category: selected.entityCategory,
+            listingType: 'AssociationProject',
+            sellerUid: selected.leaderUid,
+            sellerName: selected.name,
+            platformPatents,
+          }),
+        });
+        const data = (await res.json()) as { patentInfo?: PatentAnalysis; error?: string };
+        resultPatent = res.ok && data.patentInfo ? data.patentInfo : fallbackScan();
+      } catch {
+        resultPatent = fallbackScan();
       }
-      setDistPatentInfo(data.patentInfo);
-      showToast(`Patent check complete: ${data.patentInfo.patentStatusLabel}`, 'info');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to check patents right now.', 'error');
+      setDistPatentInfo(resultPatent);
+      showToast(`Automated internal check complete: ${resultPatent.patentStatusLabel}`, 'info');
     } finally {
       setDistCheckingPatent(false);
     }
@@ -3147,7 +3178,7 @@ export const AssociationsView: React.FC = () => {
             <div className="rounded-xl p-3 border border-[#C5A059]/60 bg-white/75 text-[#1A1610] space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#9C7A35]" /> Commercialization Patent Check (20% of Net Profit)
+                  <ShieldCheck className="w-4 h-4 text-[#9C7A35]" /> Automated Patent Check — Non-Exclusive 20% Profit-Share (Not Exclusive)
                 </div>
                 <button
                   type="button"
@@ -3174,12 +3205,12 @@ export const AssociationsView: React.FC = () => {
                     } else if (found) {
                       setDistPatentInfo({
                         isPatented: true,
-                        patentStatusLabel: `Creator Patent (${found.engineerName})`,
+                        patentStatusLabel: `Non-Exclusive Profit-Share (${found.engineerName})`,
                         patentOwnerName: found.engineerName,
                         patentOwnerUid: found.engineerUid,
                         patentOwnerUin: found.engineerUin,
                         patentNumberOrRef: found.id,
-                        patentSummary: `Engineering blueprint "${found.title}" commercialized through ${selected.name}.`,
+                        patentSummary: `Engineering blueprint "${found.title}" commercialized through ${selected.name} under a non-exclusive 20% profit-share record (not exclusive).`,
                         royaltySharePct: 20,
                         patentSource: 'creator_claimed',
                         checkedAt: new Date().toISOString(),

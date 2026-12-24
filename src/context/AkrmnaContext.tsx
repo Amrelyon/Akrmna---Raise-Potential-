@@ -34,6 +34,7 @@ import {
   generateUniqueSubjectCode,
   mapCategoryToResearchCertificate,
   parseNumericMarketValue,
+  runLocalInternalPatentScan,
 } from '../lib/qaCalculations';
 import {
   SEED_QA_AUDIT_LOGS,
@@ -8868,6 +8869,85 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? 'Approved'
           : 'Draft';
 
+      // Automatically run internal Akrmna non-exclusive profit-share patent check on save if not already checked
+      let resolvedPatentInfo: QaPatentRecord | undefined = draft.patentInfo ?? existing?.patentInfo;
+      if (!resolvedPatentInfo && name.length >= 2) {
+        const candidates = [
+          ...qaEntries
+            .filter(
+              (e) =>
+                e.patentInfo?.isPatented &&
+                e.id !== existing?.id &&
+                e.sourceNumber.trim().toUpperCase() !== cleanSource
+            )
+            .map((e) => ({
+              title: e.name,
+              description: e.usageSummary,
+              patentOwnerName: e.patentInfo?.patentOwnerName || e.authorName,
+              patentOwnerUid: e.patentInfo?.patentOwnerUid || e.authorUid,
+              patentOwnerUin: e.patentInfo?.patentOwnerUin || e.authorUin,
+              patentNumberOrRef: e.patentInfo?.patentNumberOrRef,
+              patentSummary: e.patentInfo?.patentSummary,
+            })),
+          ...qaInventionsRef.current
+            .filter(
+              (inv) =>
+                !inv.isConfidential &&
+                inv.entrySourceNumber.trim().toUpperCase() !== cleanSource
+            )
+            .map((inv) => ({
+              title: inv.title,
+              description: inv.technicalSummary,
+              patentOwnerName: inv.inventorName,
+              patentOwnerUid: inv.inventorUid,
+              patentOwnerUin: inv.inventorUin,
+              patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+              patentSummary: inv.originalityAssessment,
+            })),
+          ...physicalProducts
+            .filter((p) => p.patentInfo?.isPatented)
+            .map((p) => ({
+              title: p.title,
+              description: p.description,
+              patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
+              patentOwnerUid: p.patentInfo?.patentOwnerUid || p.engineerUid,
+              patentOwnerUin: p.patentInfo?.patentOwnerUin || p.engineerUin,
+              patentNumberOrRef: p.patentInfo?.patentNumberOrRef,
+              patentSummary: p.patentInfo?.patentSummary,
+            })),
+          ...marketplaceListings
+            .filter((l) => l.patentInfo?.isPatented)
+            .map((l) => ({
+              title: l.title,
+              description: l.description,
+              patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
+              patentOwnerUid: l.patentInfo?.patentOwnerUid || l.ownerUid,
+              patentOwnerUin: l.patentInfo?.patentOwnerUin || l.ownerUin,
+              patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
+              patentSummary: l.patentInfo?.patentSummary,
+            })),
+        ].slice(0, 80);
+        const autoScan = runLocalInternalPatentScan({
+          title: name,
+          summary: usageSummary,
+          authorName: existing?.authorName || actor.displayName,
+          platformPatents: candidates,
+          mode: 'qa',
+        });
+        resolvedPatentInfo = {
+          checkedAt: autoScan.checkedAt,
+          isPatented: autoScan.isPatented,
+          patentStatusLabel: autoScan.patentStatusLabel,
+          patentOwnerName: autoScan.patentOwnerName,
+          patentOwnerUid: autoScan.patentOwnerUid,
+          patentOwnerUin: autoScan.patentOwnerUin,
+          patentNumberOrRef: autoScan.patentNumberOrRef,
+          patentSummary: autoScan.patentSummary,
+          royaltySharePct: autoScan.royaltySharePct,
+          patentSource: autoScan.patentSource,
+        };
+      }
+
       const entry: QaResearchEntry = {
         id: existing?.id || `qa-entry-${Date.now()}`,
         sourceNumber: cleanSource,
@@ -8894,7 +8974,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         studentCompletionFeeKaram: feeKaram,
         completionCount: existing?.completionCount ?? 0,
         totalFundedKaram: existing?.totalFundedKaram ?? 0,
-        patentInfo: draft.patentInfo ?? existing?.patentInfo,
+        patentInfo: resolvedPatentInfo,
         authorUid: existing?.authorUid || fb.uid,
         authorUin: existing?.authorUin || actor.uin,
         authorName: existing?.authorName || actor.displayName,
@@ -8959,7 +9039,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return null;
       }
     },
-    [appendQaAuditLog, currentUser, qaEntries, requireAuth, showToast]
+    [appendQaAuditLog, currentUser, marketplaceListings, physicalProducts, qaEntries, requireAuth, showToast]
   );
 
   const deleteQaResearchEntry = useCallback(
@@ -9191,62 +9271,62 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return null;
       }
       const cleanSource = (params.sourceNumber || '').trim().toUpperCase();
-      try {
-        const existingPatents = [
-          ...qaEntries
-            .filter(
-              (e) =>
-                e.patentInfo?.isPatented &&
-                (!cleanSource || e.sourceNumber.trim().toUpperCase() !== cleanSource)
-            )
-            .map((e) => ({
-              title: e.name,
-              description: e.usageSummary,
-              patentOwnerName: e.patentInfo?.patentOwnerName,
-              patentOwnerUid: e.patentInfo?.patentOwnerUid || e.authorUid,
-              patentOwnerUin: e.patentInfo?.patentOwnerUin || e.authorUin,
-              patentNumberOrRef: e.patentInfo?.patentNumberOrRef,
-              patentSummary: e.patentInfo?.patentSummary,
-            })),
-          ...qaInventionsRef.current
-            .filter(
-              (inv) =>
-                !inv.isConfidential &&
-                (!cleanSource || inv.entrySourceNumber.trim().toUpperCase() !== cleanSource)
-            )
-            .map((inv) => ({
-              title: inv.title,
-              description: inv.technicalSummary,
-              patentOwnerName: inv.inventorName,
-              patentOwnerUid: inv.inventorUid,
-              patentOwnerUin: inv.inventorUin,
-              patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
-              patentSummary: inv.originalityAssessment,
-            })),
-          ...physicalProducts
-            .filter((p) => p.patentInfo?.isPatented)
-            .map((p) => ({
-              title: p.title,
-              description: p.description,
-              patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
-              patentOwnerUid: p.patentInfo?.patentOwnerUid || p.engineerUid,
-              patentOwnerUin: p.patentInfo?.patentOwnerUin || p.engineerUin,
-              patentNumberOrRef: p.patentInfo?.patentNumberOrRef,
-              patentSummary: p.patentInfo?.patentSummary,
-            })),
-          ...marketplaceListings
-            .filter((l) => l.patentInfo?.isPatented)
-            .map((l) => ({
-              title: l.title,
-              description: l.description,
-              patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
-              patentOwnerUid: l.patentInfo?.patentOwnerUid || l.ownerUid,
-              patentOwnerUin: l.patentInfo?.patentOwnerUin || l.ownerUin,
-              patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
-              patentSummary: l.patentInfo?.patentSummary,
-            })),
-        ].slice(0, 80);
+      const existingPatents = [
+        ...qaEntries
+          .filter(
+            (e) =>
+              e.patentInfo?.isPatented &&
+              (!cleanSource || e.sourceNumber.trim().toUpperCase() !== cleanSource)
+          )
+          .map((e) => ({
+            title: e.name,
+            description: e.usageSummary,
+            patentOwnerName: e.patentInfo?.patentOwnerName || e.authorName,
+            patentOwnerUid: e.patentInfo?.patentOwnerUid || e.authorUid,
+            patentOwnerUin: e.patentInfo?.patentOwnerUin || e.authorUin,
+            patentNumberOrRef: e.patentInfo?.patentNumberOrRef,
+            patentSummary: e.patentInfo?.patentSummary,
+          })),
+        ...qaInventionsRef.current
+          .filter(
+            (inv) =>
+              !inv.isConfidential &&
+              (!cleanSource || inv.entrySourceNumber.trim().toUpperCase() !== cleanSource)
+          )
+          .map((inv) => ({
+            title: inv.title,
+            description: inv.technicalSummary,
+            patentOwnerName: inv.inventorName,
+            patentOwnerUid: inv.inventorUid,
+            patentOwnerUin: inv.inventorUin,
+            patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+            patentSummary: inv.originalityAssessment,
+          })),
+        ...physicalProducts
+          .filter((p) => p.patentInfo?.isPatented)
+          .map((p) => ({
+            title: p.title,
+            description: p.description,
+            patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
+            patentOwnerUid: p.patentInfo?.patentOwnerUid || p.engineerUid,
+            patentOwnerUin: p.patentInfo?.patentOwnerUin || p.engineerUin,
+            patentNumberOrRef: p.patentInfo?.patentNumberOrRef,
+            patentSummary: p.patentInfo?.patentSummary,
+          })),
+        ...marketplaceListings
+          .filter((l) => l.patentInfo?.isPatented)
+          .map((l) => ({
+            title: l.title,
+            description: l.description,
+            patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
+            patentOwnerUid: l.patentInfo?.patentOwnerUid || l.ownerUid,
+            patentOwnerUin: l.patentInfo?.patentOwnerUin || l.ownerUin,
+            patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
+            patentSummary: l.patentInfo?.patentSummary,
+          })),
+      ].slice(0, 80);
 
+      try {
         const res = await authFetch('/api/qa/patent-check', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -9266,16 +9346,35 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch {
           data = {};
         }
-        if (!res.ok || !data.patentInfo) {
-          showToast(data.error || `Internal Akrmna Patent Check failed (HTTP ${res.status}).`, 'error');
-          return null;
+        if (res.ok && data.patentInfo) {
+          showToast(`Automated patent check complete: ${data.patentInfo.patentStatusLabel}`, 'info');
+          return data.patentInfo;
         }
-        showToast(`Patent check complete: ${data.patentInfo.patentStatusLabel}`, 'info');
-        return data.patentInfo;
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Network error calling internal patent check.', 'error');
-        return null;
+      } catch {
+        // Fall through to deterministic automated in-platform scan
       }
+
+      const localScan = runLocalInternalPatentScan({
+        title: cleanName,
+        summary: (params.summary || cleanName).trim(),
+        authorName: params.authorName || currentUser.displayName,
+        platformPatents: existingPatents,
+        mode: 'qa',
+      });
+      const fallbackRecord: QaPatentRecord = {
+        checkedAt: localScan.checkedAt,
+        isPatented: localScan.isPatented,
+        patentStatusLabel: localScan.patentStatusLabel,
+        patentOwnerName: localScan.patentOwnerName,
+        patentOwnerUid: localScan.patentOwnerUid,
+        patentOwnerUin: localScan.patentOwnerUin,
+        patentNumberOrRef: localScan.patentNumberOrRef,
+        patentSummary: localScan.patentSummary,
+        royaltySharePct: localScan.royaltySharePct,
+        patentSource: localScan.patentSource,
+      };
+      showToast(`Automated internal patent check complete: ${fallbackRecord.patentStatusLabel}`, 'info');
+      return fallbackRecord;
     },
     [currentUser.displayName, marketplaceListings, physicalProducts, qaEntries, requireAuth, showToast]
   );
@@ -9335,14 +9434,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const claimedPatent: QaPatentRecord = {
         checkedAt: nowIso,
         isPatented: true,
-        patentStatusLabel: 'Akrmna Creator Patent (20% Commercial Share)',
+        patentStatusLabel: 'Non-Exclusive 20% Profit-Share Patent (Not Exclusive)',
         patentOwnerName: entry.authorName,
         patentOwnerUid: entry.authorUid,
         patentOwnerUin: entry.authorUin,
         patentNumberOrRef: patRef,
         patentSummary:
-          entry.patentInfo?.patentSummary ||
-          `${entry.name} (${entry.sourceNumber}) registered as creator Akrmna Patent — earns 20% net profit from anyone who uses or commercializes it.`,
+          `${entry.name} (${entry.sourceNumber}) registered as a non-exclusive Akrmna profit-share record — anyone may still build, use, or commercialize it, and 20% of commercial net profit goes to ${entry.authorName} (${entry.authorUin}).`,
         royaltySharePct: 20,
         patentSource: 'creator_claimed',
         claimedByAuthor: true,
@@ -11011,45 +11109,66 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let saipChecked = false;
 
       if (params.runAiSaipCheck !== false) {
+        const platformPatents = [
+          ...qaEntries
+            .filter(
+              (e) =>
+                e.patentInfo?.isPatented &&
+                e.sourceNumber.trim().toUpperCase() !== entry.sourceNumber.trim().toUpperCase()
+            )
+            .map((e) => ({
+              title: e.name,
+              description: e.usageSummary,
+              patentOwnerName: e.patentInfo?.patentOwnerName,
+              patentNumberOrRef: e.patentInfo?.patentNumberOrRef,
+            })),
+          ...qaInventionsRef.current
+            .filter((inv) => !inv.isConfidential)
+            .map((inv) => ({
+              title: inv.title,
+              description: inv.technicalSummary,
+              patentOwnerName: inv.inventorName,
+              patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+            })),
+          ...physicalProducts
+            .filter((p) => p.patentInfo?.isPatented)
+            .map((p) => ({
+              title: p.title,
+              description: p.description,
+              patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
+              patentNumberOrRef: p.patentInfo?.patentNumberOrRef || p.id,
+            })),
+          ...marketplaceListings
+            .filter((l) => l.patentInfo?.isPatented)
+            .map((l) => ({
+              title: l.title,
+              description: l.description,
+              patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
+              patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
+            })),
+        ].slice(0, 80);
+
+        const applyLocalScanFallback = () => {
+          const localScan = runLocalInternalPatentScan({
+            title: params.title.trim(),
+            summary: `${params.technicalSummary.trim()} | Novelty: ${params.noveltyClaims.trim()}`,
+            authorName: actor.displayName,
+            platformPatents: platformPatents.map((p) => ({
+              title: p.title,
+              description: p.description,
+              patentOwnerName: p.patentOwnerName || 'Akrmna Creator',
+              patentNumberOrRef: p.patentNumberOrRef,
+            })),
+            mode: 'qa',
+          });
+          patentStatus = localScan.patentStatus;
+          originalityAssessment = localScan.originalityAssessment;
+          similarInventions = localScan.similarInventions;
+          supportingReferences = localScan.supportingReferences;
+          saipChecked = true;
+        };
+
         try {
-          const platformPatents = [
-            ...qaEntries
-              .filter(
-                (e) =>
-                  e.patentInfo?.isPatented &&
-                  e.sourceNumber.trim().toUpperCase() !== entry.sourceNumber.trim().toUpperCase()
-              )
-              .map((e) => ({
-                title: e.name,
-                description: e.usageSummary,
-                patentOwnerName: e.patentInfo?.patentOwnerName,
-                patentNumberOrRef: e.patentInfo?.patentNumberOrRef,
-              })),
-            ...qaInventionsRef.current
-              .filter((inv) => !inv.isConfidential)
-              .map((inv) => ({
-                title: inv.title,
-                description: inv.technicalSummary,
-                patentOwnerName: inv.inventorName,
-                patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
-              })),
-            ...physicalProducts
-              .filter((p) => p.patentInfo?.isPatented)
-              .map((p) => ({
-                title: p.title,
-                description: p.description,
-                patentOwnerName: p.patentInfo?.patentOwnerName || p.engineerName,
-                patentNumberOrRef: p.patentInfo?.patentNumberOrRef || p.id,
-              })),
-            ...marketplaceListings
-              .filter((l) => l.patentInfo?.isPatented)
-              .map((l) => ({
-                title: l.title,
-                description: l.description,
-                patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
-                patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
-              })),
-          ].slice(0, 80);
           const res = await authFetch('/api/qa/patent-check', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -11103,16 +11222,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               saipUrl = data.patentInfo.saipSearchQueryUrl;
             }
             saipChecked = true;
-          } else {
-            showToast(data.error || `Patent check returned HTTP ${res.status}; saved as Requires Examination.`, 'info');
           }
-        } catch (err) {
-          showToast(
-            err instanceof Error
-              ? `Patent check unavailable (${err.message}); saved as Requires Examination.`
-              : 'Patent check unavailable; saved as Requires Examination.',
-            'info'
-          );
+          if (!saipChecked) {
+            applyLocalScanFallback();
+          }
+        } catch {
+          applyLocalScanFallback();
         }
       }
 

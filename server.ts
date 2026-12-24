@@ -1035,7 +1035,7 @@ Instructions:
   - Check STRICTLY ONLY against the Existing Internal Akrmna Patent Registry list above. NEVER cite or check external registries (no SAIP, WIPO, USPTO, EPO, or Google Patents).
   - Under Akrmna platform rules:
     * If it clearly matches one of the internal Akrmna patents above: set isPatented=true, use that exact patentOwnerName and patentNumberOrRef, set royaltySharePct to 20, and state in patentSummary that the Akrmna patent owner holds a 20% share of project net profit.
-    * If no internal Akrmna patent matches: set isPatented=false, set patentOwnerName to "Your Akrmna Patent (Assigned on Save & Publish)", patentNumberOrRef to "AKRMNA-UNFILED", set royaltySharePct to 20, and state in patentSummary that no internal Akrmna patent conflicts, so saving/publishing registers it as your internal Akrmna patent earning you 20% of net profit from anyone who commercializes it.`;
+    * If no internal Akrmna patent matches: set isPatented=false, set patentOwnerName to "Your Non-Exclusive 20% Profit-Share Record (Assigned on Save & Publish)", patentNumberOrRef to "AKRMNA-UNFILED", set royaltySharePct to 20, and state in patentSummary that no internal Akrmna patent matches and that Akrmna patents are NON-EXCLUSIVE profit-share records only (others can still build or commercialize it, sharing 20% of net profit with the owner).`;
 
     const jsonInteraction = await ai.interactions.create({
       model: 'gemini-4-hydrogen',
@@ -1219,13 +1219,13 @@ Instructions:
       isPatented,
       patentStatusLabel:
         (isPatented
-          ? (rawPatent.patentStatusLabel || 'Internal Akrmna Patent Match — 20% Royalty')
-          : 'Unpatented Inside Akrmna — Eligible as Your Patent'
+          ? (rawPatent.patentStatusLabel || 'Non-Exclusive Profit-Share Match (20% of Net Profit)')
+          : 'Clear — Eligible for Non-Exclusive 20% Profit-Share'
         ).trim().slice(0, 120),
       patentOwnerName:
         (isPatented
           ? (matchedPlatform?.patentOwnerName || rawPatent.patentOwnerName || 'Akrmna Patent Holder')
-          : 'Your Akrmna Patent (Assigned Upon 4 K Save & Publish)'
+          : 'Your Non-Exclusive 20% Profit-Share (Assigned Upon Save & Publish)'
         ).trim().slice(0, 140),
       patentOwnerUid: isPatented ? matchedPlatform?.patentOwnerUid : undefined,
       patentOwnerUin: isPatented ? matchedPlatform?.patentOwnerUin : undefined,
@@ -1375,11 +1375,11 @@ app.post('/api/marketplace/patent-check', requireFirebaseAuth, aiRateLimiter, as
     } | undefined = internalMatches[0]?.patent;
     let isPatented = Boolean(bestMatch && internalMatches[0].score >= 0.52);
     let patentSummary = bestMatch
-      ? `Matched internal Akrmna patent "${bestMatch.title}" owned by ${bestMatch.patentOwnerName}. Mandatory 20% of net profit routes automatically to the Akrmna patent owner.`
-      : `Internal Akrmna Patent Registry checked (${safePlatformPatents.length} internal record(s) scanned). No matching internal Akrmna patent found (0% patent royalty).`;
+      ? `Matched internal Akrmna record "${bestMatch.title}" owned by ${bestMatch.patentOwnerName}. Non-exclusive profit-share only: anyone may build or sell it, and 20% of net profit routes to the patent owner.`
+      : `Automated internal Akrmna scan checked ${safePlatformPatents.length} internal record(s). No matching profit-share patent found (0% profit-share deduction).`;
     let patentStatusLabel = isPatented
-      ? 'Internal Akrmna Patent Match — 20% Net Profit Royalty'
-      : 'Clear Inside Akrmna Patent Registry';
+      ? 'Non-Exclusive Profit-Share Match (20% of Net Profit)'
+      : 'Clear Inside Akrmna — Non-Exclusive Policy';
 
     if (ai && safePlatformPatents.length > 0 && internalMatches.length > 0) {
       try {
@@ -1432,13 +1432,13 @@ Rules:
         if (parsed.isPatented && (aiMatched || internalMatches[0])) {
           isPatented = true;
           bestMatch = aiMatched || internalMatches[0].patent;
-          patentStatusLabel = (parsed.patentStatusLabel || 'Internal Akrmna Patent Match — 20% Net Profit Royalty').slice(0, 120);
+          patentStatusLabel = (parsed.patentStatusLabel || 'Non-Exclusive Profit-Share Match (20% of Net Profit)').slice(0, 120);
           patentSummary = (parsed.patentSummary || patentSummary).slice(0, 600);
         } else if (!parsed.isPatented) {
           isPatented = false;
           bestMatch = undefined;
-          patentStatusLabel = 'Clear Inside Akrmna Patent Registry';
-          patentSummary = (parsed.patentSummary || `Internal Akrmna check complete across ${safePlatformPatents.length} internal record(s). No blocking Akrmna patent overlap found.`).slice(0, 600);
+          patentStatusLabel = 'Clear Inside Akrmna — Non-Exclusive Policy';
+          patentSummary = (parsed.patentSummary || `Automated internal Akrmna scan complete across ${safePlatformPatents.length} internal record(s). No matching non-exclusive profit-share patent found (0% deduction).`).slice(0, 600);
         }
       } catch {
         // Keep deterministic internal match result
@@ -1680,10 +1680,10 @@ app.post('/api/qa/patent-check', requireFirebaseAuth, aiRateLimiter, async (req,
     let bestMatch = internalMatches[0]?.patent;
     let originalityAssessment =
       patentStatus === 'Existing Invention'
-        ? `Matched existing internal Akrmna record "${bestMatch?.title}" (${bestMatch?.patentNumberOrRef || 'AKRMNA-REF'}) owned by ${bestMatch?.patentOwnerName}. Mandatory 20% commercial net profit royalty policy applies internally inside Akrmna.`
+        ? `Matched existing internal Akrmna record "${bestMatch?.title}" (${bestMatch?.patentNumberOrRef || 'AKRMNA-REF'}) owned by ${bestMatch?.patentOwnerName}. Akrmna patents are NON-EXCLUSIVE profit-share records only: anyone may build, use, or sell it, and 20% of commercial net profit goes to the registered patent owner.`
         : patentStatus === 'Requires Examination'
-          ? `Found ${internalMatches.length} partially similar internal Akrmna record(s) across ${safePlatformPatents.length} scanned entries. Independent internal Akrmna Reviewer examination is recommended before registration.`
-          : `Internal Akrmna Patent Registry scanned (${safePlatformPatents.length} internal record(s)). No matching internal Akrmna invention found — preliminary status only, subject to internal Akrmna Reviewer confirmation.`;
+          ? `Found ${internalMatches.length} partially similar internal Akrmna record(s) across ${safePlatformPatents.length} scanned entries. Patents are non-exclusive 20% profit-share records only; independent internal Akrmna Reviewer confirmation is recommended.`
+          : `Automated internal Akrmna scan checked ${safePlatformPatents.length} internal record(s). No matching patent found — you may register this as a non-exclusive 20% profit-share record (not exclusive; others can still build or commercialize it).`;
 
     let similarInventions = internalMatches.map((m) => ({
       title: m.patent.title,
@@ -1772,8 +1772,10 @@ Rules:
         patentStatus,
         isPatented,
         patentStatusLabel: isPatented
-          ? 'Existing Invention — Internal Akrmna Patent Match (20% Royalty)'
-          : `${patentStatus} — Internal Akrmna Registry Check`,
+          ? 'Non-Exclusive Profit-Share Match (20% of Net Profit)'
+          : patentStatus === 'Requires Examination'
+            ? 'Requires Review — Non-Exclusive Profit-Share Check'
+            : 'Clear Inside Akrmna — Eligible for Non-Exclusive 20% Profit-Share',
         patentOwnerName: isPatented
           ? (bestMatch?.patentOwnerName || 'Akrmna Patent Holder')
           : (authorName || 'Submitted Creator (Unpatented Inside Akrmna)'),

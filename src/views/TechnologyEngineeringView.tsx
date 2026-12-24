@@ -35,6 +35,7 @@ import {
 import { useAkrmna } from '../context/AkrmnaContext';
 import { SectionGuideButton } from '../components/SectionGuideButton';
 import { authFetch } from '../lib/firebase';
+import { runLocalInternalPatentScan } from '../lib/qaCalculations';
 import { AI_SECTORS, ASSETS, PHYSICAL_ENGINEERING_CATEGORIES } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, resolveDisplayImageUrl, sanitizeHttpUrl } from '../components/MediaBlock';
@@ -1115,6 +1116,85 @@ export const TechnologyEngineeringView: React.FC = () => {
       unlockedByUins: [currentUser.uin],
       unlockedByUids: [currentUser.uid],
       deliveredToUins: [],
+      patentInfo: (() => {
+        const autoScan = runLocalInternalPatentScan({
+          title: physForm.title.trim(),
+          summary: physForm.description.trim(),
+          authorName: currentUser.displayName,
+          platformPatents: [
+            ...physicalProducts
+              .filter((p) => p.patentInfo?.isPatented)
+              .map((p) => ({
+                title: p.title,
+                description: p.description,
+                patentOwnerName: p.patentInfo!.patentOwnerName,
+                patentOwnerUid: p.patentInfo!.patentOwnerUid,
+                patentOwnerUin: p.patentInfo!.patentOwnerUin,
+                patentNumberOrRef: p.patentInfo!.patentNumberOrRef,
+                patentSummary: p.patentInfo!.patentSummary,
+              })),
+            ...qaEntries
+              .filter((q) => q.patentInfo?.isPatented)
+              .map((q) => ({
+                title: q.name,
+                description: q.usageSummary,
+                patentOwnerName: q.patentInfo!.patentOwnerName || q.authorName,
+                patentOwnerUid: q.patentInfo!.patentOwnerUid || q.authorUid,
+                patentOwnerUin: q.patentInfo!.patentOwnerUin || q.authorUin,
+                patentNumberOrRef: q.patentInfo!.patentNumberOrRef || q.sourceNumber,
+                patentSummary: q.patentInfo!.patentSummary,
+              })),
+            ...qaInventions
+              .filter((inv) => !inv.isConfidential)
+              .map((inv) => ({
+                title: inv.title,
+                description: inv.technicalSummary,
+                patentOwnerName: inv.inventorName,
+                patentOwnerUid: inv.inventorUid,
+                patentOwnerUin: inv.inventorUin,
+                patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+                patentSummary: inv.originalityAssessment,
+              })),
+            ...marketplaceListings
+              .filter((l) => l.patentInfo?.isPatented)
+              .map((l) => ({
+                title: l.title,
+                description: l.description,
+                patentOwnerName: l.patentInfo!.patentOwnerName || l.ownerName,
+                patentOwnerUid: l.patentInfo!.patentOwnerUid || l.ownerUid,
+                patentOwnerUin: l.patentInfo!.patentOwnerUin || l.ownerUin,
+                patentNumberOrRef: l.patentInfo!.patentNumberOrRef || l.id,
+                patentSummary: l.patentInfo!.patentSummary,
+              })),
+          ],
+          mode: 'marketplace',
+        });
+        return autoScan.isPatented
+          ? {
+              isPatented: true,
+              patentStatusLabel: autoScan.patentStatusLabel,
+              patentOwnerName: autoScan.patentOwnerName,
+              patentOwnerUid: autoScan.patentOwnerUid,
+              patentOwnerUin: autoScan.patentOwnerUin,
+              patentNumberOrRef: autoScan.patentNumberOrRef,
+              patentSummary: autoScan.patentSummary,
+              royaltySharePct: 20,
+              patentSource: autoScan.patentSource,
+              checkedAt: autoScan.checkedAt,
+            }
+          : {
+              isPatented: true,
+              patentStatusLabel: 'Non-Exclusive 20% Profit-Share (Not Exclusive)',
+              patentOwnerName: currentUser.displayName,
+              patentOwnerUid: currentUser.uid,
+              patentOwnerUin: currentUser.uin,
+              patentNumberOrRef: `AKRMNA-PAT-${Date.now().toString().slice(-6)}`,
+              patentSummary: `Automated internal Akrmna check found no matching record — registered as ${currentUser.displayName}'s (${currentUser.uin}) non-exclusive 20% profit-share patent. Anyone may still build or sell it, and 20% of commercial net profit goes to the owner.`,
+              royaltySharePct: 20,
+              patentSource: 'creator_claimed',
+              checkedAt: new Date().toISOString(),
+            };
+      })(),
       createdAt: new Date().toISOString(),
       isMock: false,
     };
@@ -1123,7 +1203,7 @@ export const TechnologyEngineeringView: React.FC = () => {
     setShowNewPhys(false);
     setPhysMedia({});
     setPhysForm((f) => ({ ...f, title: '', description: '' }));
-    showToast(`Published engineering blueprint "${created.title}". Non-buyers only see the intro until fulfillment confirmation.`, 'success');
+    showToast(`Published engineering blueprint "${created.title}" with automated internal non-exclusive 20% profit-share patent check.`, 'success');
   };
 
   const handleGenerateAiPhysicalGuide = async (e: React.FormEvent) => {
@@ -1262,34 +1342,58 @@ export const TechnologyEngineeringView: React.FC = () => {
             patentSummary: l.patentInfo!.patentSummary,
           })),
       ];
-      const res = await authFetch('/api/marketplace/patent-check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: prod.title,
-          description: prod.description,
-          category: prod.category,
-          listingType: 'PhysicalEngineeringProduct',
-          sellerName: prod.engineerName,
-          platformPatents: existingPlatformPatents,
-        }),
-      });
-      const data = (await res.json()) as { patentInfo?: PatentAnalysis; error?: string };
-      if (!res.ok || !data.patentInfo) {
-        showToast(data.error || 'Could not verify patent status.', 'error');
-        return;
+      let raw: PatentAnalysis | null = null;
+      try {
+        const res = await authFetch('/api/marketplace/patent-check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: prod.title,
+            description: prod.description,
+            category: prod.category,
+            listingType: 'PhysicalEngineeringProduct',
+            sellerName: prod.engineerName,
+            platformPatents: existingPlatformPatents,
+          }),
+        });
+        const data = (await res.json()) as { patentInfo?: PatentAnalysis; error?: string };
+        if (res.ok && data.patentInfo) {
+          raw = data.patentInfo;
+        }
+      } catch {
+        raw = null;
       }
-      const raw = data.patentInfo;
+      if (!raw) {
+        const localScan = runLocalInternalPatentScan({
+          title: prod.title,
+          summary: prod.description,
+          authorName: prod.engineerName,
+          platformPatents: existingPlatformPatents,
+          mode: 'marketplace',
+        });
+        raw = {
+          isPatented: localScan.isPatented,
+          patentStatusLabel: localScan.patentStatusLabel,
+          patentOwnerName: localScan.patentOwnerName,
+          patentOwnerUid: localScan.patentOwnerUid,
+          patentOwnerUin: localScan.patentOwnerUin,
+          patentNumberOrRef: localScan.patentNumberOrRef,
+          patentSummary: localScan.patentSummary,
+          royaltySharePct: localScan.royaltySharePct,
+          patentSource: localScan.patentSource,
+          checkedAt: localScan.checkedAt,
+        };
+      }
       const finalPatent: PatentAnalysis = raw.isPatented
         ? raw
         : {
             isPatented: true,
-            patentStatusLabel: 'Akrmna Creator Patent (20% Commercial Royalty)',
+            patentStatusLabel: 'Non-Exclusive 20% Profit-Share (Not Exclusive)',
             patentOwnerName: prod.engineerName,
             patentOwnerUid: prod.engineerUid,
             patentOwnerUin: prod.engineerUin,
             patentNumberOrRef: `AKRMNA-PAT-${prod.id.slice(-6).toUpperCase()}`,
-            patentSummary: `Clear inside Internal Akrmna Patent Registry — registered under ${prod.engineerName} (${prod.engineerUin}). Anyone commercializing this product pays 20% of net profit to the Akrmna patent owner.`,
+            patentSummary: `Clear inside Internal Akrmna Patent Registry — registered as a non-exclusive 20% profit-share record under ${prod.engineerName} (${prod.engineerUin}). Not exclusive: anyone may still build or sell it, paying 20% of commercial net profit to the owner.`,
             royaltySharePct: 20,
             patentSource: 'creator_claimed',
             checkedAt: new Date().toISOString(),
@@ -1306,12 +1410,12 @@ export const TechnologyEngineeringView: React.FC = () => {
       );
       showToast(
         raw.isPatented
-          ? `Internal Akrmna patent holder identified: ${finalPatent.patentOwnerName} (20% net profit share).`
-          : `Unpatented inside Akrmna — registered as ${prod.engineerName}'s Akrmna patent (20% commercial net profit share).`,
+          ? `Non-exclusive profit-share owner identified: ${finalPatent.patentOwnerName} (20% of net profit).`
+          : `Clear inside Akrmna — registered as ${prod.engineerName}'s non-exclusive 20% profit-share patent.`,
         'success'
       );
     } catch {
-      showToast('Network error checking patent status.', 'error');
+      showToast('Could not save patent check result.', 'error');
     } finally {
       setCheckingPhysPatentId(null);
     }
@@ -1372,12 +1476,12 @@ export const TechnologyEngineeringView: React.FC = () => {
           }
         : {
             isPatented: true,
-            patentStatusLabel: 'Your Akrmna Patent (20% Commercial Royalty)',
+            patentStatusLabel: 'Your Non-Exclusive 20% Profit-Share Patent',
             patentOwnerName: currentUser.displayName,
             patentOwnerUid: currentUser.uid,
             patentOwnerUin: currentUser.uin,
             patentNumberOrRef: `AKRMNA-PAT-${Date.now().toString().slice(-6)}`,
-            patentSummary: `Unpatented prior art — registered as ${currentUser.displayName}'s (${currentUser.uin}) patent upon saving/publishing. Anyone commercializing this product pays you 20% of their net profit.`,
+            patentSummary: `Clear inside Akrmna — registered as ${currentUser.displayName}'s (${currentUser.uin}) non-exclusive 20% profit-share patent upon saving/publishing. Not exclusive: anyone may still build or sell it, paying 20% of net profit to you.`,
             royaltySharePct: 20,
             patentSource: 'creator_claimed',
             checkedAt: new Date().toISOString(),
@@ -3905,7 +4009,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                       ) : (
                         <div className="rounded-xl border border-dashed border-[#C5A059]/60 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="opacity-80">
-                            Patent status not checked yet — run AI Patent Check to verify owner or claim your 20% creator patent.
+                            Not checked yet — run automated internal check to identify any non-exclusive 20% profit-share owner or register yours (not exclusive).
                           </span>
                           <button
                             type="button"

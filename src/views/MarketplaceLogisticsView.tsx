@@ -21,6 +21,7 @@ import {
 import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
 import { SectionGuideButton } from '../components/SectionGuideButton';
 import { authFetch } from '../lib/firebase';
+import { runLocalInternalPatentScan } from '../lib/qaCalculations';
 import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
@@ -204,14 +205,53 @@ export const MarketplaceLogisticsView: React.FC = () => {
     category: string;
     listingType: string;
     sellerName: string;
-  }): Promise<PatentAnalysis | null> => {
+    excludeId?: string;
+  }): Promise<PatentAnalysis> => {
+    const platformPatents = getPlatformPatentsSnapshot()
+      .filter((p) => !params.excludeId || p.patentNumberOrRef !== params.excludeId)
+      .slice(0, 80);
+
+    const buildFallback = (): PatentAnalysis => {
+      const scan = runLocalInternalPatentScan({
+        title: params.title,
+        summary: params.description,
+        authorName: params.sellerName,
+        platformPatents: platformPatents.map((p) => ({
+          title: p.title,
+          description: p.description,
+          patentOwnerName: p.patentOwnerName,
+          patentOwnerUid: p.patentOwnerUid,
+          patentOwnerUin: p.patentOwnerUin,
+          patentNumberOrRef: p.patentNumberOrRef,
+          patentSummary: p.patentSummary,
+        })),
+        mode: 'marketplace',
+      });
+      return {
+        isPatented: scan.isPatented,
+        patentStatusLabel: scan.patentStatusLabel,
+        patentOwnerName: scan.patentOwnerName,
+        patentOwnerUid: scan.patentOwnerUid,
+        patentOwnerUin: scan.patentOwnerUin,
+        patentNumberOrRef: scan.patentNumberOrRef,
+        patentSummary: scan.patentSummary,
+        royaltySharePct: scan.royaltySharePct,
+        patentSource: scan.patentSource,
+        checkedAt: scan.checkedAt,
+      };
+    };
+
     try {
       const res = await authFetch('/api/marketplace/patent-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...params,
-          platformPatents: getPlatformPatentsSnapshot().slice(0, 80),
+          title: params.title,
+          description: params.description,
+          category: params.category,
+          listingType: params.listingType,
+          sellerName: params.sellerName,
+          platformPatents,
         }),
       });
       const rawText = await res.text();
@@ -222,13 +262,11 @@ export const MarketplaceLogisticsView: React.FC = () => {
         data = {};
       }
       if (!res.ok || !data.patentInfo) {
-        showToast(data.error || `Patent check failed (HTTP ${res.status}).`, 'error');
-        return null;
+        return buildFallback();
       }
       return data.patentInfo;
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Network error calling patent check.', 'error');
-      return null;
+    } catch {
+      return buildFallback();
     }
   };
 
@@ -242,11 +280,8 @@ export const MarketplaceLogisticsView: React.FC = () => {
         category: item.category,
         listingType: item.listingType,
         sellerName: item.ownerName,
+        excludeId: item.id,
       });
-      if (!checked) {
-        showToast('Could not complete patent check right now.', 'error');
-        return;
-      }
       const updated: MarketplaceListing = { ...item, patentInfo: checked };
       setMarketplaceListings((prev) => prev.map((m) => (m.id === item.id ? updated : m)));
       setBuyingListing((curr) => (curr && curr.id === item.id ? updated : curr));
@@ -863,10 +898,10 @@ export const MarketplaceLogisticsView: React.FC = () => {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <span className="font-bold flex items-center gap-1.5">
-                          <ShieldCheck className="w-4 h-4 text-[#9C7A35]" /> Mandatory Market Patent Check (20% Net Profit Royalty)
+                          <ShieldCheck className="w-4 h-4 text-[#9C7A35]" /> Automated Internal Patent Check — Non-Exclusive 20% Profit-Share
                         </span>
                         <p className="opacity-75 mt-0.5">
-                          Every product or service is checked strictly inside the Internal Akrmna Patent Registry. Est. Net Profit:{' '}
+                          Runs automatically inside Akrmna on publish. <strong>Not exclusive — profit-share only:</strong> anyone may still sell or build it, and 20% of net profit routes to the registered owner. Est. Net Profit:{' '}
                           <strong className="font-mono-num">
                             {Math.max(0, Number(newForm.priceKaram || 0) - Number(newForm.unitCostKaram || 0)).toFixed(2)} K
                           </strong>
@@ -1225,12 +1260,12 @@ export const MarketplaceLogisticsView: React.FC = () => {
                             </div>
                             <p className="opacity-85">
                               <strong>Owner:</strong> {item.patentInfo.patentOwnerName}
-                              {item.patentInfo.isPatented ? ' · 20% of net profit routes to patent owner' : ''}
+                              {item.patentInfo.isPatented ? ' · 20% of net profit routes to patent owner (non-exclusive)' : ' · Not exclusive — profit-share only'}
                             </p>
                           </>
                         ) : (
                           <div className="flex items-center justify-between gap-2">
-                            <span className="opacity-80">Patent check pending (20% net profit rule applies if patented).</span>
+                            <span className="opacity-80">Non-exclusive profit-share check pending (20% of net profit applies if registered).</span>
                             <button
                               type="button"
                               disabled={checkingListingId === item.id}
@@ -1925,7 +1960,7 @@ export const MarketplaceLogisticsView: React.FC = () => {
                 <div className="bg-white/85 p-3 rounded-xl border border-[#C5A059] space-y-1.5 text-[#1A1610] text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold uppercase tracking-wider text-[11px] text-[#9C7A35] flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5" /> Market Patent &amp; 20% Net Profit Check
+                      <ShieldCheck className="w-3.5 h-3.5" /> Internal Patent &amp; Non-Exclusive 20% Profit-Share
                     </span>
                     <button
                       type="button"
@@ -1945,11 +1980,11 @@ export const MarketplaceLogisticsView: React.FC = () => {
                       <p className="font-mono-num">
                         Est. Net Profit: <strong>{estNetProfit} K</strong> (Price {unitPrice} K − Cost {costBasis} K)
                         {royaltyAmount > 0 ? (
-                          <> · <strong>20% Patent Royalty: {royaltyAmount} K → {pInfo.patentOwnerName}</strong></>
+                          <> · <strong>20% Non-Exclusive Profit-Share: {royaltyAmount} K → {pInfo.patentOwnerName}</strong></>
                         ) : pInfo.isPatented && sellerOwns ? (
-                          <> · Seller is Patent Owner (retains 20% share)</>
+                          <> · Seller is Patent Owner (retains 20% profit-share)</>
                         ) : (
-                          <> · 0 K Patent Royalty</>
+                          <> · 0 K Profit-Share</>
                         )}
                       </p>
                     </>

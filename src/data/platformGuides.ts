@@ -439,11 +439,11 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         ],
       },
       {
-        heading: '02. Patent Checking & 20% Commercial Royalty Share',
-        summary: 'Protect inventors automatically whenever products or guides are commercialized.',
+        heading: '02. Non-Exclusive Profit-Share Patent Check (20% of Net Profit)',
+        summary: 'Automated internal profit-share attribution — never exclusive rights or blocking ownership.',
         steps: [
-          'If your product matches an existing registered patent, Akrmna displays the patent owner and routes 20% of commercial net profit to them.',
-          'If your build is novel and unpatented, publishing establishes your claim so anyone commercializing it shares 20% of their profit with you.',
+          'Patents inside Akrmna are strictly NON-EXCLUSIVE profit-share records: anyone may still build, use, or commercialize the idea.',
+          'The platform automatically checks internal Akrmna records on save/publish. If it matches an existing registered patent, 20% of commercial net profit goes to that owner; otherwise publishing registers your non-exclusive 20% profit-share claim.',
         ],
       },
       {
@@ -790,8 +790,8 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         detail: 'Administrators configure per-examination Karam reward amounts, partial completion %, and withdrawal % upfront. Rewards depend strictly on fulfilled participation—never on Positive results or favorable testimony—with Healthcare ethical review and isolated PII contact handling.',
       },
       {
-        label: '7-Criterion Student Rewards, Internal Akrmna Patents, 20% Royalties & Certificates',
-        detail: 'Student research contributions are scored across 7 quality criteria separately from Test Subject rewards. Internal Akrmna patent checks compare strictly inside Akrmna (QA entries, non-confidential inventions, Physical Engineering, and Marketplace listings), commercial licenses split 20% royalties in Karam, and verifiable certificates authenticate mastery.',
+        label: '7-Criterion Student Rewards, Non-Exclusive 20% Profit-Share Patents & Certificates',
+        detail: 'Student research contributions are scored across 7 quality criteria separately from Test Subject rewards. Patents inside Akrmna are strictly NON-EXCLUSIVE 20% profit-share records (anyone may still build or sell them; only 20% of commercial net profit goes to the owner), checked automatically inside the platform across QA entries, non-confidential inventions, Physical Engineering, and Marketplace listings.',
       },
     ],
     chapters: [
@@ -823,11 +823,11 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         ],
       },
       {
-        heading: '04. Internal Akrmna Patent Checking, 20% Licensing & Student Certifications',
-        summary: 'Screen originality strictly inside Akrmna’s internal records, protect confidential disclosures, commercialize under 20% royalties, and verify certificates.',
+        heading: '04. Automated Non-Exclusive Profit-Share Patent Check (20%), Licensing & Certificates',
+        summary: 'Automated internal screening for non-exclusive 20% profit-share (never exclusive or blocking), confidential pre-publication protection, and verifiable certificates.',
         steps: [
-          'Open an entry’s "Inventions, Akrmna Patents & 20%" tab, allocate co-inventor ownership totaling 100%, toggle Confidential Pre-Publication if pre-filing, and run an Internal Akrmna Patent Check.',
-          'Wait for independent Reviewer verification before authorizing commercial license agreements; each revenue report automatically distributes Eligible Revenue × 20% across co-inventors in Karam and USD.',
+          'Saving any QA entry or invention automatically runs the internal Akrmna patent check across platform records — no external registries are queried.',
+          'Registered Akrmna patents are non-exclusive: others can still build, use, or commercialize the work, sharing 20% of net profit with the registered co-inventors in Karam and USD.',
           'Inspect earned diplomas in the Certificates sub-tab or your Profile Research Dashboard, share your AKR-CERT-... verification link, and follow all 9 stages from Learn to Earn.',
         ],
       },

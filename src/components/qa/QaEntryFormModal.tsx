@@ -178,12 +178,12 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
     setPatentInfo({
       checkedAt: new Date().toISOString(),
       isPatented: true,
-      patentStatusLabel: 'Akrmna Creator Patent (20% Commercial Share)',
+      patentStatusLabel: 'Non-Exclusive 20% Profit-Share Patent (Not Exclusive)',
       patentOwnerName: currentUser.displayName,
       patentOwnerUid: currentUser.uid,
       patentOwnerUin: currentUser.uin,
       patentNumberOrRef: patRef,
-      patentSummary: `Creator-registered Akrmna Patent on ${sourceNumber.trim().toUpperCase()}: entitles ${currentUser.displayName} (${currentUser.uin}) to 20% share of net profits from anyone using or commercializing this method.`,
+      patentSummary: `Non-exclusive Akrmna profit-share record on ${sourceNumber.trim().toUpperCase()}: anyone may still build, use, or commercialize this method, sharing 20% of net profit with ${currentUser.displayName} (${currentUser.uin}).`,
       royaltySharePct: 20,
       patentSource: 'creator_claimed',
       claimedByAuthor: true,
@@ -398,10 +398,10 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
               <div>
                 <div className="font-semibold flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-[#B89246]" />
-                  <span>AI Patent Check &amp; 20% Creator Commercial Royalty</span>
+                  <span>Automated Internal Patent Check — Non-Exclusive 20% Profit-Share</span>
                 </div>
                 <p className="text-[11px] ak-text-muted">
-                  Checks active patents. If already patented, owner receives 20% profit share; if unpatented, register as your 20% Akrmna Patent.
+                  <strong>Not exclusive:</strong> anyone may still build, use, or sell this work. It is a profit-share record only — 20% of commercial net profit goes to the registered owner. Checked automatically inside Akrmna on save.
                 </p>
               </div>
               <button
@@ -411,7 +411,7 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
                 className="px-3 py-1.5 rounded-lg ak-gold-container font-semibold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 {checkingPatent ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                <span>{checkingPatent ? 'Scanning Patents...' : 'Run AI Patent Check'}</span>
+                <span>{checkingPatent ? 'Scanning Internally...' : 'Preview Automated Check'}</span>
               </button>
             </div>
 
@@ -438,7 +438,7 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
                       onClick={handleClaimUnpatentedAsCreatorPatent}
                       className="px-2.5 py-1 rounded-md border border-[#C5A059] text-[#B89246] hover:bg-[#C5A059]/15 font-semibold cursor-pointer"
                     >
-                      Register Unpatented Discovery as My 20% Patent
+                      Register as Non-Exclusive 20% Profit-Share
                     </button>
                   )}
                 </div>

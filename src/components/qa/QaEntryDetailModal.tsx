@@ -703,12 +703,12 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 text-[#B89246]" />
-                      <span>Patent Status &amp; 20% Royalty</span>
+                      <span>Patent Status · Non-Exclusive 20% Profit-Share</span>
                     </span>
                     <div className="flex items-center gap-2">
                       {shownPatent && (
                         <span className="font-mono-num text-[11px] font-bold text-[#B89246]">
-                          {shownPatent.patentNumberOrRef || 'Checked'} · {shownPatent.isPatented ? '20% Royalty' : 'Unpatented'}
+                          {shownPatent.patentNumberOrRef || 'Checked'} · {shownPatent.isPatented ? '20% Profit-Share' : '0% Share'}
                         </span>
                       )}
                       <button
@@ -717,7 +717,7 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
                         onClick={handlePatentRecheck}
                         className="text-[11px] font-semibold text-[#B89246] hover:underline cursor-pointer disabled:opacity-60"
                       >
-                        {patentChecking ? 'Checking...' : shownPatent ? 'Re-check Patent' : 'Check Patent Now'}
+                        {patentChecking ? 'Checking...' : shownPatent ? 'Re-check Internally' : 'Check Now'}
                       </button>
                     </div>
                   </div>
@@ -726,21 +726,21 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
                       <div className="text-[11px] font-semibold">{shownPatent.patentStatusLabel}</div>
                       <p className="text-[11px] ak-text-muted">{shownPatent.patentSummary}</p>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <span>Owner: <strong>{shownPatent.patentOwnerName}</strong></span>
+                        <span>Owner: <strong>{shownPatent.patentOwnerName}</strong> · <em>Not exclusive (profit-share only)</em></span>
                         {!shownPatent.isPatented && isOwner && (
                           <button
                             type="button"
                             onClick={() => claimQaEntryPatent(entry.id)}
                             className="px-2.5 py-1 rounded-md ak-gold-container font-semibold cursor-pointer"
                           >
-                            Register as My 20% Akrmna Patent
+                            Register Non-Exclusive 20% Profit-Share
                           </button>
                         )}
                       </div>
                     </>
                   ) : (
                     <p className="text-[11px] ak-text-muted">
-                      Unchecked: Run Internal Akrmna Patent Check to compare against internal Akrmna records or claim it as your 20% Akrmna patent.
+                      Not exclusive — profit-share only (20% of commercial net profit). Checks run automatically inside Akrmna on save; click &quot;Check Now&quot; to run immediately.
                     </p>
                   )}
                 </>
@@ -2291,10 +2291,10 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
             <ShieldCheck className="w-4 h-4 text-[#B89246] shrink-0 mt-0.5" />
             <div className="space-y-1">
               <div className="font-bold">
-                Internal Akrmna Patent Checking &amp; 20% Contractual Innovation Policy
+                Non-Exclusive 20% Profit-Share Patent Policy (Automated Inside Akrmna)
               </div>
               <p className="text-[11px] ak-text-muted">
-                All patent checks run strictly internally inside Akrmna against registered QA entries, inventions, physical engineering products, and marketplace listings. No external patent registries are queried or linked.
+                <strong>Patents here are NOT exclusive — they are profit-share records only.</strong> Anyone may still build, use, or commercialize a listed idea; when commercial profit is made, 20% of net profit goes to the registered patent owner(s). All checks run automatically inside Akrmna across QA entries, non-confidential inventions, Physical Engineering, and Marketplace listings (no external registries queried).
               </p>
             </div>
           </div>

@@ -36,7 +36,7 @@ export const SEED_QA_ENTRIES: QaResearchEntry[] = [
     patentInfo: {
       checkedAt: '2026-04-02T10:15:00Z',
       isPatented: true,
-      patentStatusLabel: 'Akrmna Creator Patent (20% Commercial Share)',
+      patentStatusLabel: 'Non-Exclusive 20% Profit-Share Patent (Not Exclusive)',
       patentOwnerName: 'Eng. Karim El-Masry',
       patentOwnerUin: 'UIN-2',
       patentNumberOrRef: 'AKRMNA-PAT-MAT-001',
@@ -145,7 +145,7 @@ export const SEED_QA_ENTRIES: QaResearchEntry[] = [
     patentInfo: {
       checkedAt: '2026-04-06T09:00:00Z',
       isPatented: true,
-      patentStatusLabel: 'Akrmna Creator Patent (20% Commercial Share)',
+      patentStatusLabel: 'Non-Exclusive 20% Profit-Share Patent (Not Exclusive)',
       patentOwnerName: 'Dr. Layla Mansour',
       patentOwnerUin: 'UIN-3',
       patentNumberOrRef: 'AKRMNA-PAT-PRG-001',
