@@ -1263,30 +1263,66 @@ export const TechnologyEngineeringView: React.FC = () => {
           })),
       ];
 
-      const res = await authFetch('/api/engineering/ai-build-guide', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          buildGoal: aiPhysPrompt.trim(),
-          category: aiPhysCat === 'Auto' ? '' : aiPhysCat,
-          skillLevel: aiPhysSkill,
-          budgetKaram: Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : undefined,
-          preferredRegion: `${currentUser.city || ''} ${currentUser.country || ''}`.trim(),
-          existingPlatformPatents,
-        }),
-      });
-      const data = (await res.json()) as { guide?: AiPhysicalBuildGuide; error?: string };
+      const cappedPatents = existingPlatformPatents.slice(0, 30).map((p) => ({
+        title: (p.title || '').slice(0, 140),
+        description: (p.description || '').slice(0, 260),
+        patentOwnerName: (p.patentOwnerName || '').slice(0, 120),
+        patentOwnerUid: p.patentOwnerUid,
+        patentOwnerUin: p.patentOwnerUin,
+        patentNumberOrRef: p.patentNumberOrRef ? p.patentNumberOrRef.slice(0, 80) : undefined,
+        patentSummary: p.patentSummary ? p.patentSummary.slice(0, 260) : undefined,
+      }));
+
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 90_000);
+      let res: Response;
+      try {
+        res = await authFetch('/api/engineering/ai-build-guide', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            buildGoal: aiPhysPrompt.trim(),
+            category: aiPhysCat === 'Auto' ? '' : aiPhysCat,
+            skillLevel: aiPhysSkill,
+            budgetKaram: Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : undefined,
+            preferredRegion: `${currentUser.city || ''} ${currentUser.country || ''}`.trim(),
+            existingPlatformPatents: cappedPatents,
+          }),
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+
+      const rawText = await res.text();
+      let data: { guide?: AiPhysicalBuildGuide; error?: string } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as { guide?: AiPhysicalBuildGuide; error?: string }) : {};
+      } catch {
+        data = {};
+      }
       if (!res.ok || !data.guide) {
-        showToast(data.error || 'Could not generate AI Physical Engineering build guide.', 'error');
+        const fallbackMsg =
+          res.status === 504 || res.status === 502
+            ? `Build guide request timed out (HTTP ${res.status}). Please try again.`
+            : res.status === 413
+              ? 'Request payload too large (HTTP 413). Please try a shorter description.'
+              : `Could not generate AI Physical Engineering build guide (HTTP ${res.status}).`;
+        showToast(data.error || fallbackMsg, 'error');
         return;
       }
       setAiPhysGuide(data.guide);
       showToast(
-        `Generated ${data.guide.steps.length}-stage build guide (~${data.guide.totalEstimatedCostKaram} K est. BOM) with Patent Analysis.`,
+        `Generated ${data.guide.steps.length}-stage build guide (~${data.guide.totalEstimatedCostKaram} K est. BOM) with non-exclusive 20% profit-share analysis.`,
         'success'
       );
-    } catch {
-      showToast('Network error contacting /api/engineering/ai-build-guide.', 'error');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        showToast('AI build guide request timed out after 90 seconds. Please try again.', 'error');
+      } else {
+        const detail = err instanceof Error && err.message ? err.message : 'Connection failed';
+        showToast(`Could not reach /api/engineering/ai-build-guide: ${detail}`, 'error');
+      }
     } finally {
       setAiPhysLoading(false);
     }

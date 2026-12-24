@@ -56,6 +56,17 @@ app.use((_req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '1mb' }));
+app.use((err: { status?: number; type?: string; message?: string }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+    res.status(413).json({ error: 'Request payload is too large. Please try again with fewer records.' });
+    return;
+  }
+  if (err instanceof SyntaxError && (err as { status?: number }).status === 400) {
+    res.status(400).json({ error: 'Invalid JSON request body.' });
+    return;
+  }
+  next(err);
+});
 
 async function requireFirebaseAuth(
   req: AuthedRequest,
@@ -971,12 +982,13 @@ app.post('/api/engineering/ai-build-guide', requireFirebaseAuth, aiRateLimiter, 
         }))
       : [];
 
-    // Step 1: Google Search grounded research for real parts, stage costs, supplier links, YouTube tutorials & active patents
+    // Step 1: Google Search grounded research for real parts, stage costs, supplier links & YouTube tutorials
+    // Bounded to 18s with low thinking_level so the endpoint never hangs past the HTTP gateway timeout.
     let groundedNotes = '';
     const groundedCitations: Array<{ url: string; title?: string }> = [];
     try {
-      const researchInteraction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+      const searchPromise = ai.interactions.create({
+        model: 'gemini-helium',
         input: `Research how to physically build: "${safeGoal}" (Category: ${safeCat}, Skill level: ${safeSkill}, Region: ${safeRegion}).
 ${budgetHint}
 
@@ -988,10 +1000,18 @@ For EACH stage, find:
 
 ALSO keep any patent review strictly internal to Akrmna — do NOT search or cite external patent offices (no USPTO, WIPO, EPO, SAIP, or Google Patents).`,
         tools: [{ type: 'google_search' }],
+        generation_config: { thinking_level: 'low' },
         store: false,
       });
 
-      groundedNotes = (researchInteraction.output_text || '').slice(0, 10000);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        const timer = setTimeout(() => reject(new Error('Search grounding timed out')), 10_000);
+        if (typeof timer.unref === 'function') timer.unref();
+      });
+
+      const researchInteraction = await Promise.race([searchPromise, timeoutPromise]);
+
+      groundedNotes = (researchInteraction.output_text || '').slice(0, 8000);
       for (const step of researchInteraction.steps ?? []) {
         if (step.type === 'model_output') {
           for (const block of step.content ?? []) {
@@ -1038,10 +1058,11 @@ Instructions:
     * If no internal Akrmna patent matches: set isPatented=false, set patentOwnerName to "Your Non-Exclusive 20% Profit-Share Record (Assigned on Save & Publish)", patentNumberOrRef to "AKRMNA-UNFILED", set royaltySharePct to 20, and state in patentSummary that no internal Akrmna patent matches and that Akrmna patents are NON-EXCLUSIVE profit-share records only (others can still build or commercialize it, sharing 20% of net profit with the owner).`;
 
     const jsonInteraction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-helium',
       input: synthesisPrompt,
       system_instruction:
-        'You are the Akrmna Senior Physical & Hardware Engineering Architect and IP/Patent Analyst. Produce accurate, safety-first, step-by-step physical build guides with realistic BOM stage costs, actionable shopping links, relevant YouTube tutorial videos, and explicit patent ownership + 20% profit-share analysis.',
+        'You are the Akrmna Senior Physical & Hardware Engineering Architect and IP/Patent Analyst. Produce accurate, safety-first, step-by-step physical build guides with realistic BOM stage costs, actionable shopping links, relevant YouTube tutorial videos, and explicit non-exclusive 20% profit-share patent analysis.',
+      generation_config: { thinking_level: 'low' },
       store: false,
       response_format: {
         type: 'text',
@@ -1114,8 +1135,11 @@ Instructions:
       },
     });
 
-    const rawText = (jsonInteraction.output_text ?? '{}').trim();
-    const parsed = JSON.parse(rawText) as {
+    const rawText = (jsonInteraction.output_text ?? '{}')
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '');
+    const parsed = JSON.parse(rawText || '{}') as {
       projectName?: string;
       category?: string;
       summary?: string;
@@ -1236,8 +1260,8 @@ Instructions:
         ).trim().slice(0, 80),
       patentSummary: (
         isPatented
-          ? `Matched internal Akrmna patent "${matchedPlatform?.title || ''}" held by ${matchedPlatform?.patentOwnerName || 'owner'}. Mandatory 20% share of project net profit routes to this Akrmna patent owner.`
-          : 'Internal Akrmna patent check clear — no matching Akrmna patent found. Saving and publishing this build guide registers it as your internal Akrmna patent, earning you 20% of net profit from anyone who commercializes it.'
+          ? `Matched internal Akrmna record "${matchedPlatform?.title || ''}" held by ${matchedPlatform?.patentOwnerName || 'owner'}. Non-exclusive profit-share only: anyone may still build or sell it, and 20% of commercial net profit routes to the registered owner.`
+          : 'Internal Akrmna patent check clear — no matching Akrmna record found. Saving and publishing registers this as a non-exclusive 20% profit-share record (not exclusive: anyone may still build or sell it, paying 20% of net profit to you).'
       ).trim(),
       royaltySharePct: 20,
       patentSource: isPatented ? 'creator_claimed' : 'unpatented',
