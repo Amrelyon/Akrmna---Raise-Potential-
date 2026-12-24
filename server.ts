@@ -1274,9 +1274,9 @@ const STOP_WORDS_PATENT = new Set([
 function tokenizeForPatentMatch(text: string): Set<string> {
   const words = text
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !STOP_WORDS_PATENT.has(w));
+    .filter((w) => w.length >= 2 && !STOP_WORDS_PATENT.has(w));
   return new Set(words);
 }
 
@@ -1427,11 +1427,11 @@ Rules:
         const aiMatched = safePlatformPatents.find(
           (p) =>
             (parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()) ||
-            (parsed.patentOwnerName && p.patentOwnerName && parsed.patentOwnerName.toLowerCase() === p.patentOwnerName.toLowerCase())
+            (parsed.patentStatusLabel && p.title && p.title.toLowerCase() === safeTitle.toLowerCase())
         );
-        if (parsed.isPatented && aiMatched) {
+        if (parsed.isPatented && (aiMatched || internalMatches[0])) {
           isPatented = true;
-          bestMatch = aiMatched;
+          bestMatch = aiMatched || internalMatches[0].patent;
           patentStatusLabel = (parsed.patentStatusLabel || 'Internal Akrmna Patent Match — 20% Net Profit Royalty').slice(0, 120);
           patentSummary = (parsed.patentSummary || patentSummary).slice(0, 600);
         } else if (!parsed.isPatented) {
@@ -1458,7 +1458,7 @@ Rules:
           ? (bestMatch?.patentNumberOrRef || 'AKRMNA-PAT-MATCH')
           : 'AKRMNA-CLEAR',
         patentSummary,
-        royaltySharePct: 20,
+        royaltySharePct: isPatented ? 20 : 0,
         patentSource: isPatented ? 'creator_claimed' : 'unpatented',
         checkedAt: new Date().toISOString(),
       },
@@ -1639,8 +1639,8 @@ app.post('/api/qa/patent-check', requireFirebaseAuth, aiRateLimiter, async (req,
       }>;
     };
 
-    if (typeof name !== 'string' || name.trim().length < 3) {
-      res.status(400).json({ error: 'Provide an invention or entry title (at least 3 characters) to run an internal Akrmna patent check.' });
+    if (typeof name !== 'string' || name.trim().length < 2) {
+      res.status(400).json({ error: 'Provide an invention or entry title (at least 2 characters) to run an internal Akrmna patent check.' });
       return;
     }
 
@@ -1743,12 +1743,11 @@ Rules:
         if (parsed.patentStatus) patentStatus = parsed.patentStatus;
         const aiMatched = safePlatformPatents.find(
           (p) =>
-            (parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()) ||
-            (parsed.patentOwnerName && p.patentOwnerName && parsed.patentOwnerName.toLowerCase() === p.patentOwnerName.toLowerCase())
+            parsed.patentNumberOrRef && p.patentNumberOrRef && p.patentNumberOrRef.toLowerCase() === parsed.patentNumberOrRef.toLowerCase()
         );
-        if (parsed.isPatented && patentStatus === 'Existing Invention' && aiMatched) {
+        if (parsed.isPatented && patentStatus === 'Existing Invention' && (aiMatched || internalMatches[0])) {
           isPatented = true;
-          bestMatch = aiMatched;
+          bestMatch = aiMatched || internalMatches[0].patent;
         } else if (patentStatus !== 'Existing Invention') {
           isPatented = false;
         }
@@ -1782,14 +1781,14 @@ Rules:
         patentOwnerUin: isPatented ? bestMatch?.patentOwnerUin : undefined,
         patentNumberOrRef: isPatented
           ? (bestMatch?.patentNumberOrRef || 'AKRMNA-PRIOR-ART')
-          : 'AKRMNA-PRELIMINARY',
+          : 'AKRMNA-CLEAR',
         patentSummary: originalityAssessment.slice(0, 600),
         originalityAssessment,
         similarInventions,
         supportingReferences,
         saipSearchQueryUrl: '',
         saipChecked: true,
-        royaltySharePct: 20,
+        royaltySharePct: isPatented ? 20 : 0,
         patentSource: isPatented ? 'creator_claimed' : 'unpatented',
       },
     });

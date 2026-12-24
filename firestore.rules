@@ -1242,14 +1242,15 @@ service cloud.firestore {
       allow update: if isValidId(entryId) && isVerified() &&
         incoming().id == existing().id &&
         incoming().sourceNumber == existing().sourceNumber &&
-        incoming().authorUid == existing().authorUid && (
+        incoming().authorUid == existing().authorUid &&
+        incoming().category in ['Materials', 'Engineering', 'Programming', 'Healthcare'] && (
           isQaReviewer() ||
           (
             existing().authorUid == request.auth.uid &&
             incoming().workflowStatus in ['Draft', 'SubmittedForReview', 'Approved'] &&
             (
               existing().workflowStatus in ['Draft', 'ChangesRequested'] ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['fields', 'name', 'usageSummary', 'location', 'marketValue', 'marketValueNumeric', 'linkedSourceNumbers', 'patentInfo', 'lastUpdated'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['category', 'fields', 'name', 'usageSummary', 'location', 'marketValue', 'marketValueNumeric', 'linkedSourceNumbers', 'patentInfo', 'ethicalReviewConfirmed', 'ethicalReviewNote', 'lastUpdated'])
             )
           ) ||
           (
@@ -1261,7 +1262,7 @@ service cloud.firestore {
         );
       allow delete: if isValidId(entryId) && (
         isAdmin() ||
-        (isVerified() && existing().authorUid == request.auth.uid && existing().workflowStatus == 'Draft')
+        (isVerified() && existing().authorUid == request.auth.uid)
       );
     }
 

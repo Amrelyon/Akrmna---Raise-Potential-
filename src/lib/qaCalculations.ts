@@ -249,6 +249,142 @@ export function extractMarketValueFromFields(category: QaCategory, fields: QaCat
   return f.marketValue || '';
 }
 
+const QA_SEMANTIC_FIELD_GROUPS: Record<string, Partial<Record<QaCategory, string>>> = {
+  primaryName: {
+    Materials: 'materialName',
+    Engineering: 'productName',
+    Programming: 'programName',
+    Healthcare: 'conditionName',
+  },
+  originOrCause: {
+    Materials: 'sourceAndOrigin',
+    Engineering: 'componentsAndMaterials',
+    Programming: 'programmingLanguageAndSourceCode',
+    Healthcare: 'causesAndRiskFactors',
+  },
+  methodOrImpl: {
+    Materials: 'extractionOrProductionMethod',
+    Engineering: 'assemblyAndManufacturingMethod',
+    Programming: 'installationAndConfiguration',
+    Healthcare: 'treatmentImplementationByQualifiedProfessionals',
+  },
+  appearance: {
+    Materials: 'appearanceAndProperties',
+    Engineering: 'appearanceAndDesign',
+    Programming: 'appearanceAndInterface',
+    Healthcare: 'appearanceAndClinicalIndicators',
+  },
+  compositionOrSymptoms: {
+    Materials: 'composition',
+    Healthcare: 'symptomsAndDiagnosis',
+  },
+  principles: {
+    Materials: 'scientificPrinciples',
+    Engineering: 'scientificPrinciples',
+    Programming: 'scientificAndComputationalPrinciples',
+    Healthcare: 'biologicalAndScientificPrinciples',
+  },
+  functions: {
+    Materials: 'functions',
+    Engineering: 'functions',
+    Programming: 'functions',
+    Healthcare: 'treatmentFunctions',
+  },
+  interactions: {
+    Materials: 'reactionsAndInteractions',
+    Engineering: 'reactionsAndInteractions',
+    Programming: 'interactionsAndDependencies',
+    Healthcare: 'treatmentInteractionsAndResponses',
+  },
+  applications: {
+    Materials: 'applicationsAndUsage',
+    Engineering: 'applicationsAndUsage',
+    Programming: 'applicationsAndUsage',
+    Healthcare: 'applicationsAndIndications',
+  },
+  requirements: {
+    Materials: 'requirementsAndEquipment',
+    Engineering: 'requirementsAndEquipment',
+    Programming: 'systemRequirements',
+    Healthcare: 'requirementsAndMedicalEquipment',
+  },
+  measurements: {
+    Materials: 'measurementsAndSpecifications',
+    Engineering: 'measurementsAndSpecifications',
+    Programming: 'parametersAndSpecifications',
+    Healthcare: 'measurementsAndClinicalParameters',
+  },
+  testing: {
+    Materials: 'testingAndVerification',
+    Engineering: 'testingAndVerification',
+    Programming: 'testingAndVerification',
+    Healthcare: 'testingAndTreatmentEffectiveness',
+  },
+  precautions: {
+    Materials: 'precautionsAndLimitations',
+    Engineering: 'precautionsAndLimitations',
+    Programming: 'precautionsSecurityAndLimitations',
+    Healthcare: 'precautionsContraindicationsAndLimitations',
+  },
+  maintenanceOrRecovery: {
+    Materials: 'storageAndPreservation',
+    Engineering: 'maintenanceAndRepair',
+    Programming: 'maintenanceAndUpdates',
+    Healthcare: 'recoveryAndFollowUp',
+  },
+  marketValue: {
+    Materials: 'marketValue',
+    Engineering: 'marketValue',
+    Programming: 'marketValue',
+    Healthcare: 'treatmentCostsAndAvailability',
+  },
+  location: {
+    Materials: 'location',
+    Engineering: 'location',
+    Programming: 'location',
+    Healthcare: 'location',
+  },
+  references: {
+    Materials: 'referencesAndLastUpdated',
+    Engineering: 'referencesAndLastUpdated',
+    Programming: 'referencesAndLastUpdated',
+    Healthcare: 'clinicalReferencesAndLastUpdated',
+  },
+  videoUrl: {
+    Materials: 'practicalImplementationVideoUrl',
+    Engineering: 'practicalImplementationVideoUrl',
+    Programming: 'practicalImplementationVideoUrl',
+    Healthcare: 'practicalImplementationVideoUrl',
+  },
+};
+
+export function remapCategoryFields(
+  fromCategory: QaCategory,
+  toCategory: QaCategory,
+  currentFields: Record<string, string>,
+  sourceNumber: string
+): Record<string, string> {
+  const next = createEmptyCategoryFields(toCategory, sourceNumber) as unknown as Record<string, string>;
+  next.sourceNumber = sourceNumber;
+
+  for (const mapping of Object.values(QA_SEMANTIC_FIELD_GROUPS)) {
+    const srcKey = mapping[fromCategory];
+    const dstKey = mapping[toCategory];
+    if (srcKey && dstKey && currentFields[srcKey]) {
+      next[dstKey] = currentFields[srcKey];
+    }
+  }
+
+  for (const def of QA_CATEGORY_FIELD_SPECS[toCategory]) {
+    if (def.key === 'sourceNumber') continue;
+    if (!next[def.key] && currentFields[def.key]) {
+      next[def.key] = currentFields[def.key];
+    }
+  }
+
+  return next;
+}
+
 export function parseNumericMarketValue(raw: string): number | undefined {
   const match = raw.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
   if (!match) return undefined;

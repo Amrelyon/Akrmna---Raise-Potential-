@@ -18,6 +18,7 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
 import { useAkrmna } from '../../context/AkrmnaContext';
@@ -45,6 +46,7 @@ interface QaEntryDetailModalProps {
   entry: QaResearchEntry;
   onBack: () => void;
   onEdit: (entry: QaResearchEntry) => void;
+  onDeleted?: () => void;
   onNavigateSource: (sourceNumberOrId: string) => void;
 }
 
@@ -62,6 +64,7 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
   entry,
   onBack,
   onEdit,
+  onDeleted,
   onNavigateSource,
 }) => {
   const {
@@ -90,9 +93,11 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
     openQaCertificateModal,
     sharePost,
     submitQaEntryForReview,
+    deleteQaResearchEntry,
     reviewQaEntry,
     runQaAiAssist,
     runQaPatentCheck,
+    saveQaEntryPatentInfo,
     claimQaEntryPatent,
     createQaTestingProject,
     configureQaExamSubjectReward,
@@ -117,6 +122,8 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const [reflectionNote, setReflectionNote] = useState('');
   const [completing, setCompleting] = useState(false);
+  const [confirmDeleteEntry, setConfirmDeleteEntry] = useState(false);
+  const [deletingEntry, setDeletingEntry] = useState(false);
 
   // Testing project form state
   const [showNewProject, setShowNewProject] = useState(false);
@@ -336,7 +343,10 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
   );
   const canReview =
     currentUserQaRoles.includes('Reviewer') || currentUserQaRoles.includes('Administrator');
-  const isOwner = entry.authorUid === currentUser.uid || currentUserQaRoles.includes('Administrator');
+  const isOwner =
+    entry.authorUid === currentUser.uid ||
+    isAdminUser ||
+    currentUserQaRoles.includes('Administrator');
 
   const activeProjectForForm = targetProjId || entryProjects[0]?.id || '';
   const activeResultProjId = resProjId || entryProjects[0]?.id || '';
@@ -389,6 +399,11 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
     }
   };
 
+  const [lastPatentCheckResult, setLastPatentCheckResult] = useState<{
+    entryId: string;
+    info: NonNullable<typeof entry.patentInfo>;
+  } | null>(null);
+
   const handlePatentRecheck = async () => {
     setPatentChecking(true);
     try {
@@ -400,19 +415,13 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
         authorName: entry.authorName,
       });
       if (res) {
-        // Save updated check if owner
-        if (isOwner) {
-          await claimQaEntryPatentIfReady(res);
+        setLastPatentCheckResult({ entryId: entry.id, info: res });
+        if (isOwner || canReview) {
+          await saveQaEntryPatentInfo(entry.id, res);
         }
       }
     } finally {
       setPatentChecking(false);
-    }
-  };
-
-  const claimQaEntryPatentIfReady = async (checked: NonNullable<typeof entry.patentInfo>) => {
-    if (!checked.isPatented && isOwner) {
-      await claimQaEntryPatent(entry.id);
     }
   };
 
@@ -481,8 +490,49 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
               className="px-3 py-1.5 rounded-xl border border-[#C5A059] text-xs font-semibold flex items-center gap-1.5 hover:bg-[#C5A059]/10 cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5" />
-              <span>Edit Entry</span>
+              <span>Edit / Recategorize</span>
             </button>
+          )}
+          {isOwner && (
+            confirmDeleteEntry ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={deletingEntry}
+                  onClick={async () => {
+                    setDeletingEntry(true);
+                    try {
+                      const ok = await deleteQaResearchEntry(entry.id);
+                      if (ok) {
+                        setConfirmDeleteEntry(false);
+                        onDeleted ? onDeleted() : onBack();
+                      }
+                    } finally {
+                      setDeletingEntry(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {deletingEntry ? 'Deleting...' : 'Confirm Delete'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteEntry(false)}
+                  className="px-2.5 py-1.5 rounded-xl border border-[var(--ak-border)] text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteEntry(true)}
+                className="px-3 py-1.5 rounded-xl border border-red-500/50 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Entry</span>
+              </button>
+            )
           )}
           {isOwner && entry.workflowStatus === 'Draft' && (
             <button
@@ -644,48 +694,58 @@ export const QaEntryDetailModal: React.FC<QaEntryDetailModalProps> = ({
           </div>
 
           <div className="p-3 rounded-xl border border-[var(--ak-border)] space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#B89246]" />
-                <span>Patent Status & 20% Royalty</span>
-              </span>
-              {entry.patentInfo ? (
-                <span className="font-mono-num text-[11px] font-bold text-[#B89246]">
-                  {entry.patentInfo.patentNumberOrRef || 'Checked'} · {entry.patentInfo.isPatented ? '20% Royalty' : 'Unpatented'}
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  disabled={patentChecking}
-                  onClick={handlePatentRecheck}
-                  className="text-[11px] font-semibold text-[#B89246] hover:underline cursor-pointer"
-                >
-                  {patentChecking ? 'Checking...' : 'Check Patent Now'}
-                </button>
-              )}
-            </div>
-            {entry.patentInfo ? (
-              <>
-                <div className="text-[11px] font-semibold">{entry.patentInfo.patentStatusLabel}</div>
-                <p className="text-[11px] ak-text-muted">{entry.patentInfo.patentSummary}</p>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span>Owner: <strong>{entry.patentInfo.patentOwnerName}</strong></span>
-                  {!entry.patentInfo.isPatented && isOwner && (
-                    <button
-                      type="button"
-                      onClick={() => claimQaEntryPatent(entry.id)}
-                      className="px-2.5 py-1 rounded-md ak-gold-container font-semibold cursor-pointer"
-                    >
-                      Register as My 20% Akrmna Patent
-                    </button>
+            {(() => {
+              const shownPatent =
+                entry.patentInfo ||
+                (lastPatentCheckResult?.entryId === entry.id ? lastPatentCheckResult.info : undefined);
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#B89246]" />
+                      <span>Patent Status &amp; 20% Royalty</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {shownPatent && (
+                        <span className="font-mono-num text-[11px] font-bold text-[#B89246]">
+                          {shownPatent.patentNumberOrRef || 'Checked'} · {shownPatent.isPatented ? '20% Royalty' : 'Unpatented'}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={patentChecking}
+                        onClick={handlePatentRecheck}
+                        className="text-[11px] font-semibold text-[#B89246] hover:underline cursor-pointer disabled:opacity-60"
+                      >
+                        {patentChecking ? 'Checking...' : shownPatent ? 'Re-check Patent' : 'Check Patent Now'}
+                      </button>
+                    </div>
+                  </div>
+                  {shownPatent ? (
+                    <>
+                      <div className="text-[11px] font-semibold">{shownPatent.patentStatusLabel}</div>
+                      <p className="text-[11px] ak-text-muted">{shownPatent.patentSummary}</p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span>Owner: <strong>{shownPatent.patentOwnerName}</strong></span>
+                        {!shownPatent.isPatented && isOwner && (
+                          <button
+                            type="button"
+                            onClick={() => claimQaEntryPatent(entry.id)}
+                            className="px-2.5 py-1 rounded-md ak-gold-container font-semibold cursor-pointer"
+                          >
+                            Register as My 20% Akrmna Patent
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-[11px] ak-text-muted">
+                      Unchecked: Run Internal Akrmna Patent Check to compare against internal Akrmna records or claim it as your 20% Akrmna patent.
+                    </p>
                   )}
-                </div>
-              </>
-            ) : (
-              <p className="text-[11px] ak-text-muted">
-                Unchecked: Run Internal Akrmna Patent Check to compare against internal Akrmna records or claim it as your 20% Akrmna patent.
-              </p>
-            )}
+                </>
+              );
+            })()}
           </div>
         </div>
       </section>

@@ -16,7 +16,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType, testFirestoreConnection } from '../lib/firebase';
+import { auth, authFetch, db, googleProvider, handleFirestoreError, OperationType, testFirestoreConnection } from '../lib/firebase';
 import { applyConfirmationVote, resolveAreaLeaderForScope } from '../lib/serviceMatcher';
 import { computeSnapshotChecksum, getUtf8ByteLength } from '../lib/exportUtils';
 import { DEFAULT_GUIDE_BASELINE_ISO, GUIDE_SECTION_ORDER } from '../data/platformGuides';
@@ -525,6 +525,7 @@ interface AkrmnaContextValue {
     revisionReason?: string
   ) => Promise<QaResearchEntry | null>;
   submitQaEntryForReview: (entryId: string) => Promise<boolean>;
+  deleteQaResearchEntry: (entryId: string) => Promise<boolean>;
   reviewQaEntry: (
     entryId: string,
     decision: 'Approved' | 'ChangesRequested' | 'Rejected',
@@ -555,6 +556,7 @@ interface AkrmnaContextValue {
     summary: string;
     authorName?: string;
   }) => Promise<QaPatentRecord | null>;
+  saveQaEntryPatentInfo: (entryId: string, patentInfo: QaPatentRecord) => Promise<boolean>;
   claimQaEntryPatent: (entryId: string) => Promise<boolean>;
   createQaTestingProject: (params: {
     entryId: string;
@@ -8905,16 +8907,26 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         await setDoc(doc(db, 'qa_entries', entry.id), stripUndefinedDeep(entry));
         _setQaEntries((prev) => [entry, ...prev.filter((x) => x.id !== entry.id)]);
 
-        if (existing && (existing.workflowStatus === 'Approved' || revisionReason)) {
+        const categoryChanged = Boolean(existing && existing.category !== entry.category);
+        if (existing && (existing.workflowStatus === 'Approved' || revisionReason || categoryChanged)) {
           const rev: QaRevisionEntry = {
             id: `qarev-${Date.now()}`,
             targetType: 'entry',
             targetId: entry.id,
             entryId: entry.id,
-            fieldChanged: 'Research Entry Record',
-            previousValue: `${existing.name} (${existing.lastUpdated})`,
-            newValue: `${entry.name} (${nowIso})`,
-            reason: (revisionReason || 'Contributor updated research fields').slice(0, 300),
+            fieldChanged: categoryChanged ? 'Category & Research Record' : 'Research Entry Record',
+            previousValue: categoryChanged
+              ? `${existing.category} · ${existing.name}`
+              : `${existing.name} (${existing.lastUpdated})`,
+            newValue: categoryChanged
+              ? `${entry.category} · ${entry.name}`
+              : `${entry.name} (${nowIso})`,
+            reason: (
+              revisionReason ||
+              (categoryChanged
+                ? `Recategorized from ${existing.category} to ${entry.category}`
+                : 'Contributor updated research fields')
+            ).slice(0, 300),
             editorUid: fb.uid,
             editorUin: actor.uin,
             editorName: actor.displayName,
@@ -8925,16 +8937,20 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         await appendQaAuditLog({
-          action: existing ? 'ENTRY_UPDATED' : 'ENTRY_CREATED',
+          action: existing ? (categoryChanged ? 'ENTRY_RECATEGORIZED' : 'ENTRY_UPDATED') : 'ENTRY_CREATED',
           targetType: 'entry',
           targetId: entry.id,
-          summary: `${existing ? 'Updated' : 'Created'} ${entry.category} entry ${entry.sourceNumber} (${entry.name}) [${entry.workflowStatus}].`,
+          summary: categoryChanged && existing
+            ? `Recategorized ${entry.sourceNumber} (${entry.name}) from ${existing.category} to ${entry.category} [${entry.workflowStatus}].`
+            : `${existing ? 'Updated' : 'Created'} ${entry.category} entry ${entry.sourceNumber} (${entry.name}) [${entry.workflowStatus}].`,
         });
 
         showToast(
-          draft.submitForReview
-            ? `Saved & submitted ${entry.sourceNumber} for independent review.`
-            : `Saved ${entry.sourceNumber} (${entry.name}).`,
+          categoryChanged && existing
+            ? `Moved ${entry.sourceNumber} from ${existing.category} to ${entry.category}.`
+            : draft.submitForReview
+              ? `Saved & submitted ${entry.sourceNumber} for independent review.`
+              : `Saved ${entry.sourceNumber} (${entry.name}).`,
           'success'
         );
         return entry;
@@ -8944,6 +8960,40 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [appendQaAuditLog, currentUser, qaEntries, requireAuth, showToast]
+  );
+
+  const deleteQaResearchEntry = useCallback(
+    async (entryId: string): Promise<boolean> => {
+      if (!requireAuth('delete a Quality Assurance research entry')) return false;
+      const entry = qaEntries.find((e) => e.id === entryId);
+      if (!entry) return false;
+      const fb = firebaseUserRef.current!;
+      const canDelete =
+        entry.authorUid === fb.uid ||
+        isAdminRef.current ||
+        currentUserQaRoles.includes('Administrator');
+      if (!canDelete) {
+        showToast('Only the entry author or administrator can delete this research entry.', 'error');
+        return false;
+      }
+      try {
+        await deleteDoc(doc(db, 'qa_entries', entryId));
+        _setQaEntries((prev) => prev.filter((e) => e.id !== entryId));
+        setQaFocusEntryId((curr) => (curr === entryId ? null : curr));
+        await appendQaAuditLog({
+          action: 'ENTRY_DELETED',
+          targetType: 'entry',
+          targetId: entryId,
+          summary: `Deleted ${entry.category} entry ${entry.sourceNumber} (${entry.name}).`,
+        });
+        showToast(`Deleted ${entry.sourceNumber} (${entry.name}).`, 'success');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to delete QA research entry.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUserQaRoles, qaEntries, requireAuth, showToast]
   );
 
   const submitQaEntryForReview = useCallback(
@@ -9135,12 +9185,20 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       authorName?: string;
     }): Promise<QaPatentRecord | null> => {
       if (!requireAuth('run an AI Patent Check')) return null;
-      const fb = firebaseUserRef.current!;
+      const cleanName = (params.name || '').trim();
+      if (cleanName.length < 2) {
+        showToast('Enter a research title (at least 2 characters) before running the patent check.', 'error');
+        return null;
+      }
+      const cleanSource = (params.sourceNumber || '').trim().toUpperCase();
       try {
-        const token = await fb.getIdToken();
         const existingPatents = [
           ...qaEntries
-            .filter((e) => e.patentInfo?.isPatented)
+            .filter(
+              (e) =>
+                e.patentInfo?.isPatented &&
+                (!cleanSource || e.sourceNumber.trim().toUpperCase() !== cleanSource)
+            )
             .map((e) => ({
               title: e.name,
               description: e.usageSummary,
@@ -9151,7 +9209,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               patentSummary: e.patentInfo?.patentSummary,
             })),
           ...qaInventionsRef.current
-            .filter((inv) => !inv.isConfidential)
+            .filter(
+              (inv) =>
+                !inv.isConfidential &&
+                (!cleanSource || inv.entrySourceNumber.trim().toUpperCase() !== cleanSource)
+            )
             .map((inv) => ({
               title: inv.title,
               description: inv.technicalSummary,
@@ -9183,28 +9245,32 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
               patentSummary: l.patentInfo?.patentSummary,
             })),
-        ];
+        ].slice(0, 80);
 
-        const res = await fetch('/api/qa/patent-check', {
+        const res = await authFetch('/api/qa/patent-check', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            sourceNumber: params.sourceNumber,
+            sourceNumber: cleanSource,
             category: params.category,
-            name: params.name,
-            summary: params.summary,
+            name: cleanName,
+            summary: (params.summary || cleanName).trim(),
             authorName: params.authorName || currentUser.displayName,
             platformPatents: existingPatents,
           }),
         });
-        const data = (await res.json()) as { patentInfo?: QaPatentRecord; error?: string };
+        const rawText = await res.text();
+        let data: { patentInfo?: QaPatentRecord; error?: string } = {};
+        try {
+          data = rawText ? (JSON.parse(rawText) as { patentInfo?: QaPatentRecord; error?: string }) : {};
+        } catch {
+          data = {};
+        }
         if (!res.ok || !data.patentInfo) {
-          showToast(data.error || 'Internal Akrmna Patent Check failed.', 'error');
+          showToast(data.error || `Internal Akrmna Patent Check failed (HTTP ${res.status}).`, 'error');
           return null;
         }
+        showToast(`Patent check complete: ${data.patentInfo.patentStatusLabel}`, 'info');
         return data.patentInfo;
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Network error calling internal patent check.', 'error');
@@ -9212,6 +9278,42 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     },
     [currentUser.displayName, marketplaceListings, physicalProducts, qaEntries, requireAuth, showToast]
+  );
+
+  const saveQaEntryPatentInfo = useCallback(
+    async (entryId: string, patentInfo: QaPatentRecord): Promise<boolean> => {
+      if (!requireAuth('save patent check results')) return false;
+      const entry = qaEntries.find((e) => e.id === entryId);
+      if (!entry) return false;
+      const fb = firebaseUserRef.current!;
+      const canSave =
+        entry.authorUid === fb.uid ||
+        isAdminRef.current ||
+        currentUserQaRoles.includes('Reviewer') ||
+        currentUserQaRoles.includes('Administrator');
+      if (!canSave) return false;
+      const nowIso = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'qa_entries', entryId), {
+          patentInfo: stripUndefinedDeep(patentInfo),
+          lastUpdated: nowIso,
+        });
+        _setQaEntries((prev) =>
+          prev.map((e) => (e.id === entryId ? { ...e, patentInfo, lastUpdated: nowIso } : e))
+        );
+        await appendQaAuditLog({
+          action: 'PATENT_CHECK_SAVED',
+          targetType: 'patent',
+          targetId: entryId,
+          summary: `Internal Akrmna patent check saved for ${entry.sourceNumber}: ${patentInfo.patentStatusLabel}.`,
+        });
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to save patent check result.', 'error');
+        return false;
+      }
+    },
+    [appendQaAuditLog, currentUserQaRoles, qaEntries, requireAuth, showToast]
   );
 
   const claimQaEntryPatent = useCallback(
@@ -10910,10 +11012,13 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (params.runAiSaipCheck !== false) {
         try {
-          const token = await fb.getIdToken();
           const platformPatents = [
             ...qaEntries
-              .filter((e) => e.patentInfo?.isPatented)
+              .filter(
+                (e) =>
+                  e.patentInfo?.isPatented &&
+                  e.sourceNumber.trim().toUpperCase() !== entry.sourceNumber.trim().toUpperCase()
+              )
               .map((e) => ({
                 title: e.name,
                 description: e.usageSummary,
@@ -10944,13 +11049,10 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 patentOwnerName: l.patentInfo?.patentOwnerName || l.ownerName,
                 patentNumberOrRef: l.patentInfo?.patentNumberOrRef || l.id,
               })),
-          ];
-          const res = await fetch('/api/qa/patent-check', {
+          ].slice(0, 80);
+          const res = await authFetch('/api/qa/patent-check', {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               sourceNumber: entry.sourceNumber,
               category: entry.category,
@@ -10960,45 +11062,57 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               platformPatents,
             }),
           });
-          if (res.ok) {
-            const data = (await res.json()) as {
-              patentInfo?: QaPatentRecord & {
-                patentStatus?: QaPatentStatus;
-                originalityAssessment?: string;
-                similarInventions?: QaSimilarInventionRef[];
-                supportingReferences?: QaSupportingReference[];
-                saipSearchQueryUrl?: string;
-              };
+          const rawText = await res.text();
+          let data: {
+            patentInfo?: QaPatentRecord & {
+              patentStatus?: QaPatentStatus;
+              originalityAssessment?: string;
+              similarInventions?: QaSimilarInventionRef[];
+              supportingReferences?: QaSupportingReference[];
+              saipSearchQueryUrl?: string;
             };
-            if (data.patentInfo) {
-              const rawStatus = data.patentInfo.patentStatus;
-              if (
-                rawStatus === 'Existing Invention' ||
-                rawStatus === 'Potentially Original' ||
-                rawStatus === 'Requires Examination' ||
-                rawStatus === 'Patent Application Submitted'
-              ) {
-                patentStatus = rawStatus;
-              } else {
-                patentStatus = 'Requires Examination';
-              }
-              if (data.patentInfo.originalityAssessment) {
-                originalityAssessment = data.patentInfo.originalityAssessment;
-              }
-              if (Array.isArray(data.patentInfo.similarInventions)) {
-                similarInventions = data.patentInfo.similarInventions;
-              }
-              if (Array.isArray(data.patentInfo.supportingReferences) && data.patentInfo.supportingReferences.length > 0) {
-                supportingReferences = data.patentInfo.supportingReferences;
-              }
-              if (data.patentInfo.saipSearchQueryUrl) {
-                saipUrl = data.patentInfo.saipSearchQueryUrl;
-              }
-              saipChecked = true;
-            }
+            error?: string;
+          } = {};
+          try {
+            data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+          } catch {
+            data = {};
           }
-        } catch {
-          // Graceful fallback keeping Requires Examination
+          if (res.ok && data.patentInfo) {
+            const rawStatus = data.patentInfo.patentStatus;
+            if (
+              rawStatus === 'Existing Invention' ||
+              rawStatus === 'Potentially Original' ||
+              rawStatus === 'Requires Examination' ||
+              rawStatus === 'Patent Application Submitted'
+            ) {
+              patentStatus = rawStatus;
+            } else {
+              patentStatus = 'Requires Examination';
+            }
+            if (data.patentInfo.originalityAssessment) {
+              originalityAssessment = data.patentInfo.originalityAssessment;
+            }
+            if (Array.isArray(data.patentInfo.similarInventions)) {
+              similarInventions = data.patentInfo.similarInventions;
+            }
+            if (Array.isArray(data.patentInfo.supportingReferences) && data.patentInfo.supportingReferences.length > 0) {
+              supportingReferences = data.patentInfo.supportingReferences;
+            }
+            if (data.patentInfo.saipSearchQueryUrl) {
+              saipUrl = data.patentInfo.saipSearchQueryUrl;
+            }
+            saipChecked = true;
+          } else {
+            showToast(data.error || `Patent check returned HTTP ${res.status}; saved as Requires Examination.`, 'info');
+          }
+        } catch (err) {
+          showToast(
+            err instanceof Error
+              ? `Patent check unavailable (${err.message}); saved as Requires Examination.`
+              : 'Patent check unavailable; saved as Requires Examination.',
+            'info'
+          );
         }
       }
 
@@ -12315,10 +12429,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setQaFocusEntryId,
         openQaEntryById,
         saveQaResearchEntry,
+        deleteQaResearchEntry,
         submitQaEntryForReview,
         reviewQaEntry,
         runQaAiAssist,
         runQaPatentCheck,
+        saveQaEntryPatentInfo,
         claimQaEntryPatent,
         createQaTestingProject,
         configureQaExamSubjectReward,

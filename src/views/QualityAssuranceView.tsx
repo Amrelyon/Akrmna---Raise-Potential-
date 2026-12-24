@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Code2,
   Cpu,
+  Edit3,
   FlaskConical,
   HeartPulse,
   Layers,
@@ -15,6 +16,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Trash2,
   UserCheck,
   Wrench,
 } from 'lucide-react';
@@ -96,6 +98,7 @@ export const QualityAssuranceView: React.FC = () => {
     issueQaCertificate,
     configureQaExamSubjectReward,
     reviewQaSubjectApplication,
+    deleteQaResearchEntry,
   } = useAkrmna();
 
   const [subTab, setSubTab] = useState<QaSubTab>('dashboard');
@@ -103,6 +106,7 @@ export const QualityAssuranceView: React.FC = () => {
   const [formOpen, setFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<QaResearchEntry | null>(null);
   const [defaultFormCat, setDefaultFormCat] = useState<QaCategory>('Materials');
+  const [confirmDeleteCardId, setConfirmDeleteCardId] = useState<string | null>(null);
 
   // Library quick filter
   const [libCategory, setLibCategory] = useState<QaCategory | 'All'>('All');
@@ -362,6 +366,10 @@ export const QualityAssuranceView: React.FC = () => {
             setDefaultFormCat(entry.category);
             setFormOpen(true);
           }}
+          onDeleted={() => {
+            setSelectedEntryId(null);
+            setQaFocusEntryId(null);
+          }}
           onNavigateSource={(srcOrId) => handleOpenEntry(srcOrId)}
         />
         <QaEntryFormModal
@@ -373,6 +381,10 @@ export const QualityAssuranceView: React.FC = () => {
             setEditingEntry(null);
           }}
           onSaved={(saved) => setSelectedEntryId(saved.id)}
+          onDeleted={() => {
+            setSelectedEntryId(null);
+            setQaFocusEntryId(null);
+          }}
         />
       </div>
     );
@@ -400,7 +412,7 @@ export const QualityAssuranceView: React.FC = () => {
             type="button"
             onClick={() => {
               setEditingEntry(null);
-              setDefaultFormCat('Materials');
+              setDefaultFormCat(libCategory !== 'All' ? libCategory : 'Materials');
               setFormOpen(true);
             }}
             className="px-3.5 py-2 rounded-xl ak-gold-container text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
@@ -747,6 +759,55 @@ export const QualityAssuranceView: React.FC = () => {
                       <span>{entry.patentInfo?.isPatented ? `20% (${entry.patentInfo.patentOwnerName})` : 'Unpatented'}</span>
                     </div>
                   </div>
+                  {(entry.authorUid === currentUser.uid ||
+                    isAdminUser ||
+                    currentUserQaRoles.includes('Administrator')) && (
+                    <div
+                      className="flex flex-wrap items-center justify-end gap-1.5 pt-2 border-t border-[var(--ak-border)]"
+                      onClick={(ev) => ev.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingEntry(entry);
+                          setDefaultFormCat(entry.category);
+                          setFormOpen(true);
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-[#C5A059] text-[11px] font-semibold hover:bg-[#C5A059]/10 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" /> Edit / Recategorize
+                      </button>
+                      {confirmDeleteCardId === entry.id ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await deleteQaResearchEntry(entry.id);
+                              if (ok) setConfirmDeleteCardId(null);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Confirm Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteCardId(null)}
+                            className="px-2 py-1 rounded-lg border border-[var(--ak-border)] text-[11px] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteCardId(entry.id)}
+                          className="px-2.5 py-1 rounded-lg border border-red-500/50 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" /> Delete
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -1986,6 +2047,10 @@ export const QualityAssuranceView: React.FC = () => {
           setEditingEntry(null);
         }}
         onSaved={(saved) => handleOpenEntry(saved.id)}
+        onDeleted={() => {
+          setSelectedEntryId(null);
+          setQaFocusEntryId(null);
+        }}
       />
     </div>
   );

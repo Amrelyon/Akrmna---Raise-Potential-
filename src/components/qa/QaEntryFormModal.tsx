@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Link2, Loader2, ShieldAlert, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Award, CheckCircle2, Link2, Loader2, ShieldAlert, Sparkles, Trash2, X } from 'lucide-react';
 import { useAkrmna } from '../../context/AkrmnaContext';
 import {
   QA_CATEGORY_FIELD_SPECS,
   calculateStudentCompletionKaram,
   createEmptyCategoryFields,
+  remapCategoryFields,
 } from '../../lib/qaCalculations';
 import type {
   QaCategory,
@@ -19,9 +20,13 @@ interface QaEntryFormModalProps {
   defaultCategory?: QaCategory;
   onClose: () => void;
   onSaved: (entry: QaResearchEntry) => void;
+  onDeleted?: (entryId: string) => void;
 }
 
 const CATEGORIES: QaCategory[] = ['Materials', 'Engineering', 'Programming', 'Healthcare'];
+
+const categoryPrefix = (cat: QaCategory) =>
+  cat === 'Healthcare' ? 'HLT' : cat.slice(0, 3).toUpperCase();
 
 export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
   open,
@@ -29,18 +34,22 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
   defaultCategory = 'Materials',
   onClose,
   onSaved,
+  onDeleted,
 }) => {
   const {
     currentUser,
+    isAdminUser,
+    currentUserQaRoles,
     qaEntries,
     saveQaResearchEntry,
+    deleteQaResearchEntry,
     runQaPatentCheck,
   } = useAkrmna();
 
   const [category, setCategory] = useState<QaCategory>(initialEntry?.category || defaultCategory);
   const [sourceNumber, setSourceNumber] = useState<string>(
     initialEntry?.sourceNumber ||
-      `SRC-${(initialEntry?.category || defaultCategory).slice(0, 3).toUpperCase()}-${String(qaEntries.length + 101)}`
+      `SRC-${categoryPrefix(initialEntry?.category || defaultCategory)}-${String(qaEntries.length + 101)}`
   );
   const [fields, setFields] = useState<Record<string, string>>(() => {
     const base = initialEntry
@@ -57,20 +66,58 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
   );
   const [ethicalNote, setEthicalNote] = useState<string>(initialEntry?.ethicalReviewNote || '');
   const [patentInfo, setPatentInfo] = useState<QaPatentRecord | undefined>(initialEntry?.patentInfo);
+  const [patentError, setPatentError] = useState<string>('');
   const [revisionReason, setRevisionReason] = useState<string>('');
   const [checkingPatent, setCheckingPatent] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  // Sync form state whenever the modal opens or switches target entry/category
+  useEffect(() => {
+    if (!open) return;
+    const nextCat = initialEntry?.category || defaultCategory;
+    const nextSrc =
+      initialEntry?.sourceNumber ||
+      `SRC-${categoryPrefix(nextCat)}-${String(qaEntries.length + 101)}`;
+    const nextFields = initialEntry
+      ? { ...(initialEntry.fields as unknown as Record<string, string>) }
+      : { ...(createEmptyCategoryFields(nextCat, nextSrc) as unknown as Record<string, string>) };
+
+    setCategory(nextCat);
+    setSourceNumber(nextSrc);
+    setFields(nextFields);
+    setLinkedSourceNumbers(initialEntry?.linkedSourceNumbers || []);
+    setAddedValueScore(initialEntry?.addedValueScore || 6);
+    setEthicalConfirmed(Boolean(initialEntry?.ethicalReviewConfirmed));
+    setEthicalNote(initialEntry?.ethicalReviewNote || '');
+    setPatentInfo(initialEntry?.patentInfo);
+    setPatentError('');
+    setRevisionReason('');
+    setConfirmDelete(false);
+    setDeleting(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialEntry?.id, defaultCategory]);
 
   const fieldDefs = useMemo(() => QA_CATEGORY_FIELD_SPECS[category], [category]);
   const completionFee = calculateStudentCompletionKaram(addedValueScore);
+  const canDeleteInitial = Boolean(
+    initialEntry &&
+      (initialEntry.authorUid === currentUser.uid ||
+        isAdminUser ||
+        currentUserQaRoles.includes('Administrator'))
+  );
+  const isRecategorizing = Boolean(initialEntry && initialEntry.category !== category);
 
   const handleCategorySwitch = (nextCat: QaCategory) => {
-    if (initialEntry) return;
+    if (nextCat === category) return;
+    const nextSrc = initialEntry
+      ? sourceNumber
+      : `SRC-${categoryPrefix(nextCat)}-${String(qaEntries.length + 101)}`;
+    const remapped = remapCategoryFields(category, nextCat, fields, nextSrc);
     setCategory(nextCat);
-    const prefix = nextCat === 'Healthcare' ? 'HLT' : nextCat.slice(0, 3).toUpperCase();
-    const nextSrc = `SRC-${prefix}-${String(qaEntries.length + 101)}`;
     setSourceNumber(nextSrc);
-    setFields(createEmptyCategoryFields(nextCat, nextSrc) as unknown as Record<string, string>);
+    setFields(remapped);
   };
 
   const handleFieldChange = (key: string, val: string) => {
@@ -87,24 +134,40 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
   };
 
   const handleRunPatentCheck = async () => {
-    const primaryName =
-      fields.materialName || fields.productName || fields.programName || fields.conditionName || '';
-    const summaryText =
+    const primaryName = (
+      fields.materialName ||
+      fields.productName ||
+      fields.programName ||
+      fields.conditionName ||
+      ''
+    ).trim();
+    if (primaryName.length < 2) {
+      setPatentError('Enter a name/title in Field #2 (at least 2 characters) before running the patent check.');
+      return;
+    }
+    const summaryText = (
       fields.functions ||
       fields.treatmentFunctions ||
       fields.applicationsAndUsage ||
       fields.applicationsAndIndications ||
-      primaryName;
+      fields.availableTreatments ||
+      primaryName
+    ).trim();
+    setPatentError('');
     setCheckingPatent(true);
     try {
       const result = await runQaPatentCheck({
         sourceNumber: sourceNumber.trim(),
         category,
-        name: primaryName.trim(),
-        summary: summaryText.trim(),
+        name: primaryName,
+        summary: summaryText,
         authorName: currentUser.displayName,
       });
-      if (result) setPatentInfo(result);
+      if (result) {
+        setPatentInfo(result);
+      } else {
+        setPatentError('Patent check could not complete. Please verify your sign-in and try again.');
+      }
     } finally {
       setCheckingPatent(false);
     }
@@ -143,7 +206,12 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
           patentInfo,
           submitForReview,
         },
-        initialEntry?.workflowStatus === 'Approved' ? revisionReason : undefined
+        initialEntry?.workflowStatus === 'Approved' || isRecategorizing
+          ? revisionReason ||
+              (isRecategorizing
+                ? `Recategorized from ${initialEntry!.category} to ${category}`
+                : undefined)
+          : undefined
       );
       if (saved) {
         onSaved(saved);
@@ -151,6 +219,21 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!initialEntry) return;
+    setDeleting(true);
+    try {
+      const ok = await deleteQaResearchEntry(initialEntry.id);
+      if (ok) {
+        onDeleted?.(initialEntry.id);
+        onClose();
+      }
+    } finally {
+      setDeleting(false);
+      setConfirmDelete(false);
     }
   };
 
@@ -162,10 +245,12 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--ak-border)] ak-gold-container-soft">
           <div>
             <h2 className="font-cinzel text-base sm:text-lg font-bold">
-              {initialEntry ? `Update Research Entry · ${initialEntry.sourceNumber}` : 'Publish New Research & Hands-On Entry'}
+              {initialEntry
+                ? `Update / Recategorize Entry · ${initialEntry.sourceNumber}`
+                : 'Publish New Research & Hands-On Entry'}
             </h2>
             <p className="text-xs ak-text-muted">
-              Structured {fieldDefs.length}-field specification with Source Number cross-linking & AI Patent Verification.
+              Structured {fieldDefs.length}-field specification with Source Number cross-linking &amp; AI Patent Verification.
             </p>
           </div>
           <button
@@ -179,29 +264,35 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
         </div>
 
         <div className="p-5 overflow-y-auto space-y-5 text-xs">
-          {/* Category Selection */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {CATEGORIES.map((cat) => {
-              const active = category === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  disabled={Boolean(initialEntry)}
-                  onClick={() => handleCategorySwitch(cat)}
-                  className={`px-3 py-2 rounded-xl border text-left transition-colors ${
-                    active
-                      ? 'ak-gold-container border-[#C5A059] font-semibold'
-                      : 'border-[var(--ak-border)] hover:border-[#C5A059]/70'
-                  } ${initialEntry ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
-                >
-                  <div className="text-xs font-bold">{cat}</div>
-                  <div className="text-[11px] opacity-80">
-                    {QA_CATEGORY_FIELD_SPECS[cat].length} fields
-                  </div>
-                </button>
-              );
-            })}
+          {/* Category Selection (also enabled when editing to recategorize) */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {CATEGORIES.map((cat) => {
+                const active = category === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => handleCategorySwitch(cat)}
+                    className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'ak-gold-container border-[#C5A059] font-semibold'
+                        : 'border-[var(--ak-border)] hover:border-[#C5A059]/70'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{cat}</div>
+                    <div className="text-[11px] opacity-80">
+                      {QA_CATEGORY_FIELD_SPECS[cat].length} fields
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {isRecategorizing && initialEntry && (
+              <div className="px-3 py-2 rounded-xl border border-amber-500/50 bg-amber-500/10 text-[11px] text-amber-800 dark:text-amber-200">
+                Recategorizing from <strong>{initialEntry.category}</strong> to <strong>{category}</strong>. Matching fields have been carried over automatically — review them and save to move this entry (its Source Number <span className="font-mono-num font-semibold">{sourceNumber}</span> stays linked).
+              </div>
+            )}
           </div>
 
           {/* All Numbered Category Fields */}
@@ -282,7 +373,7 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-semibold flex items-center gap-1.5">
                 <Award className="w-4 h-4 text-[#B89246]" />
-                <span>Research Added Value & Student Completion Karam Funding</span>
+                <span>Research Added Value &amp; Student Completion Karam Funding</span>
               </div>
               <span className="font-mono-num font-bold text-[#B89246]">
                 Value {addedValueScore}/10 · {completionFee} Karam / Student Completion
@@ -307,7 +398,7 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
               <div>
                 <div className="font-semibold flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-[#B89246]" />
-                  <span>AI Patent Check & 20% Creator Commercial Royalty</span>
+                  <span>AI Patent Check &amp; 20% Creator Commercial Royalty</span>
                 </div>
                 <p className="text-[11px] ak-text-muted">
                   Checks active patents. If already patented, owner receives 20% profit share; if unpatented, register as your 20% Akrmna Patent.
@@ -323,6 +414,12 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
                 <span>{checkingPatent ? 'Scanning Patents...' : 'Run AI Patent Check'}</span>
               </button>
             </div>
+
+            {patentError && (
+              <div className="p-2.5 rounded-lg border border-red-500/40 bg-red-500/10 text-[11px] text-red-700 dark:text-red-300 font-medium">
+                {patentError}
+              </div>
+            )}
 
             {patentInfo && (
               <div className="p-3 rounded-lg border border-[#C5A059]/40 bg-[#C5A059]/5 space-y-1.5">
@@ -354,7 +451,7 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
             <div className="p-3.5 rounded-xl border border-amber-500/40 bg-amber-500/5 space-y-2">
               <div className="font-semibold flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
                 <ShieldAlert className="w-4 h-4" />
-                <span>Healthcare Safety & Ethical Review Notice</span>
+                <span>Healthcare Safety &amp; Ethical Review Notice</span>
               </div>
               <label className="flex items-start gap-2 cursor-pointer text-[11px]">
                 <input
@@ -377,8 +474,8 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
             </div>
           )}
 
-          {/* Revision Reason if editing approved entry */}
-          {initialEntry && initialEntry.workflowStatus === 'Approved' && (
+          {/* Revision Reason if editing approved entry or recategorizing */}
+          {initialEntry && (initialEntry.workflowStatus === 'Approved' || isRecategorizing) && (
             <div className="space-y-1">
               <label className="block font-semibold text-xs">
                 Documented Revision Reason <span className="text-[#B89246]">(Preserved in Revision History)</span>
@@ -387,38 +484,76 @@ export const QaEntryFormModal: React.FC<QaEntryFormModalProps> = ({
                 type="text"
                 value={revisionReason}
                 onChange={(e) => setRevisionReason(e.target.value)}
-                placeholder="Explain why you revised this approved research entry (original version remains logged)"
+                placeholder={
+                  isRecategorizing
+                    ? `e.g. Moved from ${initialEntry.category} to ${category}`
+                    : 'Explain why you revised this approved research entry (original version remains logged)'
+                }
                 className="w-full px-3 py-2 rounded-xl border border-[var(--ak-border)] bg-transparent text-xs"
               />
             </div>
           )}
         </div>
 
-        <div className="px-5 py-3.5 border-t border-[var(--ak-border)] flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl border border-[var(--ak-border)] hover:border-[#C5A059] text-xs font-semibold cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => handleSubmit(false)}
-            className="px-4 py-2 rounded-xl border border-[#C5A059] text-xs font-semibold hover:bg-[#C5A059]/10 cursor-pointer disabled:opacity-60"
-          >
-            {saving ? 'Saving...' : 'Save Draft'}
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => handleSubmit(true)}
-            className="px-4 py-2 rounded-xl ak-gold-container text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>{saving ? 'Submitting...' : 'Save & Submit for Review'}</span>
-          </button>
+        <div className="px-5 py-3.5 border-t border-[var(--ak-border)] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            {canDeleteInitial && (
+              confirmDelete ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={handleDelete}
+                    className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {deleting ? 'Deleting...' : 'Confirm Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-3 py-2 rounded-xl border border-[var(--ak-border)] text-xs font-semibold cursor-pointer"
+                  >
+                    Keep
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="px-3 py-2 rounded-xl border border-red-500/50 text-red-600 dark:text-red-400 hover:bg-red-500/10 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Entry</span>
+                </button>
+              )
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-[var(--ak-border)] hover:border-[#C5A059] text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => handleSubmit(false)}
+              className="px-4 py-2 rounded-xl border border-[#C5A059] text-xs font-semibold hover:bg-[#C5A059]/10 cursor-pointer disabled:opacity-60"
+            >
+              {saving ? 'Saving...' : isRecategorizing ? `Save in ${category}` : 'Save Draft'}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => handleSubmit(true)}
+              className="px-4 py-2 rounded-xl ak-gold-container text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{saving ? 'Submitting...' : 'Save & Submit for Review'}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

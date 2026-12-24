@@ -211,13 +211,23 @@ export const MarketplaceLogisticsView: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...params,
-          platformPatents: getPlatformPatentsSnapshot(),
+          platformPatents: getPlatformPatentsSnapshot().slice(0, 80),
         }),
       });
-      const data = (await res.json()) as { patentInfo?: PatentAnalysis; error?: string };
-      if (!res.ok || !data.patentInfo) return null;
+      const rawText = await res.text();
+      let data: { patentInfo?: PatentAnalysis; error?: string } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as { patentInfo?: PatentAnalysis; error?: string }) : {};
+      } catch {
+        data = {};
+      }
+      if (!res.ok || !data.patentInfo) {
+        showToast(data.error || `Patent check failed (HTTP ${res.status}).`, 'error');
+        return null;
+      }
       return data.patentInfo;
-    } catch {
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Network error calling patent check.', 'error');
       return null;
     }
   };
