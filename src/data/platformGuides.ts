@@ -617,12 +617,12 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     id: 'bank',
     tabLabel: 'Bank & Pay',
     sectionTitle: 'Akrmna Bank, Karam Generation & Akrmna Pay',
-    subtitle: 'How Karam is generated (Proof-of-Service equation, 1–10 scales, 24h anti-cheat escrow & claim), 22-category basket, P2P Escrow, Printed Karam, and UIN/PID/PN/TID checkout.',
+    subtitle: 'How Karam is generated (Proof-of-Service equation, 1–10 scales, 24h anti-cheat escrow & claim), 22-category basket, P2P Escrow, Printed Karam, UIN-locked Pay Links (Options 1–5), and UIN/PID/PN/TID checkout.',
     overview:
-      'Akrmna Bank anchors the entire Karam currency system. Unlike fiat money printed by central banks, new Karam is only generated through verified human service using the Proof-of-Service Equation: Karam = Work Hours (capped at 12h/day) × Appreciation Score (1–10) ÷ Matched Availability Score (1–10). By default, 1 Karam equals $16 USD and the monthly living basket spans 22 essential categories totaling 88 Karam/month (matching 4h × 5 ÷ 5 = 4 K/day across 22 workdays). Beyond minting and claiming earned Karam, Akrmna Bank hosts P2P Karam ⇄ Fiat trading, Wealth Successors, Akrmna Pay (Options 1–6), and both embeddable widgets.',
+      'Akrmna Bank anchors the entire Karam currency system. Unlike fiat money printed by central banks, new Karam is only generated through verified human service using the Proof-of-Service Equation: Karam = Work Hours (capped at 12h/day) × Appreciation Score (1–10) ÷ Matched Availability Score (1–10). By default, 1 Karam equals $16 USD and the monthly living basket spans 22 essential categories totaling 88 Karam/month (matching 4h × 5 ÷ 5 = 4 K/day across 22 workdays). Beyond minting and claiming earned Karam, Akrmna Bank hosts P2P Karam ⇄ Fiat trading, Wealth Successors, Akrmna Pay (Options 1–6), UIN-locked Pay Links with Reference Numbers (TIDs), and embeddable widgets.',
     audienceAndAccess:
-      'Guests can inspect the Proof-of-Service equation, 22-Category Living Basket, exchange rates, and widget integration guides. Signed-in members submit service logs, confirm tagged verifications, claim cleared Karam after 24h escrow, trade on P2P Escrow, register PIDs/PNs, pay via Options 1–5, issue/redeem Option 6 Printed Karam, and configure Wealth Successors.',
-    defaultGuideUpdatedAt: '2026-12-22T03:22:00.000Z',
+      'Guests can inspect the Proof-of-Service equation, 22-Category Living Basket, exchange rates, widget integration guides, and preview any locked Pay Link before signing in. Signed-in members submit service logs, confirm tagged verifications, claim cleared Karam after 24h escrow, trade on P2P Escrow, register PIDs/PNs, create and revoke UIN-locked Pay Links for Options 1–5, pay via Options 1–5, issue/redeem Option 6 Printed Karam, and configure Wealth Successors.',
+    defaultGuideUpdatedAt: '2026-12-26T05:50:00.000Z',
     keyHighlights: [
       {
         label: 'How Karam Is Generated (Proof-of-Service Equation)',
@@ -638,7 +638,11 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       },
       {
         label: 'UIN · PID · PN · TID Architecture & Options 1–6',
-        detail: 'UIN identifies each account; PID identifies a platform under an owner UIN; PN identifies a product under PID + Receiver UIN; TID tracks every transaction across Options 1–5 and Option 6 SHA-256 Printed Karam vouchers.',
+        detail: 'UIN identifies each account; PID identifies a platform under an owner UIN; PN identifies a product under PID + Receiver UIN; TID is the unique payment reference number issued across Options 1–5 and Option 6 SHA-256 Printed Karam vouchers.',
+      },
+      {
+        label: 'UIN-Locked Pay Links (Options 1–5) & Widget Buttons',
+        detail: 'Generate immutable, shareable payment links and embeddable button HTML locked strictly to your issuer UIN and chosen payment option (Options 1–5). Opening a link routes payers straight to that exact option, disables option switching, and records every paid TID reference number live beneath the link.',
       },
       {
         label: 'Zero-Sum Circulation vs. Minting',
@@ -666,13 +670,15 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         ],
       },
       {
-        heading: '03. Operating Akrmna Pay (Options 1–5 & Dual Widgets)',
-        summary: 'Accept or pay existing Verified Karam across external platforms and communities.',
+        heading: '03. Operating Akrmna Pay (Options 1–5, Locked Pay Links & Widgets)',
+        summary: 'Accept or pay existing Verified Karam with UIN-locked links, exact option routing, and copyable TID reference numbers.',
         steps: [
-          'Register a unique PID under your UIN in "Akrmna Pay (PID · PN · Print)", then add PNs with unit price and limited or unlimited stock (Option 1), or authorize extra receiver UINs to register their own PNs (Option 2).',
+          'Register a unique PID under your UIN in "Akrmna Pay (PID · PN · Print)" → "Options 1 & 2: PID & Products", then add PNs with unit price and limited or unlimited stock (Option 1), or authorize extra receiver UINs to register their own PNs (Option 2).',
           'Launch Subscription plans (Option 3) where subscribers see price, frequency, and next billing date and can cancel anytime before the next charge.',
           'Send direct P2P transfers with purpose notes (Option 4) or run Community Service open PIDs (Option 5) where Payment Status stays separate from Service Status: Receiver submits delivery → Sender examines & confirms → Refund examination unlocks only after confirmation.',
-          'Copy the Widget 1 (PID Checkout) and Widget 2 (PN Product) SDK snippets from "Embeddable Widgets" to integrate external sites safely.',
+          'Open "Pay Links (5 Options)" (or the bottom of "Embeddable Widgets") to generate a UIN-locked link for any of the 5 options: pick Option 1–5, attach the matching PID/PN, subscription plan, optional fixed amount, and label, then click Generate Locked Pay Link.',
+          'Share the link or click "Copy Widget Code" to embed a locked payment button on any external website. When someone opens the link, Akrmna verifies the link record and takes them straight to that exact payment option with your issuer UIN locked and option switching disabled.',
+          'After payment, the payer receives a prominent, copyable Payment Reference Number (TID) showing the option, issuer UIN, and link ID, and every paid TID appears live under the link in your Pay Links list (works on both AI Studio and static GitHub Pages deployments via Firestore). Click the trash icon to revoke any link you issued.',
         ],
       },
       {
@@ -688,6 +694,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     tipsAndSafeguards: [
       'Self-confirmation is strictly blocked by server rules—only independent tagged persons, family majority, entity leaders, doctors, or area leaders can verify a service log.',
       'Unverified Karam and the 100 K Locked Trial credit cannot be transferred, traded on P2P Escrow, or printed as vouchers until verified/graduated and claimed after the 24h anti-cheat window.',
+      'Locked Pay Links are immutable once created and verified against Firestore on open, so editing URL parameters cannot change the payment option, issuer UIN, PID/PN, plan, or fixed price. Revoked links block payment immediately.',
       'Save or print your Printed Karam voucher code immediately—plaintext codes are never stored in Firestore.',
       'External websites cannot forge PN prices or receiver splits; Akrmna Pay always re-verifies canonical Firestore records before executing a TID.',
     ],
