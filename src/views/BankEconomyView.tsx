@@ -43,6 +43,7 @@ import {
 } from '../lib/serviceMatcher';
 import { AkrmnaPayWidgetModal } from '../components/AkrmnaPayWidgetModal';
 import { AkrmnaPayHub } from '../components/AkrmnaPayHub';
+import { AkrmnaPayLinksPanel } from '../components/AkrmnaPayLinksPanel';
 import type { AreaScope, SavedBatchPayment, WealthSuccessor } from '../types/akrmna';
 
 type BankTab = 'overview' | 'akrmna_pay' | 'p2p' | 'transfer' | 'basket' | 'widget' | 'ledger' | 'successors';
@@ -1817,6 +1818,10 @@ export const BankEconomyView: React.FC = () => {
               setWidgetResponse(JSON.stringify(res, null, 2));
             }}
           />
+
+          <div className="lg:col-span-2 pt-2">
+            <AkrmnaPayLinksPanel />
+          </div>
         </div>
       )}
 

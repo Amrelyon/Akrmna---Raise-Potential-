@@ -88,6 +88,8 @@ import type {
   AdminReport,
   AIFunctionItem,
   AkrmnaPayLineItem,
+  AkrmnaPayLink,
+  AkrmnaPayLinkOptionType,
   AkrmnaPayOptionType,
   AkrmnaPayPlatform,
   AkrmnaPayProduct,
@@ -447,7 +449,17 @@ interface AkrmnaContextValue {
   paySubscriptionPlans: AkrmnaPaySubscriptionPlan[];
   paySubscriptions: AkrmnaPaySubscription[];
   payTransactions: AkrmnaPayTransaction[];
+  payLinks: AkrmnaPayLink[];
   printedKaramVouchers: PrintedKaramVoucher[];
+  createPayLink: (input: {
+    optionType: AkrmnaPayLinkOptionType;
+    pid?: string;
+    pn?: string;
+    subscriptionPlanId?: string;
+    amountKaram?: number;
+    reference: string;
+  }) => Promise<AkrmnaPayLink | null>;
+  deletePayLink: (linkId: string) => Promise<boolean>;
   registerPayPlatform: (input: {
     pid: string;
     platformName: string;
@@ -475,6 +487,8 @@ interface AkrmnaContextValue {
     amountKaram?: number;
     purpose?: string;
     idempotencyKey?: string;
+    payLinkId?: string;
+    issuerUin?: string;
   }) => Promise<AkrmnaPayTransaction | null>;
   createSubscriptionPlan: (input: {
     platformId: string;
@@ -484,7 +498,11 @@ interface AkrmnaContextValue {
     billingPeriod: 'Weekly' | 'Monthly' | 'Yearly';
   }) => Promise<AkrmnaPaySubscriptionPlan | null>;
   updateSubscriptionPlanPrice: (planId: string, newPriceKaram: number) => Promise<boolean>;
-  subscribeToPlan: (planId: string, idempotencyKey?: string) => Promise<AkrmnaPaySubscription | null>;
+  subscribeToPlan: (
+    planId: string,
+    idempotencyKey?: string,
+    meta?: { payLinkId?: string; issuerUin?: string }
+  ) => Promise<AkrmnaPaySubscription | null>;
   renewSubscriptionCycle: (subscriptionId: string, acknowledgePriceChange?: boolean) => Promise<boolean>;
   cancelSubscription: (subscriptionId: string) => Promise<boolean>;
   submitCommunityServiceDelivery: (tid: string, deliveryNote: string) => Promise<boolean>;
@@ -1044,6 +1062,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [paySubscriptionPlans, _setPaySubscriptionPlans] = useState<AkrmnaPaySubscriptionPlan[]>([]);
   const [paySubscriptions, _setPaySubscriptions] = useState<AkrmnaPaySubscription[]>([]);
   const [payTransactions, _setPayTransactions] = useState<AkrmnaPayTransaction[]>([]);
+  const [payLinks, _setPayLinks] = useState<AkrmnaPayLink[]>([]);
   const [printedKaramVouchers, _setPrintedKaramVouchers] = useState<PrintedKaramVoucher[]>([]);
   const payPlatformsRef = useRef<AkrmnaPayPlatform[]>(payPlatforms);
   payPlatformsRef.current = payPlatforms;
@@ -1055,6 +1074,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   paySubscriptionsRef.current = paySubscriptions;
   const payTransactionsRef = useRef<AkrmnaPayTransaction[]>(payTransactions);
   payTransactionsRef.current = payTransactions;
+  const payLinksRef = useRef<AkrmnaPayLink[]>(payLinks);
+  payLinksRef.current = payLinks;
   const printedKaramVouchersRef = useRef<PrintedKaramVoucher[]>(printedKaramVouchers);
   printedKaramVouchersRef.current = printedKaramVouchers;
   const idempotencyResultsRef = useRef<Map<string, AkrmnaPayTransaction>>(new Map());
@@ -2083,6 +2104,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const payPlanLoaded: AkrmnaPaySubscriptionPlan[] = [];
           const paySubLoaded: AkrmnaPaySubscription[] = [];
           const payTxLoaded: AkrmnaPayTransaction[] = [];
+          const payLinksLoaded: AkrmnaPayLink[] = [];
           const nextNewsIds = new Set<string>();
 
           recordsSnap.docs.forEach((d) => {
@@ -2153,6 +2175,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             else if (rec.domain === 'pay_subscription_plan') payPlanLoaded.push(rec.payload as unknown as AkrmnaPaySubscriptionPlan);
             else if (rec.domain === 'pay_subscription') paySubLoaded.push(rec.payload as unknown as AkrmnaPaySubscription);
             else if (rec.domain === 'pay_tx_record') payTxLoaded.push(rec.payload as unknown as AkrmnaPayTransaction);
+            else if (rec.domain === 'pay_link') payLinksLoaded.push(rec.payload as unknown as AkrmnaPayLink);
           });
 
           latestRecordNewsIds = nextNewsIds;
@@ -2198,6 +2221,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           mergeDomain('pay_subscription_plan', _setPaySubscriptionPlans, payPlanLoaded);
           mergeDomain('pay_subscription', _setPaySubscriptions, paySubLoaded);
           mergeDomain('pay_tx_record', _setPayTransactions, payTxLoaded);
+          mergeDomain('pay_link', _setPayLinks, payLinksLoaded);
 
           syncDirectAndOrphanedNews();
         },
@@ -7286,6 +7310,107 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return d.toISOString();
   };
 
+  const createPayLink = useCallback(
+    async (input: {
+      optionType: AkrmnaPayLinkOptionType;
+      pid?: string;
+      pn?: string;
+      subscriptionPlanId?: string;
+      amountKaram?: number;
+      reference: string;
+    }): Promise<AkrmnaPayLink | null> => {
+      if (!requireAuth('create a UIN-locked Akrmna Pay link')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      if (!/^Option[1-5]$/.test(input.optionType)) {
+        showToast('Invalid Akrmna Pay option selected.', 'error');
+        return null;
+      }
+      const cleanPid = input.pid?.trim().slice(0, 64) || undefined;
+      const cleanPn = input.pn?.trim().slice(0, 64) || undefined;
+      const cleanPlanId = input.subscriptionPlanId?.trim().slice(0, 100) || undefined;
+      const matchedPlan = cleanPlanId
+        ? paySubscriptionPlansRef.current.find((pl) => pl.id === cleanPlanId)
+        : undefined;
+      const cleanAmount =
+        typeof input.amountKaram === 'number' && Number.isFinite(input.amountKaram) && input.amountKaram > 0
+          ? Number(Math.min(1_000_000, input.amountKaram).toFixed(2))
+          : undefined;
+
+      if ((input.optionType === 'Option1' || input.optionType === 'Option2') && !cleanPid) {
+        showToast('Select a Platform ID (PID) for Option 1 or Option 2 pay links.', 'error');
+        return null;
+      }
+      if (input.optionType === 'Option3' && !cleanPlanId && !cleanPid) {
+        showToast('Select a Subscription Plan or PID for an Option 3 pay link.', 'error');
+        return null;
+      }
+
+      const nowMs = Date.now();
+      const randHex = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+      const id = `PLK-${nowMs}-${randHex}`;
+      const cleanRef =
+        input.reference.trim().slice(0, 160) ||
+        `${input.optionType} Pay Link (${actor.uin})`;
+
+      const link: AkrmnaPayLink = {
+        id,
+        optionType: input.optionType,
+        issuerUid: actor.uid,
+        issuerUin: actor.uin,
+        issuerName: actor.displayName,
+        receiverUin: actor.uin,
+        pid: cleanPid || matchedPlan?.pid,
+        pn: cleanPn,
+        subscriptionPlanId: matchedPlan?.id || cleanPlanId,
+        subscriptionPlanName: matchedPlan?.planName,
+        amountKaram: input.optionType === 'Option3' && matchedPlan ? matchedPlan.priceKaram : cleanAmount,
+        reference: cleanRef,
+        createdAt: new Date(nowMs).toISOString(),
+        isMock: false,
+      };
+
+      const cleanedPayload = stripUndefinedDeep(link);
+      _setPayLinks((prev) => [link, ...prev.filter((l) => l.id !== link.id)]);
+      await syncRecordToFirestore(
+        'pay_link',
+        link.id,
+        `${link.id} · ${link.optionType} · ${link.issuerUin}`,
+        cleanedPayload,
+        false,
+        actor.uid
+      );
+      showToast(`Created locked ${link.optionType} Pay Link for ${actor.uin}.`, 'success');
+      return link;
+    },
+    [currentUser, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const deletePayLink = useCallback(
+    async (linkId: string): Promise<boolean> => {
+      if (!requireAuth('revoke an Akrmna Pay link')) return false;
+      const fb = firebaseUserRef.current!;
+      const existing = payLinksRef.current.find((l) => l.id === linkId);
+      if (!existing) return false;
+      if (existing.issuerUid !== fb.uid && !isAdminRef.current) {
+        showToast('Only the issuing UIN owner can revoke this pay link.', 'error');
+        return false;
+      }
+      try {
+        await deleteDoc(doc(db, 'platform_records', linkId));
+        _setPayLinks((prev) => prev.filter((l) => l.id !== linkId));
+        showToast(`Revoked Pay Link ${linkId}.`, 'info');
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not revoke pay link.', 'error');
+        return false;
+      }
+    },
+    [requireAuth, showToast]
+  );
+
   const registerPayPlatform = useCallback(
     async (input: {
       pid: string;
@@ -7492,6 +7617,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       amountKaram?: number;
       purpose?: string;
       idempotencyKey?: string;
+      payLinkId?: string;
+      issuerUin?: string;
     }): Promise<AkrmnaPayTransaction | null> => {
       if (!requireAuth('authorize this Akrmna Pay transaction')) return null;
       const fb = firebaseUserRef.current!;
@@ -7677,6 +7804,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               optionType: input.optionType,
               pid: input.pid || matchedPlatform?.pid,
               platformRecordId: matchedPlatform?.id,
+              payLinkId: input.payLinkId,
+              issuerUin: input.issuerUin,
               senderUid: fb.uid,
               senderUin: actor.uin,
               senderName: actor.displayName,
@@ -7795,6 +7924,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             tid,
             optionType: input.optionType,
             pid: input.pid,
+            payLinkId: input.payLinkId,
+            issuerUin: input.issuerUin,
             senderUid: fb.uid,
             senderUin: actor.uin,
             senderName: actor.displayName,
@@ -7934,7 +8065,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const subscribeToPlan = useCallback(
-    async (planId: string, idempotencyKey?: string): Promise<AkrmnaPaySubscription | null> => {
+    async (
+      planId: string,
+      idempotencyKey?: string,
+      meta?: { payLinkId?: string; issuerUin?: string }
+    ): Promise<AkrmnaPaySubscription | null> => {
       if (!requireAuth('authorize a recurring subscription')) return null;
       const fb = firebaseUserRef.current!;
       const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
@@ -8055,6 +8190,8 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             optionType: 'Option3',
             pid: plan.pid,
             platformRecordId: plan.platformRecordId,
+            payLinkId: meta?.payLinkId,
+            issuerUin: meta?.issuerUin || plan.ownerUin,
             senderUid: fb.uid,
             senderUin: actor.uin,
             senderName: actor.displayName,
@@ -12510,7 +12647,10 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         paySubscriptionPlans,
         paySubscriptions,
         payTransactions,
+        payLinks,
         printedKaramVouchers,
+        createPayLink,
+        deletePayLink,
         registerPayPlatform,
         authorizePidReceiver,
         removePidReceiver,

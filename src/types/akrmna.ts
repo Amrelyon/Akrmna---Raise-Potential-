@@ -1650,6 +1650,30 @@ export type AkrmnaPayOptionType =
   | 'Option5'
   | 'Option6';
 
+export type AkrmnaPayLinkOptionType =
+  | 'Option1'
+  | 'Option2'
+  | 'Option3'
+  | 'Option4'
+  | 'Option5';
+
+export interface AkrmnaPayLink {
+  id: string;
+  optionType: AkrmnaPayLinkOptionType;
+  issuerUid: string;
+  issuerUin: string;
+  issuerName: string;
+  receiverUin: string;
+  pid?: string;
+  pn?: string;
+  subscriptionPlanId?: string;
+  subscriptionPlanName?: string;
+  amountKaram?: number;
+  reference: string;
+  createdAt: string;
+  isMock?: boolean;
+}
+
 export type AkrmnaPayPaymentStatus = 'Pending' | 'Successful' | 'Failed' | 'Reversed';
 export type AkrmnaPayServiceStatus =
   | 'NotApplicable'
@@ -1791,6 +1815,8 @@ export interface AkrmnaPayTransaction {
   optionType: AkrmnaPayOptionType;
   pid?: string;
   platformRecordId?: string;
+  payLinkId?: string;
+  issuerUin?: string;
   senderUid: string;
   senderUin: string;
   senderName: string;

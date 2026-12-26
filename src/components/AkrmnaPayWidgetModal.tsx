@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
   Lock,
   LogIn,
   Package,
@@ -14,15 +16,20 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { doc, getDoc } from 'firebase/firestore';
 import { useAkrmna } from '../context/AkrmnaContext';
-import { authFetch } from '../lib/firebase';
+import { authFetch, db } from '../lib/firebase';
+import { PAY_OPTION_META_BY_ID } from '../lib/akrmnaPayLinks';
 import { AkrmnaLogo } from './AkrmnaLogo';
-import type { AkrmnaPayOptionType, AkrmnaPayProduct } from '../types/akrmna';
+import type { AkrmnaPayLink, AkrmnaPayLinkOptionType, AkrmnaPayOptionType, AkrmnaPayProduct } from '../types/akrmna';
 
 export interface WidgetConfirmationResult {
   ok: boolean;
   tid?: string;
+  referenceNumber?: string;
   confirmationId?: string;
+  payLinkId?: string;
+  issuerUin?: string;
   pid?: string;
   optionType?: AkrmnaPayOptionType;
   senderUin?: string;
@@ -47,11 +54,14 @@ export interface WidgetCartItemInput {
 interface AkrmnaPayWidgetModalProps {
   open: boolean;
   receiverUin: string;
+  issuerUin?: string;
   amountKaram: number;
   reference: string;
   pid?: string;
   pn?: string;
-  optionType?: 'Option1' | 'Option2' | 'Option3' | 'Option4' | 'Option5';
+  optionType?: AkrmnaPayLinkOptionType;
+  lockOption?: boolean;
+  payLinkId?: string;
   subscriptionPlanId?: string;
   initialItems?: WidgetCartItemInput[];
   feePct?: number;
@@ -76,11 +86,14 @@ function getSafeOrigin(raw?: string): string | null {
 export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
   open,
   receiverUin,
+  issuerUin,
   amountKaram,
   reference,
   pid,
   pn,
   optionType,
+  lockOption = false,
+  payLinkId,
   subscriptionPlanId,
   initialItems,
   feePct = 1,
@@ -102,8 +115,10 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
     payPlatforms,
     payProducts,
     paySubscriptionPlans,
+    payLinks,
     executePidCheckout,
     subscribeToPlan,
+    showToast,
   } = useAkrmna();
 
   const [signingIn, setSigningIn] = useState(false);
@@ -113,60 +128,139 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
   const [manualPurpose, setManualPurpose] = useState<string>('');
   const [cartQuantities, setCartQuantities] = useState<Record<string, number>>({});
   const [selectedPlanId, setSelectedPlanId] = useState<string>(subscriptionPlanId || '');
-  const [activeMode, setActiveMode] = useState<'Option1' | 'Option2' | 'Option3' | 'Option4' | 'Option5'>(
+  const [activeMode, setActiveMode] = useState<AkrmnaPayLinkOptionType>(
     optionType || (pid ? 'Option1' : 'Option4')
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<WidgetConfirmationResult | null>(null);
+  const [copiedTid, setCopiedTid] = useState(false);
   const [idemKey, setIdemKey] = useState<string>(() => `idem-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  // Canonical pay link verification when linkId is supplied
+  const [canonicalLink, setCanonicalLink] = useState<AkrmnaPayLink | null>(null);
+  const [linkVerifyState, setLinkVerifyState] = useState<'idle' | 'loading' | 'verified' | 'revoked'>('idle');
+
+  useEffect(() => {
+    if (!open || !payLinkId) {
+      setCanonicalLink(null);
+      setLinkVerifyState('idle');
+      return;
+    }
+    const localMatch = payLinks.find((l) => l.id === payLinkId);
+    if (localMatch) {
+      setCanonicalLink(localMatch);
+      setLinkVerifyState('verified');
+      return;
+    }
+    let cancelled = false;
+    setLinkVerifyState('loading');
+    getDoc(doc(db, 'platform_records', payLinkId))
+      .then((snap) => {
+        if (cancelled) return;
+        if (!snap.exists()) {
+          setCanonicalLink(null);
+          setLinkVerifyState('revoked');
+          return;
+        }
+        const data = snap.data() as { domain?: string; payload?: AkrmnaPayLink };
+        if (data.domain === 'pay_link' && data.payload && data.payload.id === payLinkId) {
+          setCanonicalLink(data.payload);
+          setLinkVerifyState('verified');
+        } else {
+          setCanonicalLink(null);
+          setLinkVerifyState('revoked');
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCanonicalLink(null);
+        setLinkVerifyState('revoked');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, payLinkId, payLinks]);
+
+  // Effective parameters: canonical Firestore pay_link always overrides URL query params
+  const effectiveIssuerUin = (canonicalLink?.issuerUin || issuerUin || '').trim();
+  const effectiveReceiverProp = (canonicalLink?.receiverUin || receiverUin || effectiveIssuerUin).trim();
+  const effectivePid = (canonicalLink?.pid || pid || '').trim() || undefined;
+  const effectivePn = (canonicalLink?.pn || pn || '').trim() || undefined;
+  const effectivePlanId = (canonicalLink?.subscriptionPlanId || subscriptionPlanId || '').trim() || undefined;
+  const effectiveOptionProp = canonicalLink?.optionType || optionType;
+  const effectiveAmountProp =
+    canonicalLink?.amountKaram && canonicalLink.amountKaram > 0
+      ? canonicalLink.amountKaram
+      : amountKaram;
+  const effectiveRefProp = canonicalLink?.reference || reference;
+  const isPayLinkLocked = Boolean(lockOption || payLinkId || canonicalLink || effectiveIssuerUin);
 
   const safeParentOrigin = useMemo(() => getSafeOrigin(parentOrigin), [parentOrigin]);
 
   const matchedPlatform = useMemo(
     () =>
-      pid
-        ? payPlatforms.find((p) => p.pid.toUpperCase() === pid.trim().toUpperCase())
+      effectivePid
+        ? payPlatforms.find((p) => p.pid.toUpperCase() === effectivePid.toUpperCase())
         : undefined,
-    [payPlatforms, pid]
+    [payPlatforms, effectivePid]
   );
 
   const pidProducts = useMemo(() => {
-    if (!pid) return [];
-    const targetPid = pid.trim().toUpperCase();
+    if (!effectivePid) return [];
+    const targetPid = effectivePid.toUpperCase();
     return payProducts.filter(
       (prod) =>
         prod.pid.toUpperCase() === targetPid &&
-        (!pn || prod.pn.toUpperCase() === pn.trim().toUpperCase() || (initialItems && initialItems.length > 0))
+        (!effectivePn ||
+          prod.pn.toUpperCase() === effectivePn.toUpperCase() ||
+          (initialItems && initialItems.length > 0))
     );
-  }, [payProducts, pid, pn, initialItems]);
+  }, [payProducts, effectivePid, effectivePn, initialItems]);
 
   const pidPlans = useMemo(() => {
-    if (!pid) return [];
-    const targetPid = pid.trim().toUpperCase();
-    return paySubscriptionPlans.filter((pl) => pl.pid.toUpperCase() === targetPid && pl.active);
-  }, [paySubscriptionPlans, pid]);
+    if (effectivePlanId) {
+      return paySubscriptionPlans.filter((pl) => pl.id === effectivePlanId && pl.active);
+    }
+    if (effectivePid) {
+      const targetPid = effectivePid.toUpperCase();
+      return paySubscriptionPlans.filter((pl) => pl.pid.toUpperCase() === targetPid && pl.active);
+    }
+    if (effectiveIssuerUin) {
+      const targetUin = effectiveIssuerUin.toUpperCase();
+      return paySubscriptionPlans.filter((pl) => pl.ownerUin.toUpperCase() === targetUin && pl.active);
+    }
+    return [];
+  }, [paySubscriptionPlans, effectivePlanId, effectivePid, effectiveIssuerUin]);
 
-  // Pre-seed quantities from initialItems or single PN param when opened
+  // Pre-seed state when opened or canonical pay link resolves
   useEffect(() => {
     if (!open) return;
     setIdemKey(`idem-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     setReceipt(null);
     setErrorMsg(null);
-    if (optionType) {
-      setActiveMode(optionType);
+    setCopiedTid(false);
+    setManualAmount('');
+    setManualPurpose('');
+    setManualReceiverUin('');
+  }, [open, payLinkId]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (effectiveOptionProp) {
+      setActiveMode(effectiveOptionProp);
     } else if (matchedPlatform) {
       setActiveMode(matchedPlatform.defaultOptionMode);
-    } else if (subscriptionPlanId || pidPlans.length > 0) {
+    } else if (effectivePlanId || pidPlans.length > 0) {
       setActiveMode('Option3');
     } else if (pidProducts.length > 0) {
       const hasMultiReceivers = new Set(pidProducts.map((p) => p.receiverUid)).size > 1;
       setActiveMode(hasMultiReceivers ? 'Option2' : 'Option1');
     }
 
-    if (subscriptionPlanId) {
-      setSelectedPlanId(subscriptionPlanId);
-    } else if (pidPlans.length > 0 && !selectedPlanId) {
-      setSelectedPlanId(pidPlans[0].id);
+    if (effectivePlanId) {
+      setSelectedPlanId(effectivePlanId);
+    } else if (pidPlans.length > 0) {
+      setSelectedPlanId((prev) => (prev && pidPlans.some((p) => p.id === prev) ? prev : pidPlans[0].id));
     }
 
     const seeded: Record<string, number> = {};
@@ -175,7 +269,7 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
         const matched = payProducts.find(
           (p) =>
             (it.productId && p.id === it.productId) ||
-            ((!pid || p.pid.toUpperCase() === pid.trim().toUpperCase()) &&
+            ((!effectivePid || p.pid.toUpperCase() === effectivePid.toUpperCase()) &&
               p.pn.toUpperCase() === it.pn.trim().toUpperCase() &&
               (!it.receiverUin || p.receiverUin.toUpperCase() === it.receiverUin.trim().toUpperCase()))
         );
@@ -183,14 +277,25 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
           seeded[matched.id] = Math.max(1, Math.floor(Number(it.quantity || 1)));
         }
       });
-    } else if (pn && pidProducts.length > 0) {
-      const single = pidProducts.find((p) => p.pn.toUpperCase() === pn.trim().toUpperCase());
+    } else if (effectivePn && pidProducts.length > 0) {
+      const single = pidProducts.find((p) => p.pn.toUpperCase() === effectivePn.toUpperCase());
       if (single) seeded[single.id] = 1;
     }
     if (Object.keys(seeded).length > 0) {
       setCartQuantities(seeded);
     }
-  }, [open, optionType, matchedPlatform, subscriptionPlanId, pidPlans, pidProducts, initialItems, pn, pid, payProducts, selectedPlanId]);
+  }, [
+    open,
+    effectiveOptionProp,
+    matchedPlatform,
+    effectivePlanId,
+    pidPlans,
+    pidProducts,
+    initialItems,
+    effectivePn,
+    effectivePid,
+    payProducts,
+  ]);
 
   const selectedPlan = useMemo(
     () => pidPlans.find((pl) => pl.id === selectedPlanId) || pidPlans[0],
@@ -230,26 +335,32 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
     return Array.from(map.values());
   }, [verifiedCartItems]);
 
-  const isCatalogCheckout = (activeMode === 'Option1' || activeMode === 'Option2') && pidProducts.length > 0;
+  const isOption1Or2 = activeMode === 'Option1' || activeMode === 'Option2';
+  const isCatalogCheckout = isOption1Or2 && pidProducts.length > 0;
+  const isMissingCatalogProducts = isOption1Or2 && isPayLinkLocked && pidProducts.length === 0;
   const isSubscriptionCheckout = activeMode === 'Option3' && Boolean(selectedPlan);
+  const isMissingSubscriptionPlan = activeMode === 'Option3' && isPayLinkLocked && !selectedPlan;
 
-  const lockedReceiverUin = receiverUin.trim();
-  const isReceiverLocked = lockedReceiverUin.length > 0;
+  const isReceiverLocked = effectiveReceiverProp.length > 0;
+  const isAmountLocked = !isCatalogCheckout && !isSubscriptionCheckout && effectiveAmountProp > 0;
+
   const cleanReceiverUin = isCatalogCheckout
     ? perReceiverBreakdown.map((r) => r.receiverUin).join(', ')
     : isSubscriptionCheckout && selectedPlan
       ? selectedPlan.ownerUin
       : isReceiverLocked
-        ? lockedReceiverUin
+        ? effectiveReceiverProp
         : manualReceiverUin.trim();
 
   const cleanAmount = isCatalogCheckout
     ? Number(verifiedCartItems.reduce((sum, x) => sum + x.lineTotal, 0).toFixed(2))
     : isSubscriptionCheckout && selectedPlan
       ? selectedPlan.priceKaram
-      : Number.isFinite(Number(manualAmount || amountKaram))
-        ? Number(Number(manualAmount || amountKaram).toFixed(2))
-        : 0;
+      : isAmountLocked
+        ? Number(Number(effectiveAmountProp).toFixed(2))
+        : Number.isFinite(Number(manualAmount))
+          ? Number(Number(manualAmount).toFixed(2))
+          : 0;
 
   const cleanFee = Number(((cleanAmount * feePct) / 100).toFixed(2));
   const totalRequired = Number((cleanAmount + cleanFee).toFixed(2));
@@ -257,22 +368,29 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
     manualPurpose.trim() ||
     (isSubscriptionCheckout && selectedPlan
       ? `Subscription: ${selectedPlan.planName} (${selectedPlan.billingPeriod})`
-      : reference || (pid ? `PID Checkout (${pid})` : 'External Integration'))
+      : effectiveRefProp || (effectivePid ? `PID Checkout (${effectivePid})` : 'Akrmna Pay'))
   ).slice(0, 200);
 
-  const merchantUser = useMemo(
+  const issuerOrMerchantUser = useMemo(
     () =>
       users.find(
-        (u) => u.uin.toUpperCase() === cleanReceiverUin.toUpperCase() || u.uid === cleanReceiverUin
+        (u) =>
+          (effectiveIssuerUin && u.uin.toUpperCase() === effectiveIssuerUin.toUpperCase()) ||
+          (cleanReceiverUin && u.uin.toUpperCase() === cleanReceiverUin.toUpperCase()) ||
+          (cleanReceiverUin && u.uid === cleanReceiverUin)
       ),
-    [users, cleanReceiverUin]
+    [users, effectiveIssuerUin, cleanReceiverUin]
   );
+
+  const activeOptionMeta = PAY_OPTION_META_BY_ID[activeMode];
 
   const isSelfPayment =
     isSignedIn &&
     (isCatalogCheckout
       ? verifiedCartItems.some((c) => c.product.receiverUid === currentUser.uid)
-      : cleanReceiverUin.length > 0 && cleanReceiverUin.toUpperCase() === currentUser.uin.toUpperCase());
+      : isSubscriptionCheckout && selectedPlan
+        ? selectedPlan.ownerUid === currentUser.uid
+        : cleanReceiverUin.length > 0 && cleanReceiverUin.toUpperCase() === currentUser.uin.toUpperCase());
 
   const inventoryError = useMemo(() => {
     for (const { product, quantity } of verifiedCartItems) {
@@ -283,11 +401,18 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
     return null;
   }, [verifiedCartItems]);
 
-  const isInvalidOrder = isCatalogCheckout
-    ? verifiedCartItems.length === 0 || cleanAmount <= 0 || Boolean(inventoryError)
-    : isSubscriptionCheckout
-      ? !selectedPlan
-      : !cleanReceiverUin || cleanAmount <= 0 || cleanAmount > 1_000_000;
+  const isLinkRevoked = linkVerifyState === 'revoked';
+  const isLinkLoading = linkVerifyState === 'loading';
+
+  const isInvalidOrder = isLinkRevoked
+    ? true
+    : isMissingCatalogProducts || isMissingSubscriptionPlan
+      ? true
+      : isCatalogCheckout
+        ? verifiedCartItems.length === 0 || cleanAmount <= 0 || Boolean(inventoryError)
+        : isSubscriptionCheckout
+          ? !selectedPlan
+          : !cleanReceiverUin || cleanAmount <= 0 || cleanAmount > 1_000_000;
 
   const hasInsufficientBalance = isSignedIn && currentUser.balanceKaram < totalRequired;
 
@@ -325,8 +450,23 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
     await logoutUser();
   };
 
+  const handleCopyTid = async (tidVal: string) => {
+    try {
+      await navigator.clipboard.writeText(tidVal);
+      setCopiedTid(true);
+      showToast(`Reference Number copied: ${tidVal}`, 'success');
+      window.setTimeout(() => setCopiedTid(false), 2000);
+    } catch {
+      showToast('Copy failed. Please select and copy the reference number manually.', 'error');
+    }
+  };
+
   const handleConfirmPayment = async () => {
     setErrorMsg(null);
+    if (isLinkRevoked) {
+      setErrorMsg('This payment link has been revoked or no longer exists.');
+      return;
+    }
     if (!isSignedIn) {
       setErrorMsg('Please sign in to your Akrmna account first.');
       return;
@@ -360,28 +500,44 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
     setProcessing(true);
     try {
       const apiReceiver = cleanReceiverUin.split(',')[0]?.trim() || cleanReceiverUin;
-      const res = await authFetch('/api/widget/pay', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          senderUin: currentUser.uin,
-          receiverUin: apiReceiver,
-          amountKaram: cleanAmount,
-          reference: cleanReference,
-          pid: pid || matchedPlatform?.pid,
-          optionType: activeMode,
-          idempotencyKey: idemKey,
-        }),
-      });
-      const data = (await res.json()) as WidgetConfirmationResult;
-      if (!res.ok || !data.ok) {
-        setErrorMsg(data.error || 'Could not authorize Akrmna Pay transaction.');
-        return;
+      let serverReceipt: WidgetConfirmationResult | null = null;
+
+      // Optional backend pre-authorization receipt; gracefully falls back to canonical Firestore transaction
+      // on static deployments (e.g. GitHub Pages where POST /api/* returns HTTP 404/405).
+      try {
+        const res = await authFetch('/api/widget/pay', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            senderUin: currentUser.uin,
+            receiverUin: apiReceiver,
+            amountKaram: cleanAmount,
+            reference: cleanReference,
+            pid: effectivePid || matchedPlatform?.pid,
+            optionType: activeMode,
+            idempotencyKey: idemKey,
+          }),
+        });
+        if (res.ok) {
+          const parsed = (await res.json()) as WidgetConfirmationResult;
+          if (parsed.ok) serverReceipt = parsed;
+        } else if (res.status !== 404 && res.status !== 405 && res.status < 500) {
+          const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+          setErrorMsg(errJson?.error || 'Could not authorize Akrmna Pay transaction.');
+          return;
+        }
+      } catch {
+        // Static hosting or offline backend API: proceed directly via canonical Firestore transaction
       }
 
-      let recordedTid = data.tid || data.confirmationId;
+      let recordedTid = serverReceipt?.tid || serverReceipt?.confirmationId;
+      const linkMeta = {
+        payLinkId: canonicalLink?.id || payLinkId,
+        issuerUin: effectiveIssuerUin || cleanReceiverUin.split(',')[0]?.trim(),
+      };
+
       if (isSubscriptionCheckout && selectedPlan) {
-        const sub = await subscribeToPlan(selectedPlan.id, idemKey);
+        const sub = await subscribeToPlan(selectedPlan.id, idemKey, linkMeta);
         if (!sub) {
           setErrorMsg('Subscription authorization failed. Balance was not changed.');
           return;
@@ -389,7 +545,7 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
         recordedTid = sub.history[0]?.tid || recordedTid;
       } else if (isCatalogCheckout) {
         const tx = await executePidCheckout({
-          pid: pid || matchedPlatform?.pid,
+          pid: effectivePid || matchedPlatform?.pid,
           optionType: activeMode === 'Option2' ? 'Option2' : 'Option1',
           items: verifiedCartItems.map((ci) => ({
             productId: ci.product.id,
@@ -399,6 +555,8 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
           })),
           purpose: cleanReference,
           idempotencyKey: idemKey,
+          payLinkId: linkMeta.payLinkId,
+          issuerUin: linkMeta.issuerUin,
         });
         if (!tx) {
           setErrorMsg('Checkout did not complete (check balance & inventory).');
@@ -407,12 +565,14 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
         recordedTid = tx.tid;
       } else {
         const tx = await executePidCheckout({
-          pid: pid || matchedPlatform?.pid,
+          pid: effectivePid || matchedPlatform?.pid,
           optionType: activeMode === 'Option5' ? 'Option5' : 'Option4',
           directReceiverUin: cleanReceiverUin,
           amountKaram: cleanAmount,
           purpose: cleanReference,
           idempotencyKey: idemKey,
+          payLinkId: linkMeta.payLinkId,
+          issuerUin: linkMeta.issuerUin,
         });
         if (!tx) {
           setErrorMsg('Transaction could not be completed.');
@@ -422,18 +582,22 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
       }
 
       const finalResult: WidgetConfirmationResult = {
-        ...data,
+        ...(serverReceipt || {}),
         ok: true,
         tid: recordedTid,
+        referenceNumber: recordedTid,
         confirmationId: recordedTid,
-        pid: pid || matchedPlatform?.pid,
+        payLinkId: linkMeta.payLinkId,
+        issuerUin: linkMeta.issuerUin,
+        pid: effectivePid || matchedPlatform?.pid,
         optionType: activeMode,
         senderUin: currentUser.uin,
         receiverUin: cleanReceiverUin,
         amountKaram: cleanAmount,
-        feeKaram: data.feeKaram ?? cleanFee,
-        totalKaram: Number((cleanAmount + (data.feeKaram ?? cleanFee)).toFixed(2)),
+        feeKaram: serverReceipt?.feeKaram ?? cleanFee,
+        totalKaram: Number((cleanAmount + (serverReceipt?.feeKaram ?? cleanFee)).toFixed(2)),
         reference: cleanReference,
+        confirmedAt: serverReceipt?.confirmedAt || new Date().toISOString(),
       };
       setReceipt(finalResult);
       onConfirmed?.(finalResult);
@@ -456,12 +620,12 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
           <AkrmnaLogo size={32} />
           <div className="min-w-0">
             <h3 className="font-cinzel font-bold text-base leading-tight truncate">
-              Akrmna Pay {pid ? `· PID: ${pid}` : ''}
+              Akrmna Pay {effectivePid ? `· PID: ${effectivePid}` : `· ${activeOptionMeta.shortLabel}`}
             </h3>
             <p className="text-[11px] opacity-85 truncate">
               {matchedPlatform
-                ? `${matchedPlatform.platformName} (${matchedPlatform.ownerUin}) · ${activeMode}`
-                : 'Verified UIN / PID / PN / TID Checkout'}
+                ? `${matchedPlatform.platformName} (${matchedPlatform.ownerUin}) · ${activeOptionMeta.shortLabel}`
+                : `${activeOptionMeta.title}${effectiveIssuerUin ? ` · Issuer: ${effectiveIssuerUin}` : ''}`}
             </p>
           </div>
         </div>
@@ -477,8 +641,47 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
       </div>
 
       <div className="p-4 sm:p-5 space-y-4 overflow-y-auto min-w-0">
-        {/* PID Options Switcher when inside a registered PID */}
-        {pid && !receipt && (pidProducts.length > 0 || pidPlans.length > 0) && (
+        {/* Locked Pay Link Banner */}
+        {isPayLinkLocked && !receipt && (
+          <div className="rounded-xl bg-[#F4EAD2] border border-[#C5A059] px-3.5 py-2.5 text-xs space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-[#7A5B1F] inline-flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5" /> Locked Pay Link · {activeOptionMeta.shortLabel}
+              </span>
+              {effectiveIssuerUin && (
+                <span className="px-2 py-0.5 rounded bg-white border border-[#C5A059] font-mono-num font-bold text-[#1A1610]">
+                  Issuer: {effectiveIssuerUin}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-[#5A4B2E]">
+              {activeOptionMeta.title}
+              {issuerOrMerchantUser ? ` · Issued by ${issuerOrMerchantUser.displayName}` : ''}
+              {payLinkId ? ` · Link ID: ${payLinkId}` : ''}
+            </p>
+          </div>
+        )}
+
+        {/* Revoked / Invalid Pay Link State */}
+        {isLinkLoading && (
+          <div className="py-6 text-center text-xs text-neutral-600 flex items-center justify-center gap-2">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#9C7A35]" />
+            Verifying locked payment link...
+          </div>
+        )}
+
+        {isLinkRevoked && !isLinkLoading && (
+          <div className="rounded-xl bg-red-50 border border-red-300 text-red-800 p-4 space-y-2 text-xs text-center">
+            <AlertTriangle className="w-6 h-6 mx-auto text-red-600" />
+            <p className="font-bold text-sm">This Pay Link Is Inactive or Revoked</p>
+            <p>
+              The issuing UIN has revoked this payment link (<span className="font-mono-num">{payLinkId}</span>) or it could not be verified. No payment can be sent.
+            </p>
+          </div>
+        )}
+
+        {/* PID Options Switcher (hidden when link locks a specific option) */}
+        {!isPayLinkLocked && effectivePid && !receipt && (pidProducts.length > 0 || pidPlans.length > 0) && (
           <div className="flex flex-wrap gap-1.5 text-[11px]">
             {pidProducts.length > 0 && (
               <button
@@ -522,8 +725,30 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
           </div>
         )}
 
+        {/* Missing Catalog Products notice for locked Option 1 / Option 2 links */}
+        {isMissingCatalogProducts && !isLinkRevoked && !isLinkLoading && !receipt && (
+          <div className="rounded-xl bg-amber-50 border border-amber-300 text-amber-900 p-3.5 text-xs space-y-1">
+            <p className="font-bold">No products found for this {activeOptionMeta.shortLabel} link</p>
+            <p>
+              PID <span className="font-mono-num font-bold">{effectivePid || '—'}</span>
+              {effectivePn ? ` (PN: ${effectivePn})` : ''} has no active registered products yet. Ask the issuer ({effectiveIssuerUin || 'owner'}) to register a product under this PID.
+            </p>
+          </div>
+        )}
+
+        {/* Missing Subscription Plan notice for locked Option 3 links */}
+        {isMissingSubscriptionPlan && !isLinkRevoked && !isLinkLoading && !receipt && (
+          <div className="rounded-xl bg-amber-50 border border-amber-300 text-amber-900 p-3.5 text-xs space-y-1">
+            <p className="font-bold">Subscription plan unavailable</p>
+            <p>
+              No active recurring subscription plan matches this link
+              {effectivePid ? ` (PID: ${effectivePid})` : ''}. Ask the issuer ({effectiveIssuerUin || 'owner'}) to publish or share an active plan link.
+            </p>
+          </div>
+        )}
+
         {/* Option 1 / Option 2 Catalog Selector */}
-        {isCatalogCheckout && !receipt && (
+        {isCatalogCheckout && !isLinkRevoked && !isLinkLoading && !receipt && (
           <div className="rounded-xl bg-white border border-[#C5A059]/70 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between text-xs font-bold text-[#7A5B1F]">
               <span className="inline-flex items-center gap-1.5">
@@ -623,16 +848,17 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
         )}
 
         {/* Order Summary */}
+        {!isLinkRevoked && !isLinkLoading && (
         <div className="rounded-xl bg-white border border-[#C5A059]/60 p-3.5 space-y-2 text-xs">
-          {!isCatalogCheckout && !isSubscriptionCheckout && (
+          {!isCatalogCheckout && !isSubscriptionCheckout && !isMissingCatalogProducts && !isMissingSubscriptionPlan && (
             isReceiverLocked ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#6E5C38] font-medium inline-flex items-center gap-1">
-                  <Lock className="w-3 h-3 text-[#9C7A35]" /> Receiver UIN (Locked)
+                  <Lock className="w-3 h-3 text-[#9C7A35]" /> {effectiveIssuerUin ? 'Issuer / Receiver UIN (Locked)' : 'Receiver UIN (Locked)'}
                 </span>
                 <span className="font-mono-num font-bold text-[#1A1610]">
                   {cleanReceiverUin}
-                  {merchantUser ? ` · ${merchantUser.displayName}` : ''}
+                  {issuerOrMerchantUser ? ` · ${issuerOrMerchantUser.displayName}` : ''}
                 </span>
               </div>
             ) : (
@@ -662,7 +888,7 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
             )
           )}
 
-          {!isCatalogCheckout && !isSubscriptionCheckout && amountKaram <= 0 && (
+          {!isCatalogCheckout && !isSubscriptionCheckout && !isMissingCatalogProducts && !isMissingSubscriptionPlan && !isAmountLocked && (
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="text-[#6E5C38] font-medium block mb-1">Amount (Karam)</label>
@@ -709,9 +935,10 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
             </p>
           )}
         </div>
+        )}
 
         {/* Receipt View */}
-        {receipt ? (
+        {isLinkRevoked || isLinkLoading ? null : receipt ? (
           <div className="space-y-4 text-center py-2">
             <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-7 h-7" />
@@ -719,14 +946,44 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
             <div className="space-y-1">
               <h4 className="font-bold text-base text-emerald-800">Payment Confirmed</h4>
               <p className="text-xs text-neutral-600">
-                Transaction recorded across Akrmna Bank &amp; verified under {receipt.receiverUin}.
+                Save your Reference Number below. Transaction recorded across Akrmna Bank &amp; verified under {receipt.receiverUin}.
               </p>
+            </div>
+            <div className="rounded-xl bg-emerald-50 border-2 border-emerald-400 p-3 space-y-2 text-left">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                Payment Reference Number (TID)
+              </p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-num text-sm font-bold text-emerald-950 break-all select-all">
+                  {receipt.referenceNumber || receipt.tid || receipt.confirmationId}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyTid(receipt.referenceNumber || receipt.tid || receipt.confirmationId || '')}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer hover:bg-emerald-800"
+                >
+                  {copiedTid ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedTid ? 'Copied' : 'Copy'}
+                </button>
+              </div>
             </div>
             <div className="rounded-xl bg-white border border-emerald-200 p-3 text-left text-xs space-y-1.5 font-mono-num">
               <div className="flex justify-between gap-2">
-                <span className="text-neutral-500">Transaction ID (TID)</span>
-                <span className="font-bold">{receipt.tid || receipt.confirmationId}</span>
+                <span className="text-neutral-500">Payment Option</span>
+                <span className="font-bold">{receipt.optionType || activeMode}</span>
               </div>
+              {receipt.payLinkId && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-neutral-500">Pay Link ID</span>
+                  <span className="font-bold">{receipt.payLinkId}</span>
+                </div>
+              )}
+              {receipt.issuerUin && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-neutral-500">Issuer UIN</span>
+                  <span className="font-bold">{receipt.issuerUin}</span>
+                </div>
+              )}
               {receipt.pid && (
                 <div className="flex justify-between gap-2">
                   <span className="text-neutral-500">Platform ID (PID)</span>
@@ -745,6 +1002,12 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
                 <span className="text-neutral-500">Total Paid</span>
                 <span className="font-bold text-emerald-700">{receipt.totalKaram?.toFixed(2)} K</span>
               </div>
+              {receipt.confirmedAt && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-neutral-500">Confirmed</span>
+                  <span className="opacity-80">{new Date(receipt.confirmedAt).toLocaleString()}</span>
+                </div>
+              )}
             </div>
             <button
               type="button"
@@ -839,7 +1102,11 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
                   {errorMsg ||
                     inventoryError ||
                     (isInvalidOrder
-                      ? 'Select items or enter a valid receiver UIN and positive Karam amount.'
+                      ? isMissingCatalogProducts
+                        ? 'This PID has no registered products yet.'
+                        : isMissingSubscriptionPlan
+                          ? 'No active subscription plan matches this link.'
+                          : 'Select items or enter a valid receiver UIN and positive Karam amount.'
                       : isSelfPayment
                         ? 'Cannot pay your own receiving UIN.'
                         : `Insufficient Verified Spendable Balance (need ${totalRequired.toFixed(2)} K).`)}

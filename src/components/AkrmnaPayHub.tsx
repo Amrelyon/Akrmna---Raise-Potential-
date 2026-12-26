@@ -5,6 +5,7 @@ import {
   Copy,
   CreditCard,
   Layers,
+  Link2,
   Package,
   Plus,
   Printer,
@@ -18,9 +19,10 @@ import {
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { AkrmnaPayWidgetModal, type WidgetCartItemInput } from './AkrmnaPayWidgetModal';
+import { AkrmnaPayLinksPanel } from './AkrmnaPayLinksPanel';
 import type { AkrmnaPayProduct, PrintedKaramVoucher } from '../types/akrmna';
 
-type PaySectionTab = 'platforms' | 'subscriptions' | 'community' | 'printed_karam' | 'transactions';
+type PaySectionTab = 'pay_links' | 'platforms' | 'subscriptions' | 'community' | 'printed_karam' | 'transactions';
 
 export const AkrmnaPayHub: React.FC = () => {
   const {
@@ -52,7 +54,7 @@ export const AkrmnaPayHub: React.FC = () => {
     showToast,
   } = useAkrmna();
 
-  const [subTab, setSubTab] = useState<PaySectionTab>('platforms');
+  const [subTab, setSubTab] = useState<PaySectionTab>('pay_links');
 
   // Platform registration state
   const [newPid, setNewPid] = useState('');
@@ -278,6 +280,7 @@ export const AkrmnaPayHub: React.FC = () => {
           <div className="flex flex-wrap gap-2">
             {(
               [
+                ['pay_links', 'Pay Links (5 Options)'],
                 ['platforms', 'Options 1 & 2: PID & Products'],
                 ['subscriptions', 'Option 3: Subscriptions'],
                 ['community', 'Options 4 & 5: P2P & Community'],
@@ -289,16 +292,20 @@ export const AkrmnaPayHub: React.FC = () => {
                 key={id}
                 type="button"
                 onClick={() => setSubTab(id)}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                className={`px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer transition inline-flex items-center gap-1 ${
                   subTab === id ? 'ak-gold-btn' : 'border border-[var(--ak-border)] hover:border-[#C5A059]'
                 }`}
               >
+                {id === 'pay_links' && <Link2 className="w-3.5 h-3.5" />}
                 {label}
               </button>
             ))}
           </div>
         </div>
       </div>
+
+      {/* UIN-LOCKED PAY LINKS FOR ALL 5 OPTIONS */}
+      {subTab === 'pay_links' && <AkrmnaPayLinksPanel />}
 
       {/* OPTIONS 1 & 2: PID Platforms, Multi-Receiver Authorization, PN Inventory & Dual Widgets */}
       {subTab === 'platforms' && (
@@ -1372,7 +1379,12 @@ export const AkrmnaPayHub: React.FC = () => {
               <tbody>
                 {filteredTransactions.map((tx) => (
                   <tr key={tx.id} className="border-b border-[var(--ak-border)]/60">
-                    <td className="py-2.5 pr-3 font-mono-num font-bold">{tx.tid}</td>
+                    <td className="py-2.5 pr-3 font-mono-num font-bold">
+                      {tx.tid}
+                      {tx.payLinkId && (
+                        <span className="block text-[10px] font-normal opacity-70">{tx.payLinkId}</span>
+                      )}
+                    </td>
                     <td className="py-2.5 pr-3">{tx.optionType}</td>
                     <td className="py-2.5 pr-3 font-mono-num">{tx.pid || '—'}</td>
                     <td className="py-2.5 pr-3 font-mono-num">

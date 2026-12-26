@@ -70,17 +70,20 @@ const AkrmnaWorkspace: React.FC = () => {
 
   const [widgetCheckoutParams] = useState<{
     receiverUin: string;
+    issuerUin?: string;
     amountKaram: number;
     reference: string;
     pid?: string;
     pn?: string;
     optionType?: 'Option1' | 'Option2' | 'Option3' | 'Option4' | 'Option5';
+    lockOption?: boolean;
+    payLinkId?: string;
     subscriptionPlanId?: string;
     initialItems?: { pn: string; receiverUin: string; productName?: string; unitPriceKaram?: number; quantity: number }[];
     parentOrigin?: string;
   } | null>(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('widgetCheckout') !== '1') return null;
+    if (params.get('widgetCheckout') !== '1' && params.get('payLink') !== '1') return null;
     let parsedItems: { pn: string; receiverUin: string; productName?: string; unitPriceKaram?: number; quantity: number }[] | undefined;
     const rawItems = params.get('items');
     if (rawItems) {
@@ -91,18 +94,34 @@ const AkrmnaWorkspace: React.FC = () => {
         // ignore invalid items param
       }
     }
-    const rawOpt = params.get('optionType') || '';
+    const rawOpt = (params.get('optionType') || '').trim();
     const validOpt = /^Option[1-5]$/.test(rawOpt)
       ? (rawOpt as 'Option1' | 'Option2' | 'Option3' | 'Option4' | 'Option5')
       : undefined;
+    const cleanToken = (v: string | null, max = 80): string | undefined => {
+      if (!v) return undefined;
+      const t = v.trim().slice(0, max);
+      return /^[a-zA-Z0-9_-]+$/.test(t) ? t : undefined;
+    };
+    const cleanUinList = (v: string | null, max = 200): string => {
+      if (!v) return '';
+      const t = v.trim().slice(0, max);
+      return /^[a-zA-Z0-9_, -]+$/.test(t) ? t : '';
+    };
+    const safeIssuer = cleanToken(params.get('issuerUin'), 64);
+    const safeReceiver = cleanUinList(params.get('receiverUin')) || safeIssuer || '';
+    const isPayLink = params.get('payLink') === '1' || params.get('lockOption') === '1' || Boolean(params.get('linkId'));
     return {
-      receiverUin: (params.get('receiverUin') || '').trim(),
+      receiverUin: safeReceiver,
+      issuerUin: safeIssuer,
       amountKaram: Number(params.get('amountKaram') || 0),
-      reference: (params.get('reference') || 'External Integration').slice(0, 200),
-      pid: (params.get('pid') || '').trim() || undefined,
-      pn: (params.get('pn') || '').trim() || undefined,
+      reference: (params.get('reference') || 'Akrmna Pay').slice(0, 200),
+      pid: cleanToken(params.get('pid'), 64),
+      pn: cleanToken(params.get('pn'), 64),
       optionType: validOpt,
-      subscriptionPlanId: (params.get('subscriptionPlanId') || '').trim() || undefined,
+      lockOption: isPayLink,
+      payLinkId: cleanToken(params.get('linkId'), 80),
+      subscriptionPlanId: cleanToken(params.get('subscriptionPlanId'), 100),
       initialItems: parsedItems,
       parentOrigin: params.get('origin') || undefined,
     };
@@ -116,11 +135,14 @@ const AkrmnaWorkspace: React.FC = () => {
           open={widgetStandaloneOpen}
           standalone
           receiverUin={widgetCheckoutParams.receiverUin}
+          issuerUin={widgetCheckoutParams.issuerUin}
           amountKaram={widgetCheckoutParams.amountKaram}
           reference={widgetCheckoutParams.reference}
           pid={widgetCheckoutParams.pid}
           pn={widgetCheckoutParams.pn}
           optionType={widgetCheckoutParams.optionType}
+          lockOption={widgetCheckoutParams.lockOption}
+          payLinkId={widgetCheckoutParams.payLinkId}
           subscriptionPlanId={widgetCheckoutParams.subscriptionPlanId}
           initialItems={widgetCheckoutParams.initialItems}
           feePct={adminConfig.monthlyServiceFeePct || 1}
