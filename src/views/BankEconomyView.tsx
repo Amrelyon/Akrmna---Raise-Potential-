@@ -812,12 +812,20 @@ export const BankEconomyView: React.FC = () => {
               </div>
 
               <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="text-base font-bold flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-[#C5A059]" /> Authenticated Service Log Feed ({recognitions.length})
+                    <ShieldCheck className="w-4 h-4 text-[#C5A059]" /> Service Log Feed ({recognitions.length})
                   </h2>
+                  {(() => {
+                    const pendingCount = recognitions.filter((x) => x.confirmationStatus === 'Pending Confirmation').length;
+                    return pendingCount > 0 ? (
+                      <span className="text-[11px] font-semibold text-amber-600">
+                        {pendingCount} Unverified (Stays until confirmed or denied)
+                      </span>
+                    ) : null;
+                  })()}
                 </div>
-                <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
                   {recognitions.map((r) => {
                     const isTaggedVoter = r.taggedConfirmationIds
                       ? r.taggedConfirmationIds.includes(currentUser.uid)
@@ -857,7 +865,9 @@ export const BankEconomyView: React.FC = () => {
                             }`}
                           >
                             {r.confirmationStatus === 'Pending Confirmation'
-                              ? 'Unverified (Pending Tag) — Can\'t Deal'
+                              ? (r.taggedConfirmationIds?.length || 0) === 0
+                                ? 'Unverified (Pending Tag) — Stays Until Verified or Denied'
+                                : 'Pending Confirmation — Awaiting Verifier'
                               : r.confirmationStatus || 'Authenticated'}{' '}
                             · +{r.karamGenerated} K
                           </span>
@@ -914,8 +924,12 @@ export const BankEconomyView: React.FC = () => {
                                 {lbl}
                               </span>
                             ))}
+                          </div>
+                        )}
+                        {(canVoteNow || (r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0)) && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
                             {canVoteNow && (
-                              <div className="ml-auto flex items-center gap-1">
+                              <div className="flex items-center gap-1">
                                 <button
                                   type="button"
                                   onClick={() => handleVoteServiceLog(r.id, 'confirm')}
@@ -936,6 +950,29 @@ export const BankEconomyView: React.FC = () => {
                                 </button>
                               </div>
                             )}
+                            {r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0 && (
+                              <div className="ml-auto flex items-center gap-1.5">
+                                {r.recipientCredited ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
+                                    <CheckCircle2 className="w-3 h-3" /> Claimed +{r.karamGenerated} K
+                                  </span>
+                                ) : isEscrowHeld ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
+                                    <Clock className="w-3 h-3" /> 24h Escrow Hold · {new Date(holdMs).toLocaleString()}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => void claimVerifiedKaram(r.id)}
+                                    className="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="w-3 h-3" /> Claim +{r.karamGenerated} K
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                           {r.fromUid === currentUser.uid &&
                             !r.noConfirmationNeeded &&
                             r.confirmationStatus === 'Pending Confirmation' &&
@@ -985,29 +1022,6 @@ export const BankEconomyView: React.FC = () => {
                                 </div>
                               );
                             })()}
-                          {r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0 && (
-                              <div className="ml-auto flex items-center gap-1.5">
-                                {r.recipientCredited ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                                    <CheckCircle2 className="w-3 h-3" /> Claimed +{r.karamGenerated} K
-                                  </span>
-                                ) : isEscrowHeld ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
-                                    <Clock className="w-3 h-3" /> 24h Escrow Hold · {new Date(holdMs).toLocaleString()}
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => void claimVerifiedKaram(r.id)}
-                                    className="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <ShieldCheck className="w-3 h-3" /> Claim +{r.karamGenerated} K
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )}
                       </div>
                     );
                   })}

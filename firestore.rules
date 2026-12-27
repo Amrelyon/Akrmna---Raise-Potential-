@@ -1186,7 +1186,14 @@ service cloud.firestore {
       allow delete: if isValidId(recordId) && isVerified() &&
         (
           (existing().domain == 'platform_announcement' && isAdmin()) ||
-          (existing().domain != 'platform_announcement' && (existing().ownerUid == request.auth.uid || isAdmin())) ||
+          (existing().domain == 'recognition_record' && (
+            isAdmin() || (
+              existing().ownerUid == request.auth.uid &&
+              'payload' in existing() &&
+              existing().payload.confirmationStatus != 'Pending Confirmation'
+            )
+          )) ||
+          (!(existing().domain in ['platform_announcement', 'recognition_record']) && (existing().ownerUid == request.auth.uid || isAdmin())) ||
           (
             existing().domain == 'group_room' &&
             'payload' in existing() &&

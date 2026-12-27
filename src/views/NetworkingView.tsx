@@ -1301,7 +1301,9 @@ export const NetworkingView: React.FC = () => {
                         }`}
                       >
                         {r.confirmationStatus === 'Pending Confirmation'
-                          ? 'Unverified (Pending Tag) — Can\'t Deal'
+                          ? (r.taggedConfirmationIds?.length || 0) === 0
+                            ? 'Unverified (Pending Tag) — Stays Until Verified or Denied'
+                            : 'Pending Confirmation — Awaiting Verifier'
                           : r.confirmationStatus}
                       </span>
                     )}
@@ -1364,8 +1366,12 @@ export const NetworkingView: React.FC = () => {
                         </span>
                       );
                     })}
+                  </div>
+                )}
+                {(canVoteNow || (r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0)) && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                     {canVoteNow && (
-                      <div className="ml-auto flex items-center gap-1">
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => void voteServiceRecognition(r.id, 'confirm')}
@@ -1386,6 +1392,29 @@ export const NetworkingView: React.FC = () => {
                         </button>
                       </div>
                     )}
+                    {r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0 && (
+                      <div className="ml-auto flex items-center gap-1.5">
+                        {r.recipientCredited ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
+                            <CheckCircle2 className="w-3 h-3" /> Claimed +{r.karamGenerated} K
+                          </span>
+                        ) : isEscrowHeld ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
+                            <Clock className="w-3 h-3" /> 24h Escrow Hold · {new Date(holdMs).toLocaleString()}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void claimVerifiedKaram(r.id)}
+                            className="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <ShieldCheck className="w-3 h-3" /> Claim +{r.karamGenerated} K
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
                     {r.fromUid === currentUser.uid &&
                       !r.noConfirmationNeeded &&
                       r.confirmationStatus === 'Pending Confirmation' &&
@@ -1435,36 +1464,18 @@ export const NetworkingView: React.FC = () => {
                           </div>
                         );
                       })()}
-                    {r.toUid === currentUser.uid && r.confirmationStatus === 'Authenticated' && r.karamGenerated > 0 && (
-                      <div className="ml-auto flex items-center gap-1.5">
-                        {r.recipientCredited ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                            <CheckCircle2 className="w-3 h-3" /> Claimed +{r.karamGenerated} K
-                          </span>
-                        ) : isEscrowHeld ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
-                            <Clock className="w-3 h-3" /> 24h Escrow Hold · {new Date(holdMs).toLocaleString()}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void claimVerifiedKaram(r.id)}
-                            className="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <ShieldCheck className="w-3 h-3" /> Claim +{r.karamGenerated} K
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
                 <p className="text-sm">{r.comment}</p>
                 <MediaBlock media={r.media} compact />
                 <ParticipationControls
                   compact
                   isOwner={r.fromUid === currentUser.uid}
                   isAdmin={isAdminUser}
-                  hasChildParticipation={Boolean(r.reply)}
+                  hasChildParticipation={
+                    Boolean(r.reply) ||
+                    r.confirmationStatus === 'Pending Confirmation' ||
+                    (r.confirmedByUids?.length || 0) > 0 ||
+                    (r.deniedByUids?.length || 0) > 0
+                  }
                   editLog={r.editLog}
                   initialMedia={{ text: r.comment, ...(r.media || {}) }}
                   onSaveEdit={(nextMedia, summary) => {
@@ -1493,6 +1504,10 @@ export const NetworkingView: React.FC = () => {
                     showToast('Recognition updated & logged.', 'success');
                   }}
                   onDelete={() => {
+                    if (!isAdminUser && r.confirmationStatus === 'Pending Confirmation') {
+                      showToast('Unverified service logs stay until confirmed or denied.', 'info');
+                      return;
+                    }
                     setRecognitions((prev) => prev.filter((x) => x.id !== r.id));
                     void deleteRecordFromFirestore('platform_records', r.id);
                     showToast('Deleted recognition.', 'info');

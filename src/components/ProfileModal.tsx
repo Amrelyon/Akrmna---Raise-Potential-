@@ -576,6 +576,7 @@ export const ProfileModal: React.FC = () => {
         : 'Pending Confirmation',
       comment: recComment.trim(),
       createdAt: new Date().toISOString(),
+      isMock: false,
     };
     setRecognitions((prev) => [rec, ...prev]);
     void syncRecordToFirestore(
@@ -1812,7 +1813,9 @@ export const ProfileModal: React.FC = () => {
                                 }`}
                               >
                                 {r.confirmationStatus === 'Pending Confirmation'
-                                  ? 'Unverified (Pending Tag) — Can\'t Deal'
+                                  ? (r.taggedConfirmationIds?.length || 0) === 0
+                                    ? 'Unverified (Pending Tag) — Stays Until Verified or Denied'
+                                    : 'Pending Confirmation — Awaiting Verifier'
                                   : r.confirmationStatus}
                               </span>
                             )}
@@ -2021,7 +2024,9 @@ export const ProfileModal: React.FC = () => {
                             }`}
                           >
                             {r.confirmationStatus === 'Pending Confirmation'
-                              ? 'Unverified (Pending Tag) — Can\'t Deal'
+                              ? (r.taggedConfirmationIds?.length || 0) === 0
+                                ? 'Unverified (Pending Tag) — Stays Until Verified or Denied'
+                                : 'Pending Confirmation — Awaiting Verifier'
                               : r.confirmationStatus}
                           </span>
                         )}
