@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Bot,
   CheckCircle2,
   Code2,
@@ -15,6 +17,7 @@ import {
   HardDrive,
   Layers,
   Lock,
+  Pencil,
   Play,
   Plus,
   Radio,
@@ -220,9 +223,27 @@ interface GeneratedPhysicalBuildGuide {
   summary: string;
   totalEstimatedCostUsd: number;
   totalEstimatedCostKaram: number;
+  karamToUsd?: number;
   patentInfo: PatentAnalysis;
   steps: GeneratedPhysicalBuildStep[];
   groundedSourcesCount: number;
+}
+
+interface EditablePublishedBlueprintDraft {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  imageUrl: string;
+  serviceLocationsText: string;
+  guidePriceKaram: number;
+  hirePriceKaram: number;
+  productPriceKaram: number;
+  projectName: string;
+  functionName: string;
+  guideTitle: string;
+  steps: GeneratedPhysicalBuildStep[];
+  editNote: string;
 }
 
 export const TechnologyEngineeringView: React.FC = () => {
@@ -381,7 +402,56 @@ export const TechnologyEngineeringView: React.FC = () => {
     hirePriceKaram: 100,
     productPriceKaram: 350,
   });
+  const [aiPhysServiceLocations, setAiPhysServiceLocations] = useState('');
+  const [aiPhysCoverImageUrl, setAiPhysCoverImageUrl] = useState('');
   const [aiPhysPublishing, setAiPhysPublishing] = useState(false);
+
+  // Full inline editor for published Physical Engineering blueprints (info, pricing & build guide steps)
+  const [editingPhysDraft, setEditingPhysDraft] = useState<EditablePublishedBlueprintDraft | null>(null);
+  const [savingPhysDraft, setSavingPhysDraft] = useState(false);
+
+  const karamUsdRate = useMemo(
+    () => Math.max(0.01, Number(adminConfig.karamToUsd) || 16),
+    [adminConfig.karamToUsd]
+  );
+
+  const formatUsdFromKaram = (karam: number) =>
+    (Math.max(0, Number(karam) || 0) * karamUsdRate).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  const formatUsdValue = (usd: number) =>
+    Math.max(0, Number(usd) || 0).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  const recalcAiStepsTotals = (steps: GeneratedPhysicalBuildStep[]) => {
+    const totalEstimatedCostKaram = Number(
+      steps.reduce((sum, s) => sum + Math.max(0, Number(s.estimatedCostKaram) || 0), 0).toFixed(2)
+    );
+    const totalEstimatedCostUsd = Number(
+      steps.reduce((sum, s) => sum + Math.max(0, Number(s.estimatedCostUsd) || 0), 0).toFixed(2)
+    );
+    return { totalEstimatedCostKaram, totalEstimatedCostUsd };
+  };
+
+  const makeBlankBuildStep = (nextNumber: number): GeneratedPhysicalBuildStep => ({
+    id: `aiphys-step-${Date.now()}-${nextNumber}`,
+    stepNumber: nextNumber,
+    title: `Stage ${nextNumber}: New Build Step`,
+    instructions: '',
+    estimatedCostUsd: 0,
+    estimatedCostKaram: 0,
+    measurements: '',
+    tools: '',
+    materials: '',
+    warnings: '',
+    shoppingLinks: [],
+    youtubeUrl: '',
+    youtubeTitle: '',
+  });
 
   // AOL State
   const [connectorPlatform, setConnectorPlatform] = useState<AOLConnectorPlatform>('Windows');
@@ -1137,6 +1207,7 @@ export const TechnologyEngineeringView: React.FC = () => {
           category: aiPhysCategory,
           skillLevel: aiPhysSkill,
           budgetKaram,
+          karamToUsd: karamUsdRate,
           preferredRegion,
           existingPlatformPatents: collectExistingPlatformPatents(),
         }),
@@ -1165,14 +1236,36 @@ export const TechnologyEngineeringView: React.FC = () => {
         return;
       }
 
-      setAiPhysGuide(data.guide);
-      const bomTotal = Math.max(0, Number(data.guide.totalEstimatedCostKaram) || 0);
-      setAiPhysPublishPricing({
-        guidePriceKaram: Math.max(10, Math.round(Math.min(500, Math.max(20, bomTotal * 0.15)))),
-        hirePriceKaram: Math.max(50, Math.round(Math.max(100, bomTotal * 0.75))),
-        productPriceKaram: Math.max(80, Math.round(Math.max(200, bomTotal * 1.4))),
+      const normalizedGuideSteps: GeneratedPhysicalBuildStep[] = data.guide.steps.map((st, idx) => {
+        const usd = Math.max(0, Number(st.estimatedCostUsd) || 0);
+        const karam = usd > 0 ? Number((usd / karamUsdRate).toFixed(2)) : Math.max(0, Number(st.estimatedCostKaram) || 0);
+        return {
+          ...st,
+          stepNumber: idx + 1,
+          estimatedCostUsd: Number((usd > 0 ? usd : karam * karamUsdRate).toFixed(2)),
+          estimatedCostKaram: karam,
+        };
       });
-      showToast(`Generated ${data.guide.steps.length}-stage AI build guide for "${data.guide.projectName}".`, 'success');
+      const totals = recalcAiStepsTotals(normalizedGuideSteps);
+      const liveGuide: GeneratedPhysicalBuildGuide = {
+        ...data.guide,
+        karamToUsd: karamUsdRate,
+        steps: normalizedGuideSteps,
+        ...totals,
+      };
+      setAiPhysGuide(liveGuide);
+      setAiPhysServiceLocations([currentUser.city, currentUser.country].filter(Boolean).join(', ') || 'Global');
+      setAiPhysCoverImageUrl('');
+      const bomKaram = Math.max(0, totals.totalEstimatedCostKaram);
+      setAiPhysPublishPricing({
+        guidePriceKaram: Number(Math.max(0.5, Math.min(250, bomKaram > 0 ? bomKaram * 0.15 : 2)).toFixed(2)),
+        hirePriceKaram: Number(Math.max(2, bomKaram > 0 ? bomKaram * 0.75 : 8).toFixed(2)),
+        productPriceKaram: Number(Math.max(3, bomKaram > 0 ? bomKaram * 1.4 : 15).toFixed(2)),
+      });
+      showToast(
+        `Generated ${liveGuide.steps.length}-stage AI build guide (${totals.totalEstimatedCostKaram} K ≈ $${formatUsdValue(totals.totalEstimatedCostUsd)} USD).`,
+        'success'
+      );
     } catch (err) {
       const msg =
         err instanceof Error && err.message
@@ -1182,6 +1275,173 @@ export const TechnologyEngineeringView: React.FC = () => {
       showToast(msg, 'error');
     } finally {
       setAiPhysLoading(false);
+    }
+  };
+
+  const updateAiGuideStep = (
+    stepIndex: number,
+    updater: (step: GeneratedPhysicalBuildStep) => GeneratedPhysicalBuildStep
+  ) => {
+    setAiPhysGuide((g) => {
+      if (!g) return g;
+      const nextSteps = g.steps
+        .map((st, idx) => (idx === stepIndex ? updater(st) : st))
+        .map((st, idx) => ({ ...st, stepNumber: idx + 1 }));
+      return { ...g, steps: nextSteps, ...recalcAiStepsTotals(nextSteps) };
+    });
+  };
+
+  const moveAiGuideStep = (stepIndex: number, delta: -1 | 1) => {
+    setAiPhysGuide((g) => {
+      if (!g) return g;
+      const target = stepIndex + delta;
+      if (target < 0 || target >= g.steps.length) return g;
+      const copy = [...g.steps];
+      const [item] = copy.splice(stepIndex, 1);
+      copy.splice(target, 0, item);
+      const nextSteps = copy.map((st, idx) => ({ ...st, stepNumber: idx + 1 }));
+      return { ...g, steps: nextSteps, ...recalcAiStepsTotals(nextSteps) };
+    });
+  };
+
+  const openPublishedBlueprintEditor = (prod: PhysicalEngineeringProduct) => {
+    const primaryFn = prod.projectStructure.functions[0];
+    const primaryGuide = primaryFn?.guides[0];
+    const flattenedSteps: GeneratedPhysicalBuildStep[] = prod.projectStructure.functions.flatMap((fn) =>
+      fn.guides.flatMap((g) => g.steps)
+    ).map((st, idx) => {
+      const estK = Math.max(0, Number(st.estimatedCost) || 0);
+      const estUsd =
+        st.estimatedCostUsd !== undefined && Number.isFinite(Number(st.estimatedCostUsd))
+          ? Number(Number(st.estimatedCostUsd).toFixed(2))
+          : Number((estK * karamUsdRate).toFixed(2));
+      const shopLinks = (st.shoppingLinks || []).map((lnk, li) =>
+        typeof lnk === 'string'
+          ? { label: `Supplier #${li + 1}`, url: lnk }
+          : { label: lnk.label || `Supplier #${li + 1}`, url: lnk.url || '' }
+      );
+      return {
+        id: st.id || `edit-step-${Date.now()}-${idx + 1}`,
+        stepNumber: idx + 1,
+        title: st.title || `Stage ${idx + 1}`,
+        instructions: st.text || '',
+        estimatedCostKaram: estK,
+        estimatedCostUsd: estUsd,
+        measurements: st.measurement || '',
+        tools: st.tools || '',
+        materials: st.materials || '',
+        warnings: st.warnings || '',
+        shoppingLinks: shopLinks,
+        youtubeUrl: st.videoUrl || '',
+        youtubeTitle: st.youtubeTitle || '',
+      };
+    });
+
+    setEditingPhysDraft({
+      id: prod.id,
+      title: prod.title,
+      category: prod.category,
+      description: prod.description,
+      imageUrl: prod.imageUrl || '',
+      serviceLocationsText: (prod.serviceLocations || []).join(', '),
+      guidePriceKaram: prod.guidePriceKaram,
+      hirePriceKaram: prod.hirePriceKaram,
+      productPriceKaram: prod.productPriceKaram,
+      projectName: prod.projectStructure.projectName || prod.title,
+      functionName: primaryFn?.functionName || 'Primary Engineering Assembly',
+      guideTitle: primaryGuide?.guideTitle || `Full ${flattenedSteps.length}-Stage Build & Tooling Guide`,
+      steps: flattenedSteps.length > 0 ? flattenedSteps : [makeBlankBuildStep(1)],
+      editNote: '',
+    });
+  };
+
+  const handleSavePublishedBlueprintDraft = async (prod: PhysicalEngineeringProduct) => {
+    if (!editingPhysDraft || editingPhysDraft.id !== prod.id) return;
+    if (!requireAuth('edit a physical engineering blueprint')) return;
+    if (!editingPhysDraft.title.trim()) {
+      showToast('Blueprint title cannot be empty.', 'error');
+      return;
+    }
+
+    setSavingPhysDraft(true);
+    try {
+      const mappedSteps = editingPhysDraft.steps.map((st, idx) => ({
+        id: st.id || `phys-step-${Date.now()}-${idx + 1}`,
+        stepNumber: idx + 1,
+        title: st.title.trim() || `Stage ${idx + 1}`,
+        text: st.instructions.trim(),
+        estimatedCost: Math.max(0, Number(st.estimatedCostKaram) || 0),
+        estimatedCostUsd: Math.max(0, Number(st.estimatedCostUsd) || 0),
+        measurement: st.measurements.trim(),
+        tools: st.tools.trim(),
+        materials: st.materials.trim(),
+        warnings: st.warnings.trim(),
+        shoppingLinks: st.shoppingLinks
+          .map((lnk) => ({ label: lnk.label.trim() || 'Supplier Link', url: sanitizeHttpUrl(lnk.url) || '' }))
+          .filter((lnk) => Boolean(lnk.url)),
+        videoUrl: sanitizeHttpUrl(st.youtubeUrl) || undefined,
+        youtubeTitle: st.youtubeTitle.trim() || undefined,
+      }));
+      const totalBom = Number(mappedSteps.reduce((s, st) => s + (st.estimatedCost || 0), 0).toFixed(2));
+      const serviceLocations = editingPhysDraft.serviceLocationsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updatedProd: PhysicalEngineeringProduct = {
+        ...prod,
+        title: editingPhysDraft.title.trim(),
+        category: editingPhysDraft.category,
+        description: editingPhysDraft.description.trim(),
+        imageUrl: sanitizeHttpUrl(editingPhysDraft.imageUrl) || prod.imageUrl || ASSETS.blueprintHardware,
+        serviceLocations: serviceLocations.length > 0 ? serviceLocations : prod.serviceLocations,
+        guidePriceKaram: Math.max(0.1, Number(editingPhysDraft.guidePriceKaram) || prod.guidePriceKaram),
+        hirePriceKaram: Math.max(0.1, Number(editingPhysDraft.hirePriceKaram) || prod.hirePriceKaram),
+        productPriceKaram: Math.max(0.1, Number(editingPhysDraft.productPriceKaram) || prod.productPriceKaram),
+        projectStructure: {
+          projectName: editingPhysDraft.projectName.trim() || editingPhysDraft.title.trim(),
+          functions: [
+            {
+              functionName: editingPhysDraft.functionName.trim() || 'Primary Engineering Assembly',
+              guides: [
+                {
+                  guideTitle:
+                    editingPhysDraft.guideTitle.trim() || `Full ${mappedSteps.length}-Stage Build & Tooling Guide`,
+                  totalCost: totalBom,
+                  steps: mappedSteps,
+                },
+              ],
+            },
+          ],
+        },
+        editLog: [
+          ...(prod.editLog || []),
+          {
+            editedAt: new Date().toISOString(),
+            editorName: currentUser.displayName,
+            editorUin: currentUser.uin,
+            summary:
+              editingPhysDraft.editNote.trim() ||
+              `Updated blueprint details, pricing, and ${mappedSteps.length}-stage build guide.`,
+            previousText: prod.description,
+          },
+        ],
+      };
+
+      setPhysicalProducts((prev) => prev.map((x) => (x.id === prod.id ? updatedProd : x)));
+      await syncRecordToFirestore(
+        'physical_product',
+        updatedProd.id,
+        updatedProd.title,
+        updatedProd,
+        Boolean(updatedProd.isMock),
+        updatedProd.engineerUid
+      );
+      setEditingPhysDraft(null);
+      showToast(`Saved edits to "${updatedProd.title}" (info, prices & build guide).`, 'success');
+    } catch {
+      showToast('Could not save blueprint changes right now. Please try again.', 'error');
+    } finally {
+      setSavingPhysDraft(false);
     }
   };
 
@@ -1219,20 +1479,26 @@ export const TechnologyEngineeringView: React.FC = () => {
       const mappedSteps = aiPhysGuide.steps.map((st, idx) => ({
         id: st.id || `aiphys-step-${Date.now()}-${idx + 1}`,
         stepNumber: idx + 1,
-        title: st.title,
-        text: st.instructions,
+        title: st.title.trim() || `Stage ${idx + 1}`,
+        text: st.instructions.trim(),
         estimatedCost: Math.max(0, Number(st.estimatedCostKaram) || 0),
         estimatedCostUsd: Math.max(0, Number(st.estimatedCostUsd) || 0),
-        measurement: st.measurements,
-        tools: st.tools,
-        materials: st.materials,
-        warnings: st.warnings,
-        shoppingLinks: st.shoppingLinks,
-        videoUrl: st.youtubeUrl,
-        youtubeTitle: st.youtubeTitle,
+        measurement: st.measurements.trim(),
+        tools: st.tools.trim(),
+        materials: st.materials.trim(),
+        warnings: st.warnings.trim(),
+        shoppingLinks: st.shoppingLinks
+          .map((lnk) => ({ label: lnk.label.trim() || 'Supplier Link', url: sanitizeHttpUrl(lnk.url) || '' }))
+          .filter((lnk) => Boolean(lnk.url)),
+        videoUrl: sanitizeHttpUrl(st.youtubeUrl) || undefined,
+        youtubeTitle: st.youtubeTitle.trim() || undefined,
       }));
 
       const totalBom = Number(mappedSteps.reduce((sum, s) => sum + (s.estimatedCost || 0), 0).toFixed(2));
+      const serviceLocations = aiPhysServiceLocations
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
       const created: PhysicalEngineeringProduct = {
         id: `pep-${Date.now()}`,
         engineerUid: currentUser.uid,
@@ -1243,12 +1509,15 @@ export const TechnologyEngineeringView: React.FC = () => {
         description:
           aiPhysGuide.summary.trim() ||
           `AI-assisted ${aiPhysGuide.steps.length}-stage physical engineering blueprint generated with free Google AI.`,
-        imageUrl: ASSETS.blueprintHardware,
+        imageUrl: sanitizeHttpUrl(aiPhysCoverImageUrl) || ASSETS.blueprintHardware,
         editLog: [],
-        serviceLocations: [`${currentUser.city}, ${currentUser.country}`],
-        guidePriceKaram: Math.max(1, Number(aiPhysPublishPricing.guidePriceKaram) || 25),
-        hirePriceKaram: Math.max(1, Number(aiPhysPublishPricing.hirePriceKaram) || 100),
-        productPriceKaram: Math.max(1, Number(aiPhysPublishPricing.productPriceKaram) || 350),
+        serviceLocations:
+          serviceLocations.length > 0
+            ? serviceLocations
+            : [`${currentUser.city}, ${currentUser.country}`.replace(/^,\s*|,\s*$/g, '') || 'Global'],
+        guidePriceKaram: Math.max(0.1, Number(aiPhysPublishPricing.guidePriceKaram) || 1),
+        hirePriceKaram: Math.max(0.1, Number(aiPhysPublishPricing.hirePriceKaram) || 5),
+        productPriceKaram: Math.max(0.1, Number(aiPhysPublishPricing.productPriceKaram) || 10),
         projectStructure: {
           projectName: aiPhysGuide.projectName.trim(),
           functions: [
@@ -1278,6 +1547,7 @@ export const TechnologyEngineeringView: React.FC = () => {
       setAiPhysGuide(null);
       setAiPhysGoal('');
       setAiPhysError(null);
+      setAiPhysCoverImageUrl('');
       showToast(
         `Published ${mappedSteps.length}-stage AI blueprint "${created.title}" with non-exclusive 20% profit-share patent check.`,
         'success'
@@ -3395,16 +3665,21 @@ export const TechnologyEngineeringView: React.FC = () => {
                     <Sparkles className="w-5 h-5 text-[#9C7A35]" /> AI Physical Engineering Build Guide Generator
                   </h2>
                   <p className="text-xs opacity-80">
-                    Describe any physical build or machine. Powered by Google AI&apos;s free <strong>gemini-helium</strong> model on the server with Google Search grounding for parts, supplier links, YouTube tutorials, stage costs, and an internal non-exclusive 20% profit-share patent check.
+                    Describe any physical build or machine. Powered by Google AI&apos;s free <strong>gemini-helium</strong> model using the current Karam value (<strong>1 K = ${karamUsdRate} USD</strong>) with full USD equivalents, grounded supplier links, YouTube tutorials, and an internal non-exclusive 20% profit-share patent check.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAiPhysGuide(false)}
-                  className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white/80 text-xs font-semibold cursor-pointer"
-                >
-                  Close
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="px-2.5 py-1 rounded-lg bg-white border border-[#C5A059] text-[11px] font-bold font-mono-num">
+                    Live Rate: 1 K = ${karamUsdRate} USD
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAiPhysGuide(false)}
+                    className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white/80 text-xs font-semibold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
 
               <form onSubmit={(e) => void handleGenerateAiPhysicalGuide(e)} className="space-y-3 text-xs">
@@ -3452,13 +3727,18 @@ export const TechnologyEngineeringView: React.FC = () => {
                     <span className="font-bold block">Target Budget (Karam, Optional)</span>
                     <input
                       type="number"
-                      min={1}
+                      min={0.1}
                       step="any"
                       value={aiPhysBudget}
                       onChange={(e) => setAiPhysBudget(e.target.value)}
-                      placeholder="e.g., 250"
+                      placeholder="e.g., 20"
                       className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
                     />
+                    {aiPhysBudget.trim() && Number(aiPhysBudget) > 0 && (
+                      <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                        ≈ ${formatUsdFromKaram(Number(aiPhysBudget))} USD
+                      </span>
+                    )}
                   </label>
                   <label className="space-y-1 block">
                     <span className="font-bold block">Preferred Region (Optional)</span>
@@ -3506,14 +3786,14 @@ export const TechnologyEngineeringView: React.FC = () => {
 
               {aiPhysGuide && (
                 <div className="space-y-4 border-t border-[#C5A059]/40 pt-4">
-                  <div className="bg-white/90 rounded-xl p-4 border border-[#C5A059]/60 space-y-3 text-xs">
+                  <div className="bg-white/95 rounded-xl p-4 border border-[#C5A059]/60 space-y-3 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-[11px] font-bold uppercase tracking-wider text-[#9C7A35]">
-                          Generated Blueprint Preview · {aiPhysGuide.steps.length} Stages
+                          Editable Blueprint &amp; Build Guide · {aiPhysGuide.steps.length} Stages
                         </p>
-                        <p className="font-mono-num text-[11px] opacity-80">
-                          Total Est. BOM: <strong>{aiPhysGuide.totalEstimatedCostKaram} K</strong> (~${aiPhysGuide.totalEstimatedCostUsd} USD)
+                        <p className="font-mono-num text-[11px] opacity-85">
+                          Total Est. BOM: <strong>{aiPhysGuide.totalEstimatedCostKaram} K</strong> (≈ <strong>${formatUsdValue(aiPhysGuide.totalEstimatedCostUsd)} USD</strong> at 1 K = ${karamUsdRate} USD)
                           {aiPhysGuide.groundedSourcesCount > 0 && (
                             <> · {aiPhysGuide.groundedSourcesCount} grounded web sources</>
                           )}
@@ -3538,7 +3818,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       <label className="sm:col-span-2 space-y-1 block">
                         <span className="font-bold block">Blueprint Title</span>
                         <input
@@ -3562,38 +3842,74 @@ export const TechnologyEngineeringView: React.FC = () => {
                           ))}
                         </select>
                       </label>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <label className="space-y-1 block">
-                          <span className="font-bold block text-[11px]">Guide (K)</span>
-                          <input
-                            type="number"
-                            min={1}
-                            value={aiPhysPublishPricing.guidePriceKaram}
-                            onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, guidePriceKaram: Number(e.target.value) }))}
-                            className="w-full px-2 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                          />
-                        </label>
-                        <label className="space-y-1 block">
-                          <span className="font-bold block text-[11px]">Hire (K)</span>
-                          <input
-                            type="number"
-                            min={1}
-                            value={aiPhysPublishPricing.hirePriceKaram}
-                            onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, hirePriceKaram: Number(e.target.value) }))}
-                            className="w-full px-2 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                          />
-                        </label>
-                        <label className="space-y-1 block">
-                          <span className="font-bold block text-[11px]">Unit (K)</span>
-                          <input
-                            type="number"
-                            min={1}
-                            value={aiPhysPublishPricing.productPriceKaram}
-                            onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, productPriceKaram: Number(e.target.value) }))}
-                            className="w-full px-2 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
-                          />
-                        </label>
-                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="space-y-1 block">
+                        <span className="font-bold block">Service Locations (comma-separated)</span>
+                        <input
+                          type="text"
+                          value={aiPhysServiceLocations}
+                          onChange={(e) => setAiPhysServiceLocations(e.target.value)}
+                          placeholder="e.g., Riyadh, Saudi Arabia, Global"
+                          className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                        />
+                      </label>
+                      <label className="space-y-1 block">
+                        <span className="font-bold block">Cover Image URL (Optional)</span>
+                        <input
+                          type="url"
+                          value={aiPhysCoverImageUrl}
+                          onChange={(e) => setAiPhysCoverImageUrl(e.target.value)}
+                          placeholder="https://example.com/blueprint-cover.jpg"
+                          className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <label className="space-y-1 block">
+                        <span className="font-bold block">Step Guide Price (Karam)</span>
+                        <input
+                          type="number"
+                          min={0.1}
+                          step="any"
+                          value={aiPhysPublishPricing.guidePriceKaram}
+                          onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, guidePriceKaram: Number(e.target.value) }))}
+                          className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                        />
+                        <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                          ≈ ${formatUsdFromKaram(aiPhysPublishPricing.guidePriceKaram)} USD
+                        </span>
+                      </label>
+                      <label className="space-y-1 block">
+                        <span className="font-bold block">Hire Engineer Price (Karam)</span>
+                        <input
+                          type="number"
+                          min={0.1}
+                          step="any"
+                          value={aiPhysPublishPricing.hirePriceKaram}
+                          onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, hirePriceKaram: Number(e.target.value) }))}
+                          className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                        />
+                        <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                          ≈ ${formatUsdFromKaram(aiPhysPublishPricing.hirePriceKaram)} USD
+                        </span>
+                      </label>
+                      <label className="space-y-1 block">
+                        <span className="font-bold block">Physical Product Price (Karam)</span>
+                        <input
+                          type="number"
+                          min={0.1}
+                          step="any"
+                          value={aiPhysPublishPricing.productPriceKaram}
+                          onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, productPriceKaram: Number(e.target.value) }))}
+                          className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                        />
+                        <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                          ≈ ${formatUsdFromKaram(aiPhysPublishPricing.productPriceKaram)} USD
+                        </span>
+                      </label>
                     </div>
 
                     <label className="space-y-1 block">
@@ -3617,41 +3933,254 @@ export const TechnologyEngineeringView: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="space-y-2.5">
-                    {aiPhysGuide.steps.map((st) => (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <h3 className="font-bold uppercase tracking-wider text-[#9C7A35]">
+                      Edit Build Guide Stages ({aiPhysGuide.steps.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAiPhysGuide((g) => {
+                          if (!g) return g;
+                          const nextSteps = [...g.steps, makeBlankBuildStep(g.steps.length + 1)];
+                          return { ...g, steps: nextSteps, ...recalcAiStepsTotals(nextSteps) };
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#C5A059]/10"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Stage
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {aiPhysGuide.steps.map((st, idx) => (
                       <div
                         key={st.id}
-                        className="bg-white/90 text-[#1A1610] rounded-xl p-3.5 text-xs space-y-1.5 border border-[#C5A059]/50"
+                        className="bg-white/95 text-[#1A1610] rounded-xl p-3.5 text-xs space-y-2.5 border border-[#C5A059]/50"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
-                          <span>
-                            Stage {st.stepNumber}: {st.title}
-                          </span>
-                          <span className="font-mono-num text-[#9C7A35]">
-                            {st.estimatedCostKaram} K est. (~${st.estimatedCostUsd} USD)
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-[#9C7A35]">Stage {st.stepNumber}</span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveAiGuideStep(idx, -1)}
+                              title="Move stage up"
+                              className="p-1 rounded border border-[#C5A059]/60 disabled:opacity-40 cursor-pointer"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === aiPhysGuide.steps.length - 1}
+                              onClick={() => moveAiGuideStep(idx, 1)}
+                              title="Move stage down"
+                              className="p-1 rounded border border-[#C5A059]/60 disabled:opacity-40 cursor-pointer"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={aiPhysGuide.steps.length <= 1}
+                              onClick={() =>
+                                setAiPhysGuide((g) => {
+                                  if (!g || g.steps.length <= 1) return g;
+                                  const nextSteps = g.steps
+                                    .filter((_, sIdx) => sIdx !== idx)
+                                    .map((x, sIdx) => ({ ...x, stepNumber: sIdx + 1 }));
+                                  return { ...g, steps: nextSteps, ...recalcAiStepsTotals(nextSteps) };
+                                })
+                              }
+                              title="Delete stage"
+                              className="p-1 rounded border border-red-300 text-red-700 disabled:opacity-40 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                        {st.instructions && <p className="opacity-90">{st.instructions}</p>}
-                        {st.measurements && (
-                          <p>
-                            <strong>Measurements:</strong> {st.measurements}
-                          </p>
-                        )}
-                        {st.tools && (
-                          <p>
-                            <strong>Tools:</strong> {st.tools}
-                          </p>
-                        )}
-                        {st.materials && (
-                          <p>
-                            <strong>Materials:</strong> {st.materials}
-                          </p>
-                        )}
-                        {st.warnings && (
-                          <p className="text-red-700">
-                            <strong>Safety Warning:</strong> {st.warnings}
-                          </p>
-                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                          <label className="sm:col-span-6 space-y-1 block">
+                            <span className="font-bold block text-[11px]">Stage Title</span>
+                            <input
+                              type="text"
+                              value={st.title}
+                              onChange={(e) => updateAiGuideStep(idx, (s) => ({ ...s, title: e.target.value }))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="sm:col-span-3 space-y-1 block">
+                            <span className="font-bold block text-[11px]">Est. Cost (Karam)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={st.estimatedCostKaram}
+                              onChange={(e) => {
+                                const k = Math.max(0, Number(e.target.value) || 0);
+                                updateAiGuideStep(idx, (s) => ({
+                                  ...s,
+                                  estimatedCostKaram: k,
+                                  estimatedCostUsd: Number((k * karamUsdRate).toFixed(2)),
+                                }));
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059] font-mono-num"
+                            />
+                          </label>
+                          <label className="sm:col-span-3 space-y-1 block">
+                            <span className="font-bold block text-[11px]">USD Equivalent ($)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="any"
+                              value={st.estimatedCostUsd}
+                              onChange={(e) => {
+                                const u = Math.max(0, Number(e.target.value) || 0);
+                                updateAiGuideStep(idx, (s) => ({
+                                  ...s,
+                                  estimatedCostUsd: u,
+                                  estimatedCostKaram: Number((u / karamUsdRate).toFixed(2)),
+                                }));
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059] font-mono-num"
+                            />
+                          </label>
+                        </div>
+
+                        <label className="space-y-1 block">
+                          <span className="font-bold block text-[11px]">Instructions</span>
+                          <textarea
+                            rows={2}
+                            value={st.instructions}
+                            onChange={(e) => updateAiGuideStep(idx, (s) => ({ ...s, instructions: e.target.value }))}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                          />
+                        </label>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                          <label className="space-y-1 block">
+                            <span className="font-bold block text-[11px]">Measurements</span>
+                            <input
+                              type="text"
+                              value={st.measurements}
+                              onChange={(e) => updateAiGuideStep(idx, (s) => ({ ...s, measurements: e.target.value }))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block text-[11px]">Tools</span>
+                            <input
+                              type="text"
+                              value={st.tools}
+                              onChange={(e) => updateAiGuideStep(idx, (s) => ({ ...s, tools: e.target.value }))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block text-[11px]">Materials</span>
+                            <input
+                              type="text"
+                              value={st.materials}
+                              onChange={(e) => updateAiGuideStep(idx, (s) => ({ ...s, materials: e.target.value }))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block text-[11px] text-red-700">Safety Warnings</span>
+                            <input
+                              type="text"
+                              value={st.warnings}
+                              onChange={(e) => updateAiGuideStep(idx, (s) => ({ ...s, warnings: e.target.value }))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-red-200"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <label className="space-y-1 block">
+                            <span className="font-bold block text-[11px]">YouTube Tutorial Title</span>
+                            <input
+                              type="text"
+                              value={st.youtubeTitle}
+                              onChange={(e) => updateAiGuideStep(idx, (s) => ({ ...s, youtubeTitle: e.target.value }))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block text-[11px]">YouTube URL</span>
+                            <input
+                              type="url"
+                              value={st.youtubeUrl}
+                              onChange={(e) => updateAiGuideStep(idx, (s) => ({ ...s, youtubeUrl: e.target.value }))}
+                              placeholder="https://www.youtube.com/watch?v=..."
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-[11px]">Supplier / Shopping Links</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateAiGuideStep(idx, (s) => ({
+                                  ...s,
+                                  shoppingLinks: [...s.shoppingLinks, { label: '', url: '' }],
+                                }))
+                              }
+                              className="text-[11px] font-semibold text-[#9C7A35] underline cursor-pointer"
+                            >
+                              + Add Link
+                            </button>
+                          </div>
+                          {st.shoppingLinks.map((lnk, li) => (
+                            <div key={li} className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
+                              <input
+                                type="text"
+                                value={lnk.label}
+                                placeholder="Label (e.g., McMaster-Carr)"
+                                onChange={(e) =>
+                                  updateAiGuideStep(idx, (s) => ({
+                                    ...s,
+                                    shoppingLinks: s.shoppingLinks.map((item, i) =>
+                                      i === li ? { ...item, label: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                className="sm:col-span-4 px-2 py-1 rounded border border-[#C5A059]/70 bg-white text-[11px]"
+                              />
+                              <input
+                                type="url"
+                                value={lnk.url}
+                                placeholder="https://..."
+                                onChange={(e) =>
+                                  updateAiGuideStep(idx, (s) => ({
+                                    ...s,
+                                    shoppingLinks: s.shoppingLinks.map((item, i) =>
+                                      i === li ? { ...item, url: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                className="sm:col-span-7 px-2 py-1 rounded border border-[#C5A059]/70 bg-white text-[11px]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateAiGuideStep(idx, (s) => ({
+                                    ...s,
+                                    shoppingLinks: s.shoppingLinks.filter((_, i) => i !== li),
+                                  }))
+                                }
+                                className="sm:col-span-1 px-2 py-1 rounded border border-red-200 text-red-700 text-[11px] cursor-pointer"
+                                title="Remove link"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           {st.shoppingLinks.map((lnk, li) => {
                             const safe = sanitizeHttpUrl(lnk.url);
@@ -3664,7 +4193,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#C5A059]/70 bg-white text-[#9C7A35] font-semibold hover:bg-[#C5A059]/10"
                               >
-                                <ShoppingBag className="w-3 h-3" /> {lnk.label} <ExternalLink className="w-3 h-3" />
+                                <ShoppingBag className="w-3 h-3" /> {lnk.label || `Supplier #${li + 1}`} <ExternalLink className="w-3 h-3" />
                               </a>
                             );
                           })}
@@ -3778,7 +4307,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                     <span className="block text-[11px] opacity-75">Fee to unlock instructions &amp; CAD files.</span>
                     <input
                       type="number"
-                      min={1}
+                      min={0.1}
                       step="any"
                       required
                       value={physForm.guidePriceKaram}
@@ -3786,13 +4315,16 @@ export const TechnologyEngineeringView: React.FC = () => {
                       placeholder="25"
                       className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
                     />
+                    <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                      ≈ ${formatUsdFromKaram(physForm.guidePriceKaram)} USD
+                    </span>
                   </label>
                   <label className="space-y-1 block">
                     <span className="font-bold block">Hire Engineer Price (Karam) <span className="text-red-700">*</span></span>
                     <span className="block text-[11px] opacity-75">Escrow fee to hire you to build it.</span>
                     <input
                       type="number"
-                      min={1}
+                      min={0.1}
                       step="any"
                       required
                       value={physForm.hirePriceKaram}
@@ -3800,13 +4332,16 @@ export const TechnologyEngineeringView: React.FC = () => {
                       placeholder="100"
                       className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
                     />
+                    <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                      ≈ ${formatUsdFromKaram(physForm.hirePriceKaram)} USD
+                    </span>
                   </label>
                   <label className="space-y-1 block">
                     <span className="font-bold block">Physical Product Price (Karam) <span className="text-red-700">*</span></span>
                     <span className="block text-[11px] opacity-75">Price for one finished built unit.</span>
                     <input
                       type="number"
-                      min={1}
+                      min={0.1}
                       step="any"
                       required
                       value={physForm.productPriceKaram}
@@ -3814,6 +4349,9 @@ export const TechnologyEngineeringView: React.FC = () => {
                       placeholder="350"
                       className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
                     />
+                    <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                      ≈ ${formatUsdFromKaram(physForm.productPriceKaram)} USD
+                    </span>
                   </label>
                   <label className="space-y-1 block">
                     <span className="font-bold block">Est. Parts / BOM Cost (Karam)</span>
@@ -3827,6 +4365,9 @@ export const TechnologyEngineeringView: React.FC = () => {
                       placeholder="140"
                       className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
                     />
+                    <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                      ≈ ${formatUsdFromKaram(physForm.estimatedCost)} USD
+                    </span>
                   </label>
                 </div>
               </div>
@@ -4190,6 +4731,25 @@ export const TechnologyEngineeringView: React.FC = () => {
                         onReport={(reason) => submitReport('PhysicalProduct', prod.id, prod.title, reason)}
                       />
 
+                      {(isEngineerOwner || isAdminUser) && (
+                        <div className="pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              editingPhysDraft?.id === prod.id
+                                ? setEditingPhysDraft(null)
+                                : openPublishedBlueprintEditor(prod)
+                            }
+                            className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-[#C5A059]/10 hover:bg-[#C5A059]/20 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-[#9C7A35]" />
+                            {editingPhysDraft?.id === prod.id
+                              ? 'Close Blueprint Editor'
+                              : 'Edit Blueprint Info, Prices & Build Guide'}
+                          </button>
+                        </div>
+                      )}
+
                       {/* 3 Escrow Purchase Paths */}
                       {!isEngineerOwner && (
                         <div className="space-y-2.5 pt-1">
@@ -4200,7 +4760,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                               onClick={() => void placeEngineeringOrder(prod.id, 'guide')}
                               className="ak-gold-btn px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
                             >
-                              Buy Step Guide ({prod.guidePriceKaram} K + {adminConfig.techFeePct}% fee)
+                              Buy Step Guide ({prod.guidePriceKaram} K ≈ ${formatUsdFromKaram(prod.guidePriceKaram)} + {adminConfig.techFeePct}% fee)
                             </button>
                             <button
                               type="button"
@@ -4208,7 +4768,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                               onClick={() => void placeEngineeringOrder(prod.id, 'hire')}
                               className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs font-semibold cursor-pointer disabled:opacity-50"
                             >
-                              Hire Engineer ({prod.hirePriceKaram} K + {adminConfig.techFeePct}% fee)
+                              Hire Engineer ({prod.hirePriceKaram} K ≈ ${formatUsdFromKaram(prod.hirePriceKaram)} + {adminConfig.techFeePct}% fee)
                             </button>
                             <button
                               type="button"
@@ -4216,7 +4776,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                               onClick={() => void placeEngineeringOrder(prod.id, 'product')}
                               className="px-3 py-2 rounded-lg border border-[#C5A059] text-xs font-semibold cursor-pointer disabled:opacity-50"
                             >
-                              Buy Product ({prod.productPriceKaram} K + {adminConfig.techFeePct}% fee)
+                              Buy Product ({prod.productPriceKaram} K ≈ ${formatUsdFromKaram(prod.productPriceKaram)} + {adminConfig.techFeePct}% fee)
                             </button>
                           </div>
 
@@ -4275,6 +4835,457 @@ export const TechnologyEngineeringView: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* FULL PUBLISHER EDITOR FOR INFO, PRICES & BUILD GUIDE */}
+                  {editingPhysDraft?.id === prod.id && (isEngineerOwner || isAdminUser) && (
+                    <div className="ak-gold-container rounded-2xl p-4 space-y-4 text-[#1A1610] text-xs border-2 border-[#C5A059]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#C5A059]/40 pb-2.5">
+                        <div>
+                          <h4 className="font-bold text-sm flex items-center gap-1.5">
+                            <Pencil className="w-4 h-4 text-[#9C7A35]" /> Edit Blueprint Info, Prices &amp; Build Guide
+                          </h4>
+                          <p className="text-[11px] opacity-80 font-mono-num">
+                            Live Rate: 1 K = ${karamUsdRate} USD · Draft BOM:{' '}
+                            <strong>{recalcAiStepsTotals(editingPhysDraft.steps).totalEstimatedCostKaram} K</strong> (≈ $
+                            {formatUsdValue(recalcAiStepsTotals(editingPhysDraft.steps).totalEstimatedCostUsd)} USD)
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPhysDraft(null)}
+                            className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingPhysDraft}
+                            onClick={() => void handleSavePublishedBlueprintDraft(prod)}
+                            className="ak-gold-btn px-3.5 py-1.5 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> {savingPhysDraft ? 'Saving...' : 'Save Blueprint Changes'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="bg-white/95 rounded-xl p-3.5 border border-[#C5A059]/50 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <label className="sm:col-span-2 space-y-1 block">
+                            <span className="font-bold block">Blueprint Title</span>
+                            <input
+                              type="text"
+                              value={editingPhysDraft.title}
+                              onChange={(e) => setEditingPhysDraft((d) => (d ? { ...d, title: e.target.value } : d))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Category</span>
+                            <select
+                              value={editingPhysDraft.category}
+                              onChange={(e) => setEditingPhysDraft((d) => (d ? { ...d, category: e.target.value } : d))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            >
+                              {PHYSICAL_ENGINEERING_CATEGORIES.map((c) => (
+                                <option key={c} value={c}>
+                                  {c}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
+                        <label className="space-y-1 block">
+                          <span className="font-bold block">Public Summary</span>
+                          <textarea
+                            rows={2}
+                            value={editingPhysDraft.description}
+                            onChange={(e) => setEditingPhysDraft((d) => (d ? { ...d, description: e.target.value } : d))}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                          />
+                        </label>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Service Locations (comma-separated)</span>
+                            <input
+                              type="text"
+                              value={editingPhysDraft.serviceLocationsText}
+                              onChange={(e) =>
+                                setEditingPhysDraft((d) => (d ? { ...d, serviceLocationsText: e.target.value } : d))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Cover Image URL</span>
+                            <input
+                              type="url"
+                              value={editingPhysDraft.imageUrl}
+                              onChange={(e) => setEditingPhysDraft((d) => (d ? { ...d, imageUrl: e.target.value } : d))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Step Guide Price (Karam)</span>
+                            <input
+                              type="number"
+                              min={0.1}
+                              step="any"
+                              value={editingPhysDraft.guidePriceKaram}
+                              onChange={(e) =>
+                                setEditingPhysDraft((d) => (d ? { ...d, guidePriceKaram: Number(e.target.value) } : d))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059] font-mono-num"
+                            />
+                            <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                              ≈ ${formatUsdFromKaram(editingPhysDraft.guidePriceKaram)} USD
+                            </span>
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Hire Engineer Price (Karam)</span>
+                            <input
+                              type="number"
+                              min={0.1}
+                              step="any"
+                              value={editingPhysDraft.hirePriceKaram}
+                              onChange={(e) =>
+                                setEditingPhysDraft((d) => (d ? { ...d, hirePriceKaram: Number(e.target.value) } : d))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059] font-mono-num"
+                            />
+                            <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                              ≈ ${formatUsdFromKaram(editingPhysDraft.hirePriceKaram)} USD
+                            </span>
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Physical Product Price (Karam)</span>
+                            <input
+                              type="number"
+                              min={0.1}
+                              step="any"
+                              value={editingPhysDraft.productPriceKaram}
+                              onChange={(e) =>
+                                setEditingPhysDraft((d) => (d ? { ...d, productPriceKaram: Number(e.target.value) } : d))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059] font-mono-num"
+                            />
+                            <span className="block text-[11px] font-mono-num text-[#9C7A35] font-semibold">
+                              ≈ ${formatUsdFromKaram(editingPhysDraft.productPriceKaram)} USD
+                            </span>
+                          </label>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Project Structure Name</span>
+                            <input
+                              type="text"
+                              value={editingPhysDraft.projectName}
+                              onChange={(e) =>
+                                setEditingPhysDraft((d) => (d ? { ...d, projectName: e.target.value } : d))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Assembly Plan Name</span>
+                            <input
+                              type="text"
+                              value={editingPhysDraft.functionName}
+                              onChange={(e) =>
+                                setEditingPhysDraft((d) => (d ? { ...d, functionName: e.target.value } : d))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                          <label className="space-y-1 block">
+                            <span className="font-bold block">Build Guide Title</span>
+                            <input
+                              type="text"
+                              value={editingPhysDraft.guideTitle}
+                              onChange={(e) =>
+                                setEditingPhysDraft((d) => (d ? { ...d, guideTitle: e.target.value } : d))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                            />
+                          </label>
+                        </div>
+
+                        <label className="space-y-1 block">
+                          <span className="font-bold block">Edit Log Summary (Optional)</span>
+                          <input
+                            type="text"
+                            value={editingPhysDraft.editNote}
+                            onChange={(e) => setEditingPhysDraft((d) => (d ? { ...d, editNote: e.target.value } : d))}
+                            placeholder="e.g., Adjusted unit price and updated Stage 2 BOM tolerances"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#C5A059]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold uppercase tracking-wider text-[#9C7A35]">
+                          Build Guide Stages ({editingPhysDraft.steps.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingPhysDraft((d) =>
+                              d ? { ...d, steps: [...d.steps, makeBlankBuildStep(d.steps.length + 1)] } : d
+                            )
+                          }
+                          className="px-3 py-1 rounded-lg border border-[#C5A059] bg-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Add Stage
+                        </button>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {editingPhysDraft.steps.map((st, idx) => {
+                          const updateDraftStep = (fn: (s: GeneratedPhysicalBuildStep) => GeneratedPhysicalBuildStep) =>
+                            setEditingPhysDraft((d) =>
+                              d
+                                ? {
+                                    ...d,
+                                    steps: d.steps
+                                      .map((item, sIdx) => (sIdx === idx ? fn(item) : item))
+                                      .map((item, sIdx) => ({ ...item, stepNumber: sIdx + 1 })),
+                                  }
+                                : d
+                            );
+                          return (
+                            <div
+                              key={st.id}
+                              className="bg-white/95 rounded-xl p-3 border border-[#C5A059]/50 space-y-2"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-bold text-[#9C7A35]">Stage {st.stepNumber}</span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() =>
+                                      setEditingPhysDraft((d) => {
+                                        if (!d || idx === 0) return d;
+                                        const copy = [...d.steps];
+                                        const [moved] = copy.splice(idx, 1);
+                                        copy.splice(idx - 1, 0, moved);
+                                        return { ...d, steps: copy.map((x, i) => ({ ...x, stepNumber: i + 1 })) };
+                                      })
+                                    }
+                                    className="p-1 rounded border border-[#C5A059]/60 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === editingPhysDraft.steps.length - 1}
+                                    onClick={() =>
+                                      setEditingPhysDraft((d) => {
+                                        if (!d || idx >= d.steps.length - 1) return d;
+                                        const copy = [...d.steps];
+                                        const [moved] = copy.splice(idx, 1);
+                                        copy.splice(idx + 1, 0, moved);
+                                        return { ...d, steps: copy.map((x, i) => ({ ...x, stepNumber: i + 1 })) };
+                                      })
+                                    }
+                                    className="p-1 rounded border border-[#C5A059]/60 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={editingPhysDraft.steps.length <= 1}
+                                    onClick={() =>
+                                      setEditingPhysDraft((d) =>
+                                        d && d.steps.length > 1
+                                          ? {
+                                              ...d,
+                                              steps: d.steps
+                                                .filter((_, i) => i !== idx)
+                                                .map((x, i) => ({ ...x, stepNumber: i + 1 })),
+                                            }
+                                          : d
+                                      )
+                                    }
+                                    className="p-1 rounded border border-red-300 text-red-700 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                <label className="sm:col-span-6 space-y-1 block">
+                                  <span className="font-bold text-[11px]">Stage Title</span>
+                                  <input
+                                    type="text"
+                                    value={st.title}
+                                    onChange={(e) => updateDraftStep((s) => ({ ...s, title: e.target.value }))}
+                                    className="w-full px-2.5 py-1.5 rounded border border-[#C5A059] bg-white"
+                                  />
+                                </label>
+                                <label className="sm:col-span-3 space-y-1 block">
+                                  <span className="font-bold text-[11px]">Est. Cost (K)</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    value={st.estimatedCostKaram}
+                                    onChange={(e) => {
+                                      const k = Math.max(0, Number(e.target.value) || 0);
+                                      updateDraftStep((s) => ({
+                                        ...s,
+                                        estimatedCostKaram: k,
+                                        estimatedCostUsd: Number((k * karamUsdRate).toFixed(2)),
+                                      }));
+                                    }}
+                                    className="w-full px-2.5 py-1.5 rounded border border-[#C5A059] bg-white font-mono-num"
+                                  />
+                                </label>
+                                <label className="sm:col-span-3 space-y-1 block">
+                                  <span className="font-bold text-[11px]">USD Equiv. ($)</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    value={st.estimatedCostUsd}
+                                    onChange={(e) => {
+                                      const u = Math.max(0, Number(e.target.value) || 0);
+                                      updateDraftStep((s) => ({
+                                        ...s,
+                                        estimatedCostUsd: u,
+                                        estimatedCostKaram: Number((u / karamUsdRate).toFixed(2)),
+                                      }));
+                                    }}
+                                    className="w-full px-2.5 py-1.5 rounded border border-[#C5A059] bg-white font-mono-num"
+                                  />
+                                </label>
+                              </div>
+                              <textarea
+                                rows={2}
+                                value={st.instructions}
+                                placeholder="Step instructions..."
+                                onChange={(e) => updateDraftStep((s) => ({ ...s, instructions: e.target.value }))}
+                                className="w-full px-2.5 py-1.5 rounded border border-[#C5A059] bg-white"
+                              />
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                                <input
+                                  type="text"
+                                  value={st.measurements}
+                                  placeholder="Measurements"
+                                  onChange={(e) => updateDraftStep((s) => ({ ...s, measurements: e.target.value }))}
+                                  className="px-2 py-1.5 rounded border border-[#C5A059] bg-white"
+                                />
+                                <input
+                                  type="text"
+                                  value={st.tools}
+                                  placeholder="Tools"
+                                  onChange={(e) => updateDraftStep((s) => ({ ...s, tools: e.target.value }))}
+                                  className="px-2 py-1.5 rounded border border-[#C5A059] bg-white"
+                                />
+                                <input
+                                  type="text"
+                                  value={st.materials}
+                                  placeholder="Materials"
+                                  onChange={(e) => updateDraftStep((s) => ({ ...s, materials: e.target.value }))}
+                                  className="px-2 py-1.5 rounded border border-[#C5A059] bg-white"
+                                />
+                                <input
+                                  type="text"
+                                  value={st.warnings}
+                                  placeholder="Safety warnings"
+                                  onChange={(e) => updateDraftStep((s) => ({ ...s, warnings: e.target.value }))}
+                                  className="px-2 py-1.5 rounded border border-red-200 bg-white"
+                                />
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={st.youtubeTitle}
+                                  placeholder="YouTube video title"
+                                  onChange={(e) => updateDraftStep((s) => ({ ...s, youtubeTitle: e.target.value }))}
+                                  className="px-2 py-1.5 rounded border border-[#C5A059] bg-white"
+                                />
+                                <input
+                                  type="url"
+                                  value={st.youtubeUrl}
+                                  placeholder="https://www.youtube.com/watch?v=..."
+                                  onChange={(e) => updateDraftStep((s) => ({ ...s, youtubeUrl: e.target.value }))}
+                                  className="px-2 py-1.5 rounded border border-[#C5A059] bg-white"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-bold text-[11px]">Shopping Links</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateDraftStep((s) => ({
+                                        ...s,
+                                        shoppingLinks: [...s.shoppingLinks, { label: '', url: '' }],
+                                      }))
+                                    }
+                                    className="text-[11px] font-semibold text-[#9C7A35] underline cursor-pointer"
+                                  >
+                                    + Add Link
+                                  </button>
+                                </div>
+                                {st.shoppingLinks.map((lnk, li) => (
+                                  <div key={li} className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
+                                    <input
+                                      type="text"
+                                      value={lnk.label}
+                                      placeholder="Supplier label"
+                                      onChange={(e) =>
+                                        updateDraftStep((s) => ({
+                                          ...s,
+                                          shoppingLinks: s.shoppingLinks.map((item, i) =>
+                                            i === li ? { ...item, label: e.target.value } : item
+                                          ),
+                                        }))
+                                      }
+                                      className="sm:col-span-4 px-2 py-1 rounded border border-[#C5A059]/70 bg-white text-[11px]"
+                                    />
+                                    <input
+                                      type="url"
+                                      value={lnk.url}
+                                      placeholder="https://..."
+                                      onChange={(e) =>
+                                        updateDraftStep((s) => ({
+                                          ...s,
+                                          shoppingLinks: s.shoppingLinks.map((item, i) =>
+                                            i === li ? { ...item, url: e.target.value } : item
+                                          ),
+                                        }))
+                                      }
+                                      className="sm:col-span-7 px-2 py-1 rounded border border-[#C5A059]/70 bg-white text-[11px]"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateDraftStep((s) => ({
+                                          ...s,
+                                          shoppingLinks: s.shoppingLinks.filter((_, i) => i !== li),
+                                        }))
+                                      }
+                                      className="sm:col-span-1 px-2 py-1 rounded border border-red-200 text-red-700 text-[11px] cursor-pointer"
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* STRICT INTRO-ONLY LOCK: Media attachments, projectStructure, functions, guides, BOM & supplier links NEVER render unless unlocked === true */}
                   {unlocked ? (
                     <div className="ak-gold-container rounded-xl p-4 space-y-3">
@@ -4298,7 +5309,9 @@ export const TechnologyEngineeringView: React.FC = () => {
                             <div key={gi} className="space-y-2">
                               <div className="flex items-center justify-between text-xs font-semibold">
                                 <span>{g.guideTitle}</span>
-                                <span className="font-mono-num">Total BOM Cost: {g.totalCost} K</span>
+                                <span className="font-mono-num">
+                                  Total BOM Cost: {g.totalCost} K (≈ ${formatUsdFromKaram(g.totalCost)} USD)
+                                </span>
                               </div>
                               {g.steps.map((st) => (
                                 <div
@@ -4311,7 +5324,11 @@ export const TechnologyEngineeringView: React.FC = () => {
                                       </span>
                                       {st.estimatedCost !== undefined && (
                                         <span className="font-mono-num">
-                                          {st.estimatedCost} K est.{st.estimatedCostUsd !== undefined ? ` (~$${st.estimatedCostUsd})` : ''}
+                                          {st.estimatedCost} K est. (≈ $
+                                          {st.estimatedCostUsd !== undefined
+                                            ? formatUsdValue(st.estimatedCostUsd)
+                                            : formatUsdFromKaram(st.estimatedCost)}{' '}
+                                          USD)
                                         </span>
                                       )}
                                     </div>

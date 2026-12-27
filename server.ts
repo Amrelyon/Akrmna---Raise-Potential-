@@ -957,6 +957,7 @@ app.post('/api/engineering/ai-build-guide', requireFirebaseAuth, aiRateLimiter, 
       category = '',
       skillLevel = 'Intermediate',
       budgetKaram,
+      karamToUsd,
       preferredRegion = '',
       existingPlatformPatents = [],
     } = req.body as {
@@ -964,6 +965,7 @@ app.post('/api/engineering/ai-build-guide', requireFirebaseAuth, aiRateLimiter, 
       category?: string;
       skillLevel?: string;
       budgetKaram?: number;
+      karamToUsd?: number;
       preferredRegion?: string;
       existingPlatformPatents?: Array<{
         title?: string;
@@ -992,10 +994,13 @@ app.post('/api/engineering/ai-build-guide', requireFirebaseAuth, aiRateLimiter, 
     const safeCat = typeof category === 'string' && category.trim() ? category.trim().slice(0, 100) : 'Mechanical & Prototyping';
     const safeSkill = typeof skillLevel === 'string' ? skillLevel.trim().slice(0, 60) : 'Intermediate';
     const safeRegion = typeof preferredRegion === 'string' ? preferredRegion.trim().slice(0, 120) : 'Global';
+    const rawRate = Number(karamToUsd);
+    const safeKaramToUsd =
+      Number.isFinite(rawRate) && rawRate > 0 ? Math.min(1_000_000, Math.max(0.01, rawRate)) : 16;
     const budgetHint =
       typeof budgetKaram === 'number' && Number.isFinite(budgetKaram) && budgetKaram > 0
-        ? `Target maximum BOM budget: ~${Math.round(budgetKaram)} Karam (~USD equivalent).`
-        : 'Provide realistic cost-effective consumer/industrial component estimates.';
+        ? `Target maximum BOM budget: ${Number(budgetKaram.toFixed(2))} Karam (equivalent to ~$${Number((budgetKaram * safeKaramToUsd).toFixed(2))} USD at the current Akrmna rate of 1 Karam = $${safeKaramToUsd} USD).`
+        : `Provide realistic consumer/industrial component estimates in USD and convert them to Karam using the current Akrmna rate: 1 Karam = $${safeKaramToUsd} USD (estimatedCostKaram = estimatedCostUsd / ${safeKaramToUsd}).`;
 
     const safePlatformPatents = Array.isArray(existingPlatformPatents)
       ? existingPlatformPatents.slice(0, 30).map((p) => ({
@@ -1021,7 +1026,7 @@ ${budgetHint}
 
 Break the build into 4 to 7 logical stages (e.g. Planning & Frame, Power & Electronics, Drive/Actuation, Assembly, Calibration & Safety Testing).
 For EACH stage, find:
-1. Realistic component & material costs in USD / Karam.
+1. Realistic component & material costs in USD, plus Karam equivalent at 1 Karam = $${safeKaramToUsd} USD.
 2. Actual supplier shopping pages or product category URLs (e.g. McMaster-Carr, DigiKey, Mouser, SparkFun, Adafruit, Amazon, Home Depot, AliExpress, RobotShop) for the parts in that stage.
 3. The most relevant YouTube video tutorial (youtube.com/watch?v=... or youtu.be/...) covering that stage's core skill or assembly.
 
@@ -1075,7 +1080,7 @@ ${shoppingCitations.length ? `Verified Grounded Supplier/Reference URLs found:\n
 
 Instructions:
 - Output 4 to 7 chronological stages from foundation/parts procurement through final assembly, wiring/calibration, and safety testing.
-- Include realistic numeric stage costs in both estimatedCostUsd and estimatedCostKaram (use ~1 USD = 1 Karam baseline).
+- Include realistic numeric stage costs in BOTH estimatedCostUsd (real USD market cost) and estimatedCostKaram computed strictly from the current live Akrmna rate: 1 Karam = $${safeKaramToUsd} USD (estimatedCostKaram = estimatedCostUsd / ${safeKaramToUsd}, rounded to 2 decimals).
 - Each step MUST include concrete measurements, tools, materials, safety warnings, 1 to 3 actionable shoppingLinks ({ label, url }) for that stage's parts/tools, and 1 most related youtubeUrl + youtubeTitle for that step.
 - Only use grounded YouTube/shopping URLs from the research above or well-known direct supplier search/product URLs (never invent fake shortened or broken URLs).
 - REQUIRED INTERNAL-ONLY AKRMNA PATENT ANALYSIS (patentInfo):
@@ -1197,8 +1202,15 @@ Instructions:
     const projectTitle = (parsed.projectName || safeGoal).trim().slice(0, 140);
     const normalizedSteps = (parsed.steps || []).slice(0, 10).map((st, idx) => {
       const stepTitle = (st.title || `Stage ${idx + 1}`).trim();
-      const costKaram = Math.max(0, Number((Number(st.estimatedCostKaram) || Number(st.estimatedCostUsd) || 0).toFixed(2)));
-      const costUsd = Math.max(0, Number((Number(st.estimatedCostUsd) || costKaram).toFixed(2)));
+      const rawUsd = Number(st.estimatedCostUsd);
+      const rawKaram = Number(st.estimatedCostKaram);
+      const costUsd =
+        Number.isFinite(rawUsd) && rawUsd > 0
+          ? Number(rawUsd.toFixed(2))
+          : Number.isFinite(rawKaram) && rawKaram > 0
+            ? Number((rawKaram * safeKaramToUsd).toFixed(2))
+            : 0;
+      const costKaram = Number((costUsd / safeKaramToUsd).toFixed(2));
 
       const cleanShop = (st.shoppingLinks || [])
         .map((lnk, li) => {
@@ -1302,6 +1314,7 @@ Instructions:
         summary: (parsed.summary || '').trim(),
         totalEstimatedCostUsd,
         totalEstimatedCostKaram,
+        karamToUsd: safeKaramToUsd,
         patentInfo,
         steps: normalizedSteps,
         groundedSourcesCount: groundedCitations.length,
