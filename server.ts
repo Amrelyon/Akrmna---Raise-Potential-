@@ -949,7 +949,7 @@ function isYoutubeUrl(raw: string): boolean {
   }
 }
 
-// Server-side Gemini 4 Hydrogen Physical Engineering Build Guide Generator (Interactions API + Google Search Grounding + Patent Check)
+// Server-side Free Gemini Helium Physical Engineering Build Guide Generator (Interactions API + Google Search Grounding + Patent Check)
 app.post('/api/engineering/ai-build-guide', requireFirebaseAuth, aiRateLimiter, async (req, res) => {
   try {
     const {
@@ -1309,7 +1309,24 @@ Instructions:
     });
   } catch (err) {
     console.error('AI physical build guide error:', err);
-    res.status(500).json({
+    const rawMsg = err instanceof Error ? err.message : '';
+    const errStatus =
+      err && typeof err === 'object' && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    if (errStatus === 429 || /RESOURCE_EXHAUSTED|quota/i.test(rawMsg)) {
+      res.status(429).json({
+        error: 'Google AI free-tier quota limit reached right now. Please wait a moment and try again, or check your key in Settings > Secrets.',
+      });
+      return;
+    }
+    if (errStatus === 403 || /PERMISSION_DENIED|API_KEY_INVALID/i.test(rawMsg)) {
+      res.status(403).json({
+        error: 'Google AI rejected the server API key. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+    res.status(errStatus >= 400 && errStatus < 600 ? errStatus : 500).json({
       error: getSafePublicError(err, 'Failed to generate AI Physical Engineering build guide.'),
     });
   }

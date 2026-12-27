@@ -198,6 +198,33 @@ interface OrchestratorResponsePlan {
   executionNotes?: string;
 }
 
+interface GeneratedPhysicalBuildStep {
+  id: string;
+  stepNumber: number;
+  title: string;
+  instructions: string;
+  estimatedCostUsd: number;
+  estimatedCostKaram: number;
+  measurements: string;
+  tools: string;
+  materials: string;
+  warnings: string;
+  shoppingLinks: Array<{ label: string; url: string }>;
+  youtubeUrl: string;
+  youtubeTitle: string;
+}
+
+interface GeneratedPhysicalBuildGuide {
+  projectName: string;
+  category: string;
+  summary: string;
+  totalEstimatedCostUsd: number;
+  totalEstimatedCostKaram: number;
+  patentInfo: PatentAnalysis;
+  steps: GeneratedPhysicalBuildStep[];
+  groundedSourcesCount: number;
+}
+
 export const TechnologyEngineeringView: React.FC = () => {
   const {
     currentUser,
@@ -338,6 +365,23 @@ export const TechnologyEngineeringView: React.FC = () => {
     warnings: 'Use safety goggles during machining.',
     shoppingLink: 'https://akrmna.com/suppliers/certified',
   });
+
+  // Free Google AI (gemini-helium) Physical Engineering Build Guide Generator
+  const [showAiPhysGuide, setShowAiPhysGuide] = useState(false);
+  const [aiPhysGoal, setAiPhysGoal] = useState('');
+  const [aiPhysCategory, setAiPhysCategory] = useState<string>(PHYSICAL_ENGINEERING_CATEGORIES[0]);
+  const [aiPhysSkill, setAiPhysSkill] = useState<'Beginner' | 'Intermediate' | 'Advanced' | 'Industrial'>('Intermediate');
+  const [aiPhysBudget, setAiPhysBudget] = useState<string>('');
+  const [aiPhysRegion, setAiPhysRegion] = useState<string>('');
+  const [aiPhysLoading, setAiPhysLoading] = useState(false);
+  const [aiPhysError, setAiPhysError] = useState<string | null>(null);
+  const [aiPhysGuide, setAiPhysGuide] = useState<GeneratedPhysicalBuildGuide | null>(null);
+  const [aiPhysPublishPricing, setAiPhysPublishPricing] = useState({
+    guidePriceKaram: 25,
+    hirePriceKaram: 100,
+    productPriceKaram: 350,
+  });
+  const [aiPhysPublishing, setAiPhysPublishing] = useState(false);
 
   // AOL State
   const [connectorPlatform, setConnectorPlatform] = useState<AOLConnectorPlatform>('Windows');
@@ -1019,6 +1063,261 @@ export const TechnologyEngineeringView: React.FC = () => {
     }
   };
 
+  const collectExistingPlatformPatents = (excludeProductId?: string) => [
+    ...physicalProducts
+      .filter((p) => p.id !== excludeProductId && p.patentInfo?.isPatented)
+      .map((p) => ({
+        title: p.title,
+        description: p.description,
+        patentOwnerName: p.patentInfo!.patentOwnerName,
+        patentOwnerUid: p.patentInfo!.patentOwnerUid,
+        patentOwnerUin: p.patentInfo!.patentOwnerUin,
+        patentNumberOrRef: p.patentInfo!.patentNumberOrRef,
+        patentSummary: p.patentInfo!.patentSummary,
+      })),
+    ...qaEntries
+      .filter((q) => q.patentInfo?.isPatented)
+      .map((q) => ({
+        title: q.name,
+        description: q.usageSummary,
+        patentOwnerName: q.patentInfo!.patentOwnerName || q.authorName,
+        patentOwnerUid: q.patentInfo!.patentOwnerUid || q.authorUid,
+        patentOwnerUin: q.patentInfo!.patentOwnerUin || q.authorUin,
+        patentNumberOrRef: q.patentInfo!.patentNumberOrRef || q.sourceNumber,
+        patentSummary: q.patentInfo!.patentSummary,
+      })),
+    ...qaInventions
+      .filter((inv) => !inv.isConfidential)
+      .map((inv) => ({
+        title: inv.title,
+        description: inv.technicalSummary,
+        patentOwnerName: inv.inventorName,
+        patentOwnerUid: inv.inventorUid,
+        patentOwnerUin: inv.inventorUin,
+        patentNumberOrRef: inv.filingOrGrantNumber || inv.id,
+        patentSummary: inv.originalityAssessment,
+      })),
+    ...marketplaceListings
+      .filter((l) => l.patentInfo?.isPatented)
+      .map((l) => ({
+        title: l.title,
+        description: l.description,
+        patentOwnerName: l.patentInfo!.patentOwnerName || l.ownerName,
+        patentOwnerUid: l.patentInfo!.patentOwnerUid || l.ownerUid,
+        patentOwnerUin: l.patentInfo!.patentOwnerUin || l.ownerUin,
+        patentNumberOrRef: l.patentInfo!.patentNumberOrRef || l.id,
+        patentSummary: l.patentInfo!.patentSummary,
+      })),
+  ];
+
+  const handleGenerateAiPhysicalGuide = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!requireAuth('generate an AI physical engineering build guide')) return;
+    if (aiPhysGoal.trim().length < 4) {
+      setAiPhysError('Please describe the physical project you want to build (at least 4 characters).');
+      return;
+    }
+
+    setAiPhysLoading(true);
+    setAiPhysError(null);
+    try {
+      const parsedBudget = aiPhysBudget.trim() ? Number(aiPhysBudget) : undefined;
+      const budgetKaram =
+        typeof parsedBudget === 'number' && Number.isFinite(parsedBudget) && parsedBudget > 0
+          ? parsedBudget
+          : undefined;
+      const preferredRegion =
+        aiPhysRegion.trim() || [currentUser.city, currentUser.country].filter(Boolean).join(', ') || 'Global';
+
+      const res = await authFetch('/api/engineering/ai-build-guide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          buildGoal: aiPhysGoal.trim(),
+          category: aiPhysCategory,
+          skillLevel: aiPhysSkill,
+          budgetKaram,
+          preferredRegion,
+          existingPlatformPatents: collectExistingPlatformPatents(),
+        }),
+      });
+
+      if (res.status === 404 || res.status === 405) {
+        const msg =
+          'The AI Build Guide backend endpoint is unavailable on static-only hosting. Please run this feature from the full-stack server URL.';
+        setAiPhysError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+
+      const rawText = await res.text();
+      let data: { guide?: GeneratedPhysicalBuildGuide; error?: string } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as { guide?: GeneratedPhysicalBuildGuide; error?: string }) : {};
+      } catch {
+        data = {};
+      }
+
+      if (!res.ok || !data.guide) {
+        const msg = data.error || `AI build guide request failed (${res.status}).`;
+        setAiPhysError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+
+      setAiPhysGuide(data.guide);
+      const bomTotal = Math.max(0, Number(data.guide.totalEstimatedCostKaram) || 0);
+      setAiPhysPublishPricing({
+        guidePriceKaram: Math.max(10, Math.round(Math.min(500, Math.max(20, bomTotal * 0.15)))),
+        hirePriceKaram: Math.max(50, Math.round(Math.max(100, bomTotal * 0.75))),
+        productPriceKaram: Math.max(80, Math.round(Math.max(200, bomTotal * 1.4))),
+      });
+      showToast(`Generated ${data.guide.steps.length}-stage AI build guide for "${data.guide.projectName}".`, 'success');
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Network error while generating the AI build guide. Please try again.';
+      setAiPhysError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setAiPhysLoading(false);
+    }
+  };
+
+  const handlePublishAiPhysicalGuide = async () => {
+    if (!aiPhysGuide) return;
+    if (!requireAuth('publish an AI-generated physical engineering blueprint')) return;
+    if (!aiPhysGuide.projectName.trim()) {
+      setAiPhysError('Project title cannot be empty.');
+      return;
+    }
+
+    setAiPhysPublishing(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const matchedPatent = aiPhysGuide.patentInfo?.isPatented;
+      const finalPatent: PatentAnalysis = matchedPatent
+        ? {
+            ...aiPhysGuide.patentInfo,
+            royaltySharePct: 20,
+            checkedAt: aiPhysGuide.patentInfo.checkedAt || nowIso,
+          }
+        : {
+            isPatented: true,
+            patentStatusLabel: 'Non-Exclusive 20% Profit-Share (Not Exclusive)',
+            patentOwnerName: currentUser.displayName,
+            patentOwnerUid: currentUser.uid,
+            patentOwnerUin: currentUser.uin,
+            patentNumberOrRef: `AKRMNA-PAT-${Date.now().toString().slice(-6)}`,
+            patentSummary: `AI-generated build guide verified clear inside internal Akrmna records — registered as ${currentUser.displayName}'s (${currentUser.uin}) non-exclusive 20% profit-share record. Anyone may still build or sell it, routing 20% of commercial net profit to the owner.`,
+            royaltySharePct: 20,
+            patentSource: 'creator_claimed',
+            checkedAt: nowIso,
+          };
+
+      const mappedSteps = aiPhysGuide.steps.map((st, idx) => ({
+        id: st.id || `aiphys-step-${Date.now()}-${idx + 1}`,
+        stepNumber: idx + 1,
+        title: st.title,
+        text: st.instructions,
+        estimatedCost: Math.max(0, Number(st.estimatedCostKaram) || 0),
+        estimatedCostUsd: Math.max(0, Number(st.estimatedCostUsd) || 0),
+        measurement: st.measurements,
+        tools: st.tools,
+        materials: st.materials,
+        warnings: st.warnings,
+        shoppingLinks: st.shoppingLinks,
+        videoUrl: st.youtubeUrl,
+        youtubeTitle: st.youtubeTitle,
+      }));
+
+      const totalBom = Number(mappedSteps.reduce((sum, s) => sum + (s.estimatedCost || 0), 0).toFixed(2));
+      const created: PhysicalEngineeringProduct = {
+        id: `pep-${Date.now()}`,
+        engineerUid: currentUser.uid,
+        engineerUin: currentUser.uin,
+        engineerName: currentUser.displayName,
+        category: aiPhysGuide.category || aiPhysCategory,
+        title: aiPhysGuide.projectName.trim(),
+        description:
+          aiPhysGuide.summary.trim() ||
+          `AI-assisted ${aiPhysGuide.steps.length}-stage physical engineering blueprint generated with free Google AI.`,
+        imageUrl: ASSETS.blueprintHardware,
+        editLog: [],
+        serviceLocations: [`${currentUser.city}, ${currentUser.country}`],
+        guidePriceKaram: Math.max(1, Number(aiPhysPublishPricing.guidePriceKaram) || 25),
+        hirePriceKaram: Math.max(1, Number(aiPhysPublishPricing.hirePriceKaram) || 100),
+        productPriceKaram: Math.max(1, Number(aiPhysPublishPricing.productPriceKaram) || 350),
+        projectStructure: {
+          projectName: aiPhysGuide.projectName.trim(),
+          functions: [
+            {
+              functionName: `AI-Generated ${aiPhysSkill} Assembly Plan`,
+              guides: [
+                {
+                  guideTitle: `Full ${mappedSteps.length}-Stage Build & Tooling Guide`,
+                  totalCost: totalBom,
+                  steps: mappedSteps,
+                },
+              ],
+            },
+          ],
+        },
+        unlockedByUins: [currentUser.uin],
+        unlockedByUids: [currentUser.uid],
+        deliveredToUins: [],
+        patentInfo: finalPatent,
+        createdAt: nowIso,
+        isMock: false,
+      };
+
+      setPhysicalProducts((prev) => [created, ...prev]);
+      await syncRecordToFirestore('physical_product', created.id, created.title, created, false, currentUser.uid);
+      setShowAiPhysGuide(false);
+      setAiPhysGuide(null);
+      setAiPhysGoal('');
+      setAiPhysError(null);
+      showToast(
+        `Published ${mappedSteps.length}-stage AI blueprint "${created.title}" with non-exclusive 20% profit-share patent check.`,
+        'success'
+      );
+    } catch {
+      showToast('Could not save the AI blueprint right now. Please try again.', 'error');
+    } finally {
+      setAiPhysPublishing(false);
+    }
+  };
+
+  const handleLoadAiGuideIntoManualForm = () => {
+    if (!aiPhysGuide) return;
+    const firstStep = aiPhysGuide.steps[0];
+    const firstShop = firstStep?.shoppingLinks?.[0]?.url || 'https://akrmna.com/suppliers/certified';
+    const matchedCat = PHYSICAL_ENGINEERING_CATEGORIES.includes(aiPhysGuide.category)
+      ? aiPhysGuide.category
+      : aiPhysCategory;
+    setPhysForm((f) => ({
+      ...f,
+      category: matchedCat,
+      title: aiPhysGuide.projectName || f.title,
+      description: aiPhysGuide.summary || f.description,
+      guidePriceKaram: aiPhysPublishPricing.guidePriceKaram,
+      hirePriceKaram: aiPhysPublishPricing.hirePriceKaram,
+      productPriceKaram: aiPhysPublishPricing.productPriceKaram,
+      stepTitle: firstStep?.title || f.stepTitle,
+      stepText: firstStep?.instructions || f.stepText,
+      estimatedCost: firstStep?.estimatedCostKaram ?? f.estimatedCost,
+      measurement: firstStep?.measurements || f.measurement,
+      tools: firstStep?.tools || f.tools,
+      materials: firstStep?.materials || f.materials,
+      warnings: firstStep?.warnings || f.warnings,
+      shoppingLink: firstShop,
+    }));
+    setShowAiPhysGuide(false);
+    setShowNewPhys(true);
+    showToast('Loaded Step 1 & summary into the manual Publish Blueprint form.', 'info');
+  };
+
   const handleCreatePhysical = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!requireAuth('publish a physical engineering blueprint')) return;
@@ -1601,7 +1900,24 @@ export const TechnologyEngineeringView: React.FC = () => {
             <>
               <button
                 type="button"
-                onClick={() => setShowNewPhys((s) => !s)}
+                onClick={() => {
+                  setShowAiPhysGuide((s) => !s);
+                  setShowNewPhys(false);
+                }}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                  showAiPhysGuide
+                    ? 'ak-gold-btn'
+                    : 'border border-[#C5A059] bg-[#C5A059]/10 hover:bg-[#C5A059]/20'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" /> {showAiPhysGuide ? 'Close AI Guide' : 'AI Build Guide'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewPhys((s) => !s);
+                  setShowAiPhysGuide(false);
+                }}
                 className="px-3.5 py-2 rounded-lg border border-[#C5A059] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer hover:bg-[#C5A059]/10"
               >
                 <Plus className="w-4 h-4" /> {showNewPhys ? 'Close Form' : 'Publish Blueprint'}
@@ -3071,13 +3387,329 @@ export const TechnologyEngineeringView: React.FC = () => {
             </div>
           </div>
 
+          {showAiPhysGuide && (
+            <div className="ak-gold-container rounded-2xl p-5 space-y-5 text-[#1A1610]">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#C5A059]/40 pb-3">
+                <div className="space-y-1">
+                  <h2 className="font-bold text-lg flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-[#9C7A35]" /> AI Physical Engineering Build Guide Generator
+                  </h2>
+                  <p className="text-xs opacity-80">
+                    Describe any physical build or machine. Powered by Google AI&apos;s free <strong>gemini-helium</strong> model on the server with Google Search grounding for parts, supplier links, YouTube tutorials, stage costs, and an internal non-exclusive 20% profit-share patent check.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAiPhysGuide(false)}
+                  className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white/80 text-xs font-semibold cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleGenerateAiPhysicalGuide(e)} className="space-y-3 text-xs">
+                <label className="space-y-1 block">
+                  <span className="font-bold block">What do you want to build? <span className="text-red-700">*</span></span>
+                  <textarea
+                    rows={3}
+                    required
+                    value={aiPhysGoal}
+                    onChange={(e) => setAiPhysGoal(e.target.value)}
+                    placeholder="e.g., A solar-powered automatic drip irrigation controller with moisture sensors and a 12V water pump for a 10m² rooftop garden"
+                    className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Category</span>
+                    <select
+                      value={aiPhysCategory}
+                      onChange={(e) => setAiPhysCategory(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    >
+                      {PHYSICAL_ENGINEERING_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Builder Skill Level</span>
+                    <select
+                      value={aiPhysSkill}
+                      onChange={(e) => setAiPhysSkill(e.target.value as 'Beginner' | 'Intermediate' | 'Advanced' | 'Industrial')}
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    >
+                      <option value="Beginner">Beginner</option>
+                      <option value="Intermediate">Intermediate</option>
+                      <option value="Advanced">Advanced</option>
+                      <option value="Industrial">Industrial</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Target Budget (Karam, Optional)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step="any"
+                      value={aiPhysBudget}
+                      onChange={(e) => setAiPhysBudget(e.target.value)}
+                      placeholder="e.g., 250"
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="font-bold block">Preferred Region (Optional)</span>
+                    <input
+                      type="text"
+                      value={aiPhysRegion}
+                      onChange={(e) => setAiPhysRegion(e.target.value)}
+                      placeholder={`${currentUser.city || 'Global'}${currentUser.country ? `, ${currentUser.country}` : ''}`}
+                      className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                    />
+                  </label>
+                </div>
+
+                {aiPhysError && (
+                  <div className="rounded-xl border border-red-300 bg-red-50 text-red-800 p-3 flex items-start gap-2 text-xs">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-bold">Could not generate AI build guide</p>
+                      <p>{aiPhysError}</p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] opacity-75">
+                    Free Google AI generator (<code>gemini-helium</code>) via server endpoint.
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={aiPhysLoading}
+                    className="ak-gold-btn px-4 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {aiPhysLoading ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Researching &amp; Building Guide...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5" /> {aiPhysGuide ? 'Regenerate Guide' : 'Generate Free AI Guide'}
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+
+              {aiPhysGuide && (
+                <div className="space-y-4 border-t border-[#C5A059]/40 pt-4">
+                  <div className="bg-white/90 rounded-xl p-4 border border-[#C5A059]/60 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#9C7A35]">
+                          Generated Blueprint Preview · {aiPhysGuide.steps.length} Stages
+                        </p>
+                        <p className="font-mono-num text-[11px] opacity-80">
+                          Total Est. BOM: <strong>{aiPhysGuide.totalEstimatedCostKaram} K</strong> (~${aiPhysGuide.totalEstimatedCostUsd} USD)
+                          {aiPhysGuide.groundedSourcesCount > 0 && (
+                            <> · {aiPhysGuide.groundedSourcesCount} grounded web sources</>
+                          )}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleLoadAiGuideIntoManualForm}
+                          className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white font-semibold cursor-pointer hover:bg-[#C5A059]/10"
+                        >
+                          Load Step 1 into Form
+                        </button>
+                        <button
+                          type="button"
+                          disabled={aiPhysPublishing}
+                          onClick={() => void handlePublishAiPhysicalGuide()}
+                          className="ak-gold-btn px-3.5 py-1.5 rounded-lg font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {aiPhysPublishing ? 'Publishing...' : 'Publish AI Blueprint'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <label className="sm:col-span-2 space-y-1 block">
+                        <span className="font-bold block">Blueprint Title</span>
+                        <input
+                          type="text"
+                          value={aiPhysGuide.projectName}
+                          onChange={(e) => setAiPhysGuide((g) => (g ? { ...g, projectName: e.target.value } : g))}
+                          className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                        />
+                      </label>
+                      <label className="space-y-1 block">
+                        <span className="font-bold block">Category</span>
+                        <select
+                          value={PHYSICAL_ENGINEERING_CATEGORIES.includes(aiPhysGuide.category) ? aiPhysGuide.category : aiPhysCategory}
+                          onChange={(e) => setAiPhysGuide((g) => (g ? { ...g, category: e.target.value } : g))}
+                          className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                        >
+                          {PHYSICAL_ENGINEERING_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <label className="space-y-1 block">
+                          <span className="font-bold block text-[11px]">Guide (K)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={aiPhysPublishPricing.guidePriceKaram}
+                            onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, guidePriceKaram: Number(e.target.value) }))}
+                            className="w-full px-2 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                          />
+                        </label>
+                        <label className="space-y-1 block">
+                          <span className="font-bold block text-[11px]">Hire (K)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={aiPhysPublishPricing.hirePriceKaram}
+                            onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, hirePriceKaram: Number(e.target.value) }))}
+                            className="w-full px-2 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                          />
+                        </label>
+                        <label className="space-y-1 block">
+                          <span className="font-bold block text-[11px]">Unit (K)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={aiPhysPublishPricing.productPriceKaram}
+                            onChange={(e) => setAiPhysPublishPricing((p) => ({ ...p, productPriceKaram: Number(e.target.value) }))}
+                            className="w-full px-2 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-mono-num"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <label className="space-y-1 block">
+                      <span className="font-bold block">Public Summary</span>
+                      <textarea
+                        rows={2}
+                        value={aiPhysGuide.summary}
+                        onChange={(e) => setAiPhysGuide((g) => (g ? { ...g, summary: e.target.value } : g))}
+                        className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                      />
+                    </label>
+
+                    <div className="rounded-lg border border-[#C5A059]/60 bg-[#C5A059]/10 p-2.5 flex items-start gap-2 text-[11px]">
+                      <ShieldCheck className="w-4 h-4 text-[#9C7A35] shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold">{aiPhysGuide.patentInfo.patentStatusLabel}</p>
+                        <p className="opacity-85">
+                          Owner: <strong>{aiPhysGuide.patentInfo.patentOwnerName}</strong> · Ref: {aiPhysGuide.patentInfo.patentNumberOrRef} — {aiPhysGuide.patentInfo.patentSummary}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {aiPhysGuide.steps.map((st) => (
+                      <div
+                        key={st.id}
+                        className="bg-white/90 text-[#1A1610] rounded-xl p-3.5 text-xs space-y-1.5 border border-[#C5A059]/50"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                          <span>
+                            Stage {st.stepNumber}: {st.title}
+                          </span>
+                          <span className="font-mono-num text-[#9C7A35]">
+                            {st.estimatedCostKaram} K est. (~${st.estimatedCostUsd} USD)
+                          </span>
+                        </div>
+                        {st.instructions && <p className="opacity-90">{st.instructions}</p>}
+                        {st.measurements && (
+                          <p>
+                            <strong>Measurements:</strong> {st.measurements}
+                          </p>
+                        )}
+                        {st.tools && (
+                          <p>
+                            <strong>Tools:</strong> {st.tools}
+                          </p>
+                        )}
+                        {st.materials && (
+                          <p>
+                            <strong>Materials:</strong> {st.materials}
+                          </p>
+                        )}
+                        {st.warnings && (
+                          <p className="text-red-700">
+                            <strong>Safety Warning:</strong> {st.warnings}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {st.shoppingLinks.map((lnk, li) => {
+                            const safe = sanitizeHttpUrl(lnk.url);
+                            if (!safe) return null;
+                            return (
+                              <a
+                                key={li}
+                                href={safe}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#C5A059]/70 bg-white text-[#9C7A35] font-semibold hover:bg-[#C5A059]/10"
+                              >
+                                <ShoppingBag className="w-3 h-3" /> {lnk.label} <ExternalLink className="w-3 h-3" />
+                              </a>
+                            );
+                          })}
+                          {sanitizeHttpUrl(st.youtubeUrl) && (
+                            <a
+                              href={sanitizeHttpUrl(st.youtubeUrl)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-600 text-white font-semibold hover:bg-red-700"
+                            >
+                              <Video className="w-3 h-3" /> {st.youtubeTitle || 'YouTube Tutorial'} <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {showNewPhys && (
             <form onSubmit={(e) => void handleCreatePhysical(e)} className="ak-gold-container rounded-2xl p-5 space-y-5 text-[#1A1610]">
-              <div className="space-y-1 border-b border-[#C5A059]/40 pb-3">
-                <h2 className="font-bold text-lg">Publish Physical Engineering Project &amp; Step Guide</h2>
-                <p className="text-xs opacity-80">
-                  Fill out each section below. <strong>Public</strong> fields are shown to everyone so buyers understand what you offer. <strong>Locked</strong> fields stay hidden until an escrowed order is fulfilled and confirmed.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#C5A059]/40 pb-3">
+                <div className="space-y-1">
+                  <h2 className="font-bold text-lg">Publish Physical Engineering Project &amp; Step Guide</h2>
+                  <p className="text-xs opacity-80">
+                    Fill out each section below. <strong>Public</strong> fields are shown to everyone so buyers understand what you offer. <strong>Locked</strong> fields stay hidden until an escrowed order is fulfilled and confirmed.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNewPhys(false);
+                    setShowAiPhysGuide(true);
+                    if (physForm.title.trim() && !aiPhysGoal.trim()) {
+                      setAiPhysGoal(physForm.title.trim());
+                    }
+                    setAiPhysCategory(physForm.category);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-[#C5A059] bg-white/90 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#C5A059]/10 shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#9C7A35]" /> Generate with Free AI
+                </button>
               </div>
 
               {/* Section 1: Public Listing Details */}

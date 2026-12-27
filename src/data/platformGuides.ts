@@ -437,8 +437,8 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         heading: '01. Publishing a Physical Engineering Blueprint',
         summary: 'Document any hardware project with clear build stages, tooling, and pricing.',
         steps: [
-          'Open "Physical Engineering" and click "Publish Blueprint".',
-          'Add your title, category, description, measurements, tools, materials, safety warnings, cost estimate, and pricing for the guide, hiring, or finished product.',
+          'Open "Physical Engineering" and click "AI Build Guide" to generate a multi-step blueprint with parts, supplier links, YouTube tutorials, costs, and an internal patent check using free Google AI (gemini-helium), or click "Publish Blueprint" to write one manually.',
+          'Add or review your title, category, description, measurements, tools, materials, safety warnings, cost estimate, and pricing for the guide, hiring, or finished product.',
           'On save, the platform automatically runs an internal non-exclusive 20% profit-share patent check against Akrmna records.',
         ],
       },
