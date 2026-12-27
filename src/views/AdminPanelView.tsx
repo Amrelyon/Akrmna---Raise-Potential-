@@ -1177,7 +1177,7 @@ export const AdminPanelView: React.FC = () => {
         );
       })()}
 
-      {/* Anti-Cheat Flagged & Escrow-Held Service Logs Audit */}
+      {/* Anti-Cheat Flagged Service Logs — Admin Notifications */}
       {(() => {
         const auditLogs = recognitions.filter(
           (r) =>
@@ -1188,10 +1188,10 @@ export const AdminPanelView: React.FC = () => {
           <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-bold text-lg flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-[#C5A059]" /> Anti-Cheat &amp; 24h Escrow Service Log Audit ({auditLogs.length})
+                <AlertTriangle className="w-5 h-5 text-[#C5A059]" /> Anti-Cheat Service Log Alerts ({auditLogs.length})
               </h2>
               <span className="text-xs opacity-70">
-                Review high-value, repeat-pair, small-entity, or newly created service logs before claims release.
+                Nothing is held in escrow — flagged logs notify Admin here so you can review and take action if needed.
               </span>
             </div>
             {auditLogs.length === 0 ? (
@@ -1213,7 +1213,7 @@ export const AdminPanelView: React.FC = () => {
                       )}
                       <p className="opacity-75">
                         {r.serviceWords} · Confirmations: {r.confirmedByUids?.length || 0} / {r.minConfirmationsRequired || 1}
-                        {r.claimableAfter ? ` · Claimable After: ${new Date(r.claimableAfter).toLocaleString()}` : ''}
+                        {r.confirmationStatus === 'Authenticated' ? ' · Released immediately (no escrow hold)' : ''}
                       </p>
                     </div>
                     {r.confirmationStatus !== 'Denied' && (

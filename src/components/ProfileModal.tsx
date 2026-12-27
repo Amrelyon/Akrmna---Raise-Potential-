@@ -1783,8 +1783,6 @@ export const ProfileModal: React.FC = () => {
                     const totalVoters = Math.max(1, r.taggedConfirmationIds?.length || 1);
                     const majorityNeeded =
                       r.minConfirmationsRequired || (r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1);
-                    const holdMs = r.claimableAfter ? new Date(r.claimableAfter).getTime() : 0;
-                    const isEscrowHeld = Number.isFinite(holdMs) && Date.now() < holdMs;
                     return (
                       <div key={r.id} className="p-3 rounded-lg border border-[var(--ak-border)] space-y-2 text-sm">
                         <div className="flex justify-between items-center text-xs">
@@ -1937,10 +1935,6 @@ export const ProfileModal: React.FC = () => {
                             {r.recipientCredited ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
                                 <CheckCircle2 className="w-3.5 h-3.5" /> Claimed +{r.karamGenerated} K
-                              </span>
-                            ) : isEscrowHeld ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
-                                <Clock className="w-3.5 h-3.5" /> 24h Escrow Hold · Claimable {new Date(holdMs).toLocaleString()}
                               </span>
                             ) : (
                               <button

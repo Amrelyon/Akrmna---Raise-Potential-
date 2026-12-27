@@ -578,12 +578,7 @@ service cloud.firestore {
               )
             ) &&
             incoming().amountKaram >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated - 0.02 &&
-            incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated + 0.02 &&
-            (
-              !('claimableAfterTs' in get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload) ||
-              !(get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.claimableAfterTs is timestamp) ||
-              request.time >= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.claimableAfterTs
-            )
+            incoming().amountKaram <= get(/databases/$(database)/documents/platform_records/$(incoming().sourceId)).data.payload.karamGenerated + 0.02
           ) ||
           (
             incoming().sourceType == 'ledger_transfer' &&

@@ -840,8 +840,6 @@ export const BankEconomyView: React.FC = () => {
                     const totalVoters = Math.max(1, r.taggedConfirmationIds?.length || 1);
                     const majorityNeeded =
                       r.minConfirmationsRequired || (r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1);
-                    const holdMs = r.claimableAfter ? new Date(r.claimableAfter).getTime() : 0;
-                    const isEscrowHeld = Number.isFinite(holdMs) && Date.now() < holdMs;
                     return (
                       <div key={r.id} className="p-3 rounded-xl border border-[var(--ak-border)] space-y-1.5 text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -955,10 +953,6 @@ export const BankEconomyView: React.FC = () => {
                                 {r.recipientCredited ? (
                                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
                                     <CheckCircle2 className="w-3 h-3" /> Claimed +{r.karamGenerated} K
-                                  </span>
-                                ) : isEscrowHeld ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
-                                    <Clock className="w-3 h-3" /> 24h Escrow Hold · {new Date(holdMs).toLocaleString()}
                                   </span>
                                 ) : (
                                   <button

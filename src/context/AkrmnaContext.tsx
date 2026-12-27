@@ -3529,8 +3529,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             rec.toUid === uid &&
             rec.confirmationStatus === 'Authenticated' &&
             !rec.recipientCredited &&
-            rec.karamGenerated > 0 &&
-            (!rec.claimableAfter || nowMs >= new Date(rec.claimableAfter).getTime())
+            rec.karamGenerated > 0
           ) {
             const cid = `claim_recognition_${rec.id}_${uid}`;
             if (!claimedIds.has(cid)) {
@@ -4377,6 +4376,27 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           isMock,
           updatedAt: nowIso,
         });
+        if (domain === 'recognition_record' && !isMock) {
+          const recObj = safePayload as Partial<RecognitionRecord>;
+          if (recObj?.collusionFlagReason && recObj.confirmationStatus === 'Pending Confirmation') {
+            const flagRepId = `rep-flag-${id}`;
+            const flagRep: AdminReport = {
+              id: flagRepId,
+              reporterUin: 'SYSTEM-AUTO',
+              targetType: 'ServiceLog',
+              targetId: id,
+              targetTitle: (recObj.serviceWords || recObj.comment || title || `Service Log ${id}`).slice(0, 240),
+              reason: `Admin review notice (not held): ${recObj.collusionFlagReason}`.slice(0, 500),
+              status: 'Open',
+              createdAt: nowIso,
+            };
+            _setReports((prev) => (prev.some((r) => r.id === flagRepId) ? prev : [flagRep, ...prev]));
+            void setDoc(doc(db, 'reports', flagRepId), {
+              ...flagRep,
+              reporterUid: fb.uid,
+            }).catch(() => {});
+          }
+        }
       } catch (err) {
         showToast(`Could not sync ${domain.replace(/_/g, ' ')} to cloud.`, 'error');
         handleFirestoreError(err, OperationType.WRITE, `platform_records/${id}`);
@@ -6120,16 +6140,6 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const firestorePayload: Record<string, unknown> = {
         ...updated,
       };
-      if (
-        updated.confirmationStatus === 'Authenticated' &&
-        updated.claimableAfter &&
-        updated.claimableAfter !== updated.authenticatedAt
-      ) {
-        const ms = new Date(updated.claimableAfter).getTime();
-        if (Number.isFinite(ms)) {
-          firestorePayload.claimableAfterTs = Timestamp.fromMillis(ms);
-        }
-      }
 
       if (!rec.isMock) {
         try {
@@ -6177,9 +6187,33 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       }
 
+      if (
+        updated.confirmationStatus === 'Authenticated' &&
+        (updated.collusionFlagReason || updated.karamGenerated >= 15)
+      ) {
+        const flagRepId = `rep-flag-${rec.id}`;
+        const flagRep: AdminReport = {
+          id: flagRepId,
+          reporterUin: 'SYSTEM-AUTO',
+          targetType: 'ServiceLog',
+          targetId: rec.id,
+          targetTitle: (updated.serviceWords || updated.comment || `Service Log ${rec.id}`).slice(0, 240),
+          reason: `Verified service log (+${updated.karamGenerated} K for ${updated.toName}) released without escrow hold. ${updated.collusionFlagReason || 'High-value log (>=15 K): Admin notified for review.'}`.slice(0, 500),
+          status: 'Open',
+          createdAt: nowIso,
+        };
+        _setReports((prev) => [flagRep, ...prev.filter((r) => r.id !== flagRepId)]);
+        if (!rec.isMock) {
+          void setDoc(doc(db, 'reports', flagRepId), {
+            ...flagRep,
+            reporterUid: fb.uid,
+          }).catch((err) => console.error('Admin notice write warning:', err));
+        }
+      }
+
       showToast(
         updated.confirmationStatus === 'Authenticated'
-          ? `Authenticated! ${updated.toName} can now claim +${updated.karamGenerated} K${updated.claimableAfter && updated.claimableAfter !== updated.authenticatedAt ? ' after the 24h hold.' : '.'}`
+          ? `Authenticated! ${updated.toName} can now immediately claim +${updated.karamGenerated} K${updated.collusionFlagReason || updated.karamGenerated >= 15 ? ' (Admin notified for review).' : '.'}`
           : updated.confirmationStatus === 'Denied'
             ? 'Service log denied, locked, and automatically reported to Admin.'
             : decision === 'confirm'
@@ -6210,13 +6244,6 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('This Karam reward has already been claimed.', 'info');
         return false;
       }
-      if (rec.claimableAfter && Date.now() < new Date(rec.claimableAfter).getTime()) {
-        showToast(
-          `24h Escrow Hold active. Claimable after ${new Date(rec.claimableAfter).toLocaleString()}.`,
-          'info'
-        );
-        return false;
-      }
 
       const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
       const claimId = `claim_recognition_${rec.id}_${fb.uid}`;
@@ -6241,10 +6268,6 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
             if (livePayload.recipientCredited) {
               return { alreadyClaimed: true as const, nextBal: 0, amount: 0 };
-            }
-            const liveHoldIso = toIsoDate(livePayload.claimableAfterTs) || livePayload.claimableAfter;
-            if (liveHoldIso && Date.now() < new Date(liveHoldIso).getTime()) {
-              throw new Error(`24h Escrow Hold active. Claimable after ${new Date(liveHoldIso).toLocaleString()}.`);
             }
             const liveAmount = Number(livePayload.karamGenerated || rec.karamGenerated || 0);
             if (!Number.isFinite(liveAmount) || liveAmount <= 0) {
@@ -6296,7 +6319,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           claimedAmount = result.amount;
         } catch (err) {
           const msg = err instanceof Error ? err.message : '';
-          if (msg.includes('24h Escrow Hold') || msg.includes('Authenticated confirmation') || msg.includes('still initializing')) {
+          if (msg.includes('Authenticated confirmation') || msg.includes('still initializing')) {
             showToast(msg, 'info');
           } else {
             handleFirestoreError(err, OperationType.CREATE, `karam_claims/${claimId}`);
@@ -6315,10 +6338,9 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentUser, requireAuth, showToast]
   );
 
-  // Automatically credit verified, hold-cleared service logs when they arrive live in state (once per log ID).
+  // Automatically credit verified service logs immediately when they arrive live in state (once per log ID).
   useEffect(() => {
     if (!isSignedIn || !currentUser.uid) return;
-    const nowMs = Date.now();
     const readyRec = recognitions.find(
       (r) =>
         !r.isMock &&
@@ -6326,8 +6348,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         r.confirmationStatus === 'Authenticated' &&
         !r.recipientCredited &&
         r.karamGenerated > 0 &&
-        !autoClaimedRecIdsRef.current.has(r.id) &&
-        (!r.claimableAfter || nowMs >= new Date(r.claimableAfter).getTime())
+        !autoClaimedRecIdsRef.current.has(r.id)
     );
     if (!readyRec) return;
     autoClaimedRecIdsRef.current.add(readyRec.id);
@@ -6408,8 +6429,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         rec.toUid === uid &&
         rec.confirmationStatus === 'Authenticated' &&
         !rec.recipientCredited &&
-        rec.karamGenerated > 0 &&
-        (!rec.claimableAfter || nowMs >= new Date(rec.claimableAfter).getTime())
+        rec.karamGenerated > 0
       ) {
         const cid = `claim_recognition_${rec.id}_${uid}`;
         if (!claimedIds.has(cid)) {

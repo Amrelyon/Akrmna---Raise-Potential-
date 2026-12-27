@@ -1381,9 +1381,9 @@ export function evaluateRecognitionAntiCheat(params: {
   const isHighValue = rawKaram >= 15;
 
   if (!confirmationRes.noConfirmationNeeded && (isHighValue || isRepeatPair || isNewAccountPair)) {
-    if (isHighValue) flagReasons.push('High-Value Log (>=15 K): 24h escrow hold active.');
-    if (isRepeatPair) flagReasons.push(`Repeat Pair Guard (${recentPairLogs} recent mutual logs in 7d): 24h audit hold active.`);
-    if (isNewAccountPair) flagReasons.push('New-Account Guard (<7 days): 24h audit hold active.');
+    if (isHighValue) flagReasons.push('High-Value Log (>=15 K): Admin notified for review.');
+    if (isRepeatPair) flagReasons.push(`Repeat Pair Notice (${recentPairLogs} recent mutual logs in 7d): Admin notified for review.`);
+    if (isNewAccountPair) flagReasons.push('New-Account Notice (<7 days): Admin notified for review.');
   }
 
   return {
@@ -1393,7 +1393,7 @@ export function evaluateRecognitionAntiCheat(params: {
     taggedLabels,
     notifyUids: Array.from(new Set([...confirmationRes.notifyUids, ...taggedUids])).filter((id) => id !== fromUser.uid),
     minConfirmationsRequired,
-    hold24Hours: isHighValue || isRepeatPair || isNewAccountPair || Boolean(confirmationRes.availabilityOverrideRequested),
+    hold24Hours: false,
     collusionFlagReason: flagReasons.length > 0 ? flagReasons.join(' ') : undefined,
   };
 }
@@ -1444,10 +1444,7 @@ export function applyConfirmationVote(
     confirmationStatus = 'Authenticated';
     const nowMs = Date.now();
     authenticatedAt = new Date(nowMs).toISOString();
-    const needsHold = record.karamGenerated >= 15 || Boolean(record.collusionFlagReason);
-    claimableAfter = needsHold
-      ? new Date(nowMs + 24 * 3600 * 1000).toISOString()
-      : authenticatedAt;
+    claimableAfter = authenticatedAt;
   }
 
   return {

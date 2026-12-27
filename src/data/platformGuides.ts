@@ -312,8 +312,8 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         detail: 'Karam Earned = (Work Hours × Appreciation [1–10]) ÷ Availability [1–10], capped at 12 hours per single service log.',
       },
       {
-        label: 'Anti-Cheat & 24h Escrow',
-        detail: 'Service recognitions require third-party or beneficiary confirmation and clear a 24-hour verification window before becoming claimable.',
+        label: 'Anti-Cheat & Admin Alerts',
+        detail: 'Service recognitions require third-party or beneficiary confirmation and release immediately once confirmed—flagged logs notify Admin for optional review instead of being held in escrow.',
       },
       {
         label: 'Negotiation Lifecycle',
@@ -617,11 +617,11 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     id: 'bank',
     tabLabel: 'Bank & Pay',
     sectionTitle: 'Akrmna Bank, Karam Generation & Akrmna Pay',
-    subtitle: 'How Karam is generated (Proof-of-Service equation, 1–10 scales, 24h anti-cheat escrow & claim), 22-category basket, P2P Escrow, Printed Karam, UIN-locked Pay Links (Options 1–5), and UIN/PID/PN/TID checkout.',
+    subtitle: 'How Karam is generated (Proof-of-Service equation, 1–10 scales, verification & immediate claim with admin alerts), 22-category basket, P2P Escrow, Printed Karam, UIN-locked Pay Links (Options 1–5), and UIN/PID/PN/TID checkout.',
     overview:
       'Akrmna Bank anchors the entire Karam currency system. Unlike fiat money printed by central banks, new Karam is only generated through verified human service using the Proof-of-Service Equation: Karam = Work Hours (capped at 12h/day) × Appreciation Score (1–10) ÷ Matched Availability Score (1–10). By default, 1 Karam equals $16 USD and the monthly living basket spans 22 essential categories totaling 88 Karam/month (matching 4h × 5 ÷ 5 = 4 K/day across 22 workdays). Beyond minting and claiming earned Karam, Akrmna Bank hosts P2P Karam ⇄ Fiat trading, Wealth Successors, Akrmna Pay (Options 1–6), UIN-locked Pay Links with Reference Numbers (TIDs), and embeddable widgets.',
     audienceAndAccess:
-      'Guests can inspect the Proof-of-Service equation, 22-Category Living Basket, exchange rates, widget integration guides, and preview any locked Pay Link before signing in. Signed-in members submit service logs, confirm tagged verifications, claim cleared Karam after 24h escrow, trade on P2P Escrow, register PIDs/PNs, create and revoke UIN-locked Pay Links for Options 1–5, pay via Options 1–5, issue/redeem Option 6 Printed Karam, and configure Wealth Successors.',
+      'Guests can inspect the Proof-of-Service equation, 22-Category Living Basket, exchange rates, widget integration guides, and preview any locked Pay Link before signing in. Signed-in members submit service logs, confirm tagged verifications, claim verified Karam immediately (flagged logs notify Admin without holding funds in escrow), trade on P2P Escrow, register PIDs/PNs, create and revoke UIN-locked Pay Links for Options 1–5, pay via Options 1–5, issue/redeem Option 6 Printed Karam, and configure Wealth Successors.',
     defaultGuideUpdatedAt: '2026-12-26T05:50:00.000Z',
     keyHighlights: [
       {
@@ -629,8 +629,8 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         detail: 'Karam = Verified Work Hours (≤12h/day) × Appreciation (1–10) ÷ Matched Availability (1–10). Scarcity rewards higher output when fewer providers exist locally (Availability 1–4) and lowers output when widely supplied (Availability 5–10).',
       },
       {
-        label: '4-Stage Minting Lifecycle (Unverified → Authenticated → 24h Escrow → Claimed)',
-        detail: 'Submitted service logs enter Unverified Karam (non-spendable). Independent tagged verifiers must confirm (self-confirmation is blocked), followed by a 24-hour anti-cheat escrow hold before you click Claim Verified Karam to credit your Spendable Balance.',
+        label: '3-Stage Minting Lifecycle (Unverified → Authenticated → Credited)',
+        detail: 'Submitted service logs enter Unverified Karam (non-spendable) and stay until confirmed or denied. Once independent tagged verifiers confirm (self-confirmation is blocked), Karam releases immediately to your Spendable Balance—flagged logs simply notify Admin for optional review.',
       },
       {
         label: 'Peace Force Rewards & 100 K Locked Trial Credit',
