@@ -245,8 +245,12 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         detail: 'Every group member can vote, publish or update their own candidacy pitch video, and comment or reply inside leader posts.',
       },
       {
+        label: 'Open Advice & Advice Book',
+        detail: 'Anyone can give advice to any group regardless of leadership or residency. Majority agreement places it in the Advice Book; majority rejection moves it to Unapproved Advice, where people can still vote it back to approve.',
+      },
+      {
         label: 'Peace Forces & Courts',
-        detail: 'Apply to serve in Peace Forces, verify GPS residency, accept community safety tasks for verified Karam rewards, and follow Court bench rulings or Advice Book records.',
+        detail: 'Apply to serve in Peace Forces, verify GPS residency, accept community safety tasks for verified Karam rewards, and follow Court bench rulings.',
       },
     ],
     chapters: [

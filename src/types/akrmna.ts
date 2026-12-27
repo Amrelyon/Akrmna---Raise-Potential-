@@ -608,6 +608,7 @@ export interface PeaceRecord {
   votesAgainst: string[];
   escalatedToHigherCourt?: boolean;
   addedToGoodAdviceBook?: boolean;
+  adviceStatus?: 'Pending' | 'Approved' | 'Unapproved';
   forcesFundKaram?: number;
   linkedNewsId?: string;
   courtRulings?: NewsJudicialRuling[];

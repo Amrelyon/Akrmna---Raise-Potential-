@@ -85,7 +85,17 @@ const matchesScopeCandidate = (
   return sameCountry && sameCity && sameDistrict && sameFamily;
 };
 
-const PEACE_SECTIONS: { id: 'All' | PeaceSectionType; label: string }[] = [
+type PeaceFilterSection = 'All' | PeaceSectionType | 'UnapprovedAdvice';
+
+function getAdviceStatus(rec: PeaceRecord): 'Pending' | 'Approved' | 'Unapproved' {
+  if (rec.adviceStatus) return rec.adviceStatus;
+  if (rec.addedToGoodAdviceBook) return 'Approved';
+  if (rec.votesAgainst.length > rec.votesFor.length) return 'Unapproved';
+  if (rec.votesFor.length > rec.votesAgainst.length) return 'Approved';
+  return 'Pending';
+}
+
+const PEACE_SECTIONS: { id: PeaceFilterSection; label: string }[] = [
   { id: 'All', label: 'All Sections' },
   { id: 'MajorityLaw', label: 'Majority Law' },
   { id: 'SovereignLaw', label: 'Sovereign Law' },
@@ -96,6 +106,7 @@ const PEACE_SECTIONS: { id: 'All' | PeaceSectionType; label: string }[] = [
   { id: 'Department', label: 'Departments' },
   { id: 'Entity', label: 'Entities' },
   { id: 'Advice', label: 'Advice Book' },
+  { id: 'UnapprovedAdvice', label: 'Unapproved Advice' },
 ];
 
 function peaceLevelToAreaScope(lv: PeaceLevel): AreaScope {
@@ -139,7 +150,7 @@ export const PeaceGovernanceView: React.FC = () => {
   } = useAkrmna();
 
   const [level, setLevel] = useState<PeaceLevel>('City');
-  const [sectionFilter, setSectionFilter] = useState<'All' | PeaceSectionType>('All');
+  const [sectionFilter, setSectionFilter] = useState<PeaceFilterSection>('All');
   const [deptFilter, setDeptFilter] = useState<'All' | 'Govern' | 'Educate' | 'Work' | 'Social'>('All');
   const [viewCountry, setViewCountry] = useState(currentUser.country);
   const [viewCity, setViewCity] = useState(currentUser.city);
@@ -245,7 +256,13 @@ export const PeaceGovernanceView: React.FC = () => {
   const filteredRecords = useMemo(() => {
     return peaceRecords.filter((rec) => {
       if (rec.level !== level) return false;
-      if (sectionFilter !== 'All' && rec.sectionType !== sectionFilter) return false;
+      if (sectionFilter === 'Advice') {
+        if (rec.sectionType !== 'Advice' || getAdviceStatus(rec) !== 'Approved') return false;
+      } else if (sectionFilter === 'UnapprovedAdvice') {
+        if (rec.sectionType !== 'Advice' || getAdviceStatus(rec) === 'Approved') return false;
+      } else if (sectionFilter !== 'All' && rec.sectionType !== sectionFilter) {
+        return false;
+      }
       if (sectionFilter === 'Department' && deptFilter !== 'All' && rec.departmentCategory !== deptFilter) return false;
       if (level !== 'Global') {
         if (rec.country.toLowerCase() !== viewCountry.toLowerCase()) return false;
@@ -385,10 +402,10 @@ export const PeaceGovernanceView: React.FC = () => {
   const isCandidate = scopedCandidates.some((c) => c.uid === currentUser.uid);
 
   useEffect(() => {
-    if (!authorizedPoster.canPost && showCreate) {
-      setShowCreate(false);
+    if (!authorizedPoster.canPost && newSection !== 'Advice') {
+      setNewSection('Advice');
     }
-  }, [authorizedPoster.canPost, showCreate]);
+  }, [authorizedPoster.canPost, newSection]);
 
   const expectedNationality = users.find((u) => u.country.toLowerCase() === viewCountry.toLowerCase())?.nationality || currentUser.nationality;
   const isSameNationality = currentUser.nationality.toLowerCase() === expectedNationality.toLowerCase();
@@ -533,10 +550,12 @@ export const PeaceGovernanceView: React.FC = () => {
 
   const handleCreateRecord = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!requireAuth('publish a leader post')) return;
-    if (!authorizedPoster.canPost) {
+    const effectiveSection: PeaceSectionType = authorizedPoster.canPost ? newSection : 'Advice';
+    const isAdvicePost = effectiveSection === 'Advice';
+    if (!requireAuth(isAdvicePost ? 'give advice to this group' : 'publish a leader post')) return;
+    if (!isAdvicePost && !authorizedPoster.canPost) {
       showToast(
-        `Only an elected leader of this ${formatPeaceLevel(level)} group (or a higher covering leader: Global / National / City / District) can post here.`,
+        `Only an elected leader of this ${formatPeaceLevel(level)} group (or a higher covering leader: Global / National / City / District) can post non-advice records here.`,
         'error'
       );
       return;
@@ -545,8 +564,8 @@ export const PeaceGovernanceView: React.FC = () => {
     const rec: PeaceRecord = {
       id: `peace-${Date.now()}`,
       level,
-      sectionType: newSection,
-      departmentCategory: newSection === 'Department' ? newDept : undefined,
+      sectionType: effectiveSection,
+      departmentCategory: effectiveSection === 'Department' ? newDept : undefined,
       country: viewCountry,
       city: viewCity,
       district: viewDistrict,
@@ -568,10 +587,11 @@ export const PeaceGovernanceView: React.FC = () => {
           text: s.text.trim(),
         })),
       taggedMemberUins: taggedUinList,
-      votesFor: [currentUser.uid],
+      votesFor: isAdvicePost ? [] : [currentUser.uid],
       votesAgainst: [],
-      addedToGoodAdviceBook: newSection === 'Advice',
-      forcesFundKaram: newSection === 'ForcesFund' || newSection === 'Command' ? 0 : undefined,
+      addedToGoodAdviceBook: false,
+      adviceStatus: isAdvicePost ? 'Pending' : undefined,
+      forcesFundKaram: effectiveSection === 'ForcesFund' || effectiveSection === 'Command' ? 0 : undefined,
       comments: [],
       editHistory: [],
       createdAt: new Date().toISOString(),
@@ -581,7 +601,7 @@ export const PeaceGovernanceView: React.FC = () => {
     setPeaceRecords((prev) => [rec, ...prev]);
     void syncRecordToFirestore('peace_record', rec.id, rec.title, rec, false, currentUser.uid);
 
-    if (newSection === 'Court' || newSection === 'Entity') {
+    if (effectiveSection === 'Court' || effectiveSection === 'Entity') {
       await addOrUpdateMapPin({
         id: `pin-${rec.id}`,
         ownerUid: currentUser.uid,
@@ -609,15 +629,24 @@ export const PeaceGovernanceView: React.FC = () => {
     setNewRecordMedia({});
     setTaggedUinList([]);
     setShowCreate(false);
-    showToast(`Published "${rec.title}" as ${authorizedPoster.matchedRoleLabel || 'Group Leader'} in ${formatPeaceLevel(level)}.`, 'success');
+    if (isAdvicePost && sectionFilter === 'Advice') {
+      setSectionFilter('UnapprovedAdvice');
+    }
+    showToast(
+      isAdvicePost
+        ? `Submitted advice "${rec.title}" to Unapproved Advice. It enters the Advice Book once the majority agree.`
+        : `Published "${rec.title}" as ${authorizedPoster.matchedRoleLabel || 'Group Leader'} in ${formatPeaceLevel(level)}.`,
+      'success'
+    );
   };
 
   const handleVote = (rec: PeaceRecord, agree: boolean) => {
-    if (!requireAuth('vote on a leader post')) return;
+    if (!requireAuth(rec.sectionType === 'Advice' ? 'vote on advice' : 'vote on a leader post')) return;
     if (!canParticipateInSection(rec.sectionType)) {
       showToast('Voting is restricted to verified residents of this scope (except Advice Book).', 'error');
       return;
     }
+    let adviceNotice: { msg: string; kind: 'success' | 'info' } | null = null;
     setPeaceRecords((prev) =>
       prev.map((p) => {
         if (p.id !== rec.id) return p;
@@ -627,16 +656,48 @@ export const PeaceGovernanceView: React.FC = () => {
         const votesAgainst = !agree ? [...cleanAgainst, currentUser.uid] : cleanAgainst;
         const rejectedCommand =
           (p.sectionType === 'Command' || p.sectionType === 'ForcesFund') && votesAgainst.length > votesFor.length;
+        const prevAdviceStatus = getAdviceStatus(p);
+        let nextAdviceStatus = p.adviceStatus;
+        let nextInAdviceBook = p.addedToGoodAdviceBook;
+        if (p.sectionType === 'Advice') {
+          if (votesFor.length > votesAgainst.length) {
+            nextAdviceStatus = 'Approved';
+            nextInAdviceBook = true;
+          } else if (votesAgainst.length > votesFor.length) {
+            nextAdviceStatus = 'Unapproved';
+            nextInAdviceBook = false;
+          } else {
+            nextAdviceStatus = prevAdviceStatus;
+            nextInAdviceBook = prevAdviceStatus === 'Approved';
+          }
+          if (nextAdviceStatus === 'Approved' && prevAdviceStatus !== 'Approved') {
+            adviceNotice = {
+              msg: `"${p.title}" reached majority agreement (${votesFor.length}–${votesAgainst.length}) and is now in the Advice Book.`,
+              kind: 'success',
+            };
+          } else if (nextAdviceStatus === 'Unapproved' && prevAdviceStatus !== 'Unapproved') {
+            adviceNotice = {
+              msg: `"${p.title}" was rejected by majority (${votesFor.length}–${votesAgainst.length}) and moved to Unapproved Advice, where people can still vote it back to approve.`,
+              kind: 'info',
+            };
+          }
+        }
         const updated: PeaceRecord = {
           ...p,
           votesFor,
           votesAgainst,
+          addedToGoodAdviceBook: nextInAdviceBook,
+          adviceStatus: nextAdviceStatus,
           escalatedToHigherCourt: p.escalatedToHigherCourt || rejectedCommand,
         };
         void syncRecordToFirestore('peace_record', updated.id, updated.title, updated, Boolean(updated.isMock), updated.ownerUid);
         return updated;
       })
     );
+    if (adviceNotice) {
+      const { msg, kind } = adviceNotice as { msg: string; kind: 'success' | 'info' };
+      showToast(msg, kind);
+    }
   };
 
   // Forces of The Peace handlers
@@ -1032,9 +1093,16 @@ export const PeaceGovernanceView: React.FC = () => {
               <Plus className="w-4 h-4" /> Submit Leader Post ({authorizedPoster.matchedRoleLabel})
             </button>
           ) : (
-            <span className="px-3 py-2 rounded-lg border border-[var(--ak-border)] text-xs opacity-80 inline-flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-[#C5A059]" /> Leader-Only Posting · Members Vote, Video &amp; Comment
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setNewSection('Advice');
+                setShowCreate((s) => !s);
+              }}
+              className="ak-gold-btn px-4 py-2 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Give Advice to This Group
+            </button>
           )}
         </div>
       </div>
@@ -1265,7 +1333,7 @@ export const PeaceGovernanceView: React.FC = () => {
                   </span>
                 ) : (
                   <span className="text-amber-600 font-bold">
-                    View, Vote, Candidacy Video &amp; Comment Mode (Members cannot create group posts)
+                    Leaders publish Laws/Commands · Anyone can give Advice to any group
                   </span>
                 )}
               </div>
@@ -1583,36 +1651,46 @@ export const PeaceGovernanceView: React.FC = () => {
             </div>
           )}
 
-      {/* Leader-Only Create Form */}
-      {showCreate && authorizedPoster.canPost && (
+      {/* Leader Post / Open Advice Create Form */}
+      {showCreate && (
         <form onSubmit={handleCreateRecord} className="ak-gold-container rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-bold text-lg">
-              Publish Leader Post in {formatPeaceLevel(level)} Peace
+              {authorizedPoster.canPost
+                ? `Publish Leader Post in ${formatPeaceLevel(level)} Peace`
+                : `Give Advice to ${formatPeaceLevel(level)} Group`}
             </h2>
             <span className="text-xs font-semibold px-2.5 py-1 rounded bg-white/80 text-[#1A1610]">
-              Posting as {authorizedPoster.matchedRoleLabel}
+              {authorizedPoster.canPost
+                ? `Posting as ${authorizedPoster.matchedRoleLabel}`
+                : 'Open Advice — Enters Advice Book when majority agree'}
             </span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div>
               <label className="font-semibold block mb-1">Peace Section</label>
-              <select
-                value={newSection}
-                onChange={(e) => setNewSection(e.target.value as PeaceSectionType)}
-                className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
-              >
-                <option value="MajorityLaw">Majority Law</option>
-                <option value="SovereignLaw">Sovereign Law</option>
-                <option value="Court">Peace Court Case</option>
-                <option value="Command">Command</option>
-                <option value="ForcesFund">Forces Fund</option>
-                <option value="Department">Department Policy</option>
-                <option value="Entity">Entity Registration</option>
-                <option value="Advice">Advice Book (Global)</option>
-              </select>
+              {authorizedPoster.canPost ? (
+                <select
+                  value={newSection}
+                  onChange={(e) => setNewSection(e.target.value as PeaceSectionType)}
+                  className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059]"
+                >
+                  <option value="MajorityLaw">Majority Law</option>
+                  <option value="SovereignLaw">Sovereign Law</option>
+                  <option value="Court">Peace Court Case</option>
+                  <option value="Command">Command</option>
+                  <option value="ForcesFund">Forces Fund</option>
+                  <option value="Department">Department Policy</option>
+                  <option value="Entity">Entity Registration</option>
+                  <option value="Advice">Advice Book (Open to Everyone)</option>
+                </select>
+              ) : (
+                <div className="w-full px-3 py-2 rounded-lg bg-white text-[#1A1610] border border-[#C5A059] font-semibold">
+                  Advice Book (Open to Everyone)
+                </div>
+              )}
             </div>
-            {newSection === 'Department' && (
+            {authorizedPoster.canPost && newSection === 'Department' && (
               <div>
                 <label className="font-semibold block mb-1">Department</label>
                 <select
@@ -1705,7 +1783,7 @@ export const PeaceGovernanceView: React.FC = () => {
               Cancel
             </button>
             <button type="submit" className="ak-gold-btn px-4 py-2 rounded-lg text-xs cursor-pointer">
-              Publish to The Peace
+              {authorizedPoster.canPost && newSection !== 'Advice' ? 'Publish to The Peace' : 'Submit Advice'}
             </button>
           </div>
         </form>
@@ -2228,6 +2306,27 @@ export const PeaceGovernanceView: React.FC = () => {
                     <span>{rec.sectionType}{rec.departmentCategory ? ` (${rec.departmentCategory})` : ''}</span>
                     <span>·</span>
                     <span>{rec.city}, {rec.country}</span>
+                    {rec.sectionType === 'Advice' && (() => {
+                      const advStatus = getAdviceStatus(rec);
+                      return (
+                        <span
+                          className={`ml-2 inline-flex items-center gap-1 font-semibold ${
+                            advStatus === 'Approved'
+                              ? 'text-emerald-600'
+                              : advStatus === 'Unapproved'
+                                ? 'text-red-500'
+                                : 'text-amber-600'
+                          }`}
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          {advStatus === 'Approved'
+                            ? 'In the Advice Book (Majority Agreed)'
+                            : advStatus === 'Unapproved'
+                              ? 'Unapproved Advice (Vote Agree to Approve)'
+                              : 'Pending Majority for Advice Book'}
+                        </span>
+                      );
+                    })()}
                     {rec.escalatedToHigherCourt && (
                       <span className="text-red-500 inline-flex items-center gap-1 ml-2">
                         <AlertTriangle className="w-3.5 h-3.5" /> Escalated to Higher Court
@@ -2660,10 +2759,10 @@ export const PeaceGovernanceView: React.FC = () => {
         })}
         {filteredRecords.length === 0 && (
           <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-8 text-center text-sm opacity-70">
-            No leader posts in {formatPeaceLevel(level)} match this filter yet.
+            No posts in {formatPeaceLevel(level)} match this filter yet.
             {authorizedPoster.canPost
               ? ' Use "Submit Leader Post" above to publish.'
-              : ' Only authorized group or higher-tier leaders can create posts here.'}
+              : ' Anyone can use "Give Advice to This Group" above to contribute advice; only authorized leaders can publish laws or commands.'}
           </div>
         )}
       </div>
@@ -2690,7 +2789,7 @@ export const PeaceGovernanceView: React.FC = () => {
             <h2 className="font-cinzel font-bold text-2xl">The Peace — Participation Guide</h2>
             <ol className="list-decimal pl-5 space-y-2 text-sm">
               <li><strong>5 Hierarchical Scopes:</strong> Participate in Family, District, City, National, and Global governance levels.</li>
-              <li><strong>Residency & Nationality Lock:</strong> Voting and leadership candidacies (120 Karam/year) require residency in the target area and verified nationality; other areas remain open for viewing and Advice Book submissions.</li>
+              <li><strong>Residency &amp; Open Advice:</strong> Voting and leadership candidacies (120 Karam/year) require residency in the target area and verified nationality; anyone can give Advice to any group regardless of leadership or residency. Majority agreement places it in the Advice Book, while majority rejection moves it to Unapproved Advice where people can still vote Agree to approve it.</li>
               <li><strong>Group Courts &amp; Higher Court Escalation:</strong> Each group&apos;s Court is formed by its elected Group Leader together with the elected Leaders of the immediate lower groups strictly within that related area (e.g., a City Court includes the City Leader + elected District Leaders in that city; a District Court includes the District Leader + elected Family/House Leaders in that district). Rejected Commands escalate to the higher Court council.</li>
               <li><strong>Departments & Entities:</strong> Govern, Educate, Work, and Social departments coordinate Associations pinned as live Entities on the Front Map.</li>
             </ol>
