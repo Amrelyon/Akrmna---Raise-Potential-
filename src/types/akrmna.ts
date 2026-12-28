@@ -1881,6 +1881,7 @@ export interface PrintedKaramVoucher {
 }
 
 export type GuideSectionId =
+  | 'general'
   | 'map'
   | 'news'
   | 'schedule'

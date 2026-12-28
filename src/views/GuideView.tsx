@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Compass,
   Cpu,
   FlaskConical,
   GraduationCap,
@@ -34,6 +35,7 @@ import { syncBrowserShareUrl } from '../lib/shareLinks';
 import type { GuideSectionId } from '../types/akrmna';
 
 const SECTION_ICONS: Record<GuideSectionId, React.ComponentType<{ className?: string }>> = {
+  general: Compass,
   map: MapIcon,
   news: Newspaper,
   schedule: CalendarClock,
@@ -106,7 +108,7 @@ export const GuideView: React.FC = () => {
       }
       return matchingSectionIds[0] || activeGuideTab;
     }
-    return 'map';
+    return 'general';
   }, [activeGuideTab, guideSearch, matchingSectionIds]);
 
   const guide = PLATFORM_SECTION_GUIDES[currentTabId];
@@ -236,7 +238,7 @@ export const GuideView: React.FC = () => {
             onClick={() => setGuideSearch('')}
             className="px-4 py-2 rounded-lg ak-gold-btn text-xs font-semibold cursor-pointer"
           >
-            Show All 12 Section Guides
+            Show All {GUIDE_SECTION_ORDER.length} Section Guides
           </button>
         </div>
       )}
@@ -279,7 +281,7 @@ export const GuideView: React.FC = () => {
               label="Share Guide"
               variant="gold"
             />
-            {(currentTabId !== 'admin' || isAdminUser) && (
+            {currentTabId !== 'general' && (currentTabId !== 'admin' || isAdminUser) && (
               <button
                 type="button"
                 onClick={() => setActiveSection(currentTabId)}

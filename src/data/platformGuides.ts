@@ -27,6 +27,7 @@ export interface PlatformSectionGuide {
 export const DEFAULT_GUIDE_BASELINE_ISO = '2026-12-22T01:25:00.000Z';
 
 export const GUIDE_SECTION_ORDER: GuideSectionId[] = [
+  'general',
   'map',
   'news',
   'schedule',
@@ -44,6 +45,88 @@ export const GUIDE_SECTION_ORDER: GuideSectionId[] = [
 ];
 
 export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuide> = {
+  general: {
+    id: 'general',
+    tabLabel: 'General Guide',
+    sectionTitle: 'General Guide — How Akrmna Works',
+    subtitle: 'Your complete starting overview of Akrmna: accounts, Karam, area scopes, navigation, universal shareable links, privacy, and core platform rules.',
+    overview:
+      'Akrmna connects real-world communities from the street level up to the global level across 14 active sections—Front Map, News Feed, Schedule & Rooms, The Peace, Networking, Education, Technology, Healthcare, Associations, Marketplace, The Travel, QA & Services, Akrmna Bank, and Admin Panel. This General Guide explains the shared rules, navigation controls, account types, and safety systems that apply everywhere on the platform.',
+    audienceAndAccess:
+      'Guests can freely browse public content, maps, guides, listings, lessons, and shared links in View-Only mode. Signing in with Google creates your personal member account (UIN) so you can post, vote, message privately, bookmark, join rooms, submit verified work logs, trade, and earn or spend Karam.',
+    defaultGuideUpdatedAt: '2026-12-28T14:30:00.000Z',
+    keyHighlights: [
+      {
+        label: '5 Nested Area Scopes',
+        detail: 'Everything on Akrmna can be organized under House, District, City, Country, or Global so updates, laws, services, and rooms reach the right community.',
+      },
+      {
+        label: 'UIN (Personal) vs. BIN (Organizational)',
+        detail: 'Every member receives a unique personal UIN. Associations, companies, and Travel Agencies receive a separate BIN so group funds, projects, and permissions stay cleanly separated.',
+      },
+      {
+        label: 'Proof-of-Service Karam Economy',
+        detail: 'New Karam is minted only from verified work: Karam = Work Hours (capped at 12h/day) × Appreciation (1–10) ÷ Availability (1–10). Once tagged verifier(s) confirm, verified Karam releases immediately—flagged logs notify Admin instead of being held in escrow.',
+      },
+      {
+        label: 'Shareable Links for Every Section & Card',
+        detail: 'Every section has a Share Section button in the top bar (and hover link on the sidebar), and every card has its own Share button. Browser URLs stay synced (?section=...&tab=...&item=...) so opening any shared link jumps straight to that tab and spotlights the card.',
+      },
+      {
+        label: 'Non-Exclusive 20% Profit-Share Patents',
+        detail: 'Patents checked across QA, Physical Engineering, Marketplace, and Associations are strictly internal and non-exclusive: anyone can still build or sell the idea, sharing 20% of commercial net profit with the registered owner.',
+      },
+      {
+        label: 'Immutable Edit Logs, Bookmarks & Private Chat',
+        detail: 'Edits preserve a visible Edit Log history, abusive content can be reported to Admin, and members can bookmark posts, message privately, share ?profile= links, and trigger Emergency SOS anytime.',
+      },
+    ],
+    chapters: [
+      {
+        heading: '01. Getting Started (Guest Browsing vs. Google Sign-In)',
+        summary: 'Explore freely first, then sign in with Google to participate.',
+        steps: [
+          'Browse any section—Map, News, Schedule, Peace, Networking, Education, Technology, Health, Associations, Marketplace, Travel, QA, Bank, or Guide—without needing an account.',
+          'Click "Google Login" in the top header to create your personal UIN profile with 100 Locked Trial Karam (for platform fees only until Admin graduates your account).',
+          'Open your Profile from the top-right header to set your location scope, share your ?profile= link, view your certificates, and inspect your active Interest posts.',
+        ],
+      },
+      {
+        heading: '02. Navigating the Platform Quickly',
+        summary: 'Use the sidebar, bottom mobile bar, global search, themes, and languages.',
+        steps: [
+          'On desktop, switch sections from the collapsible left sidebar (hover any section to copy its link directly); on mobile, use the bottom bar and "More" menu.',
+          'Use the Global Search bar in the header to jump directly to people (name/UIN), map pins, news posts, rooms, courses, listings, QA entries, or Guide tabs.',
+          'Customize your experience from the header with 5 themes (Light White, Dark Gray, Dark Green, Dark Blue, Dark Red), Language selector, Saved Bookmarks drawer, and Private Messages.',
+        ],
+      },
+      {
+        heading: '03. Sharing Any Section, Guide Tab, or Card',
+        summary: 'Every view and individual card has its own permanent deep link.',
+        steps: [
+          'Click "Share Section" in the thin bar right above any section (or click the link icon when hovering a sidebar item) to copy that section’s direct link.',
+          'Click the Share icon on any post, room, schedule table (including Weekly Schedule and Yearly Schedule), lesson, doctor, blueprint, listing, travel request, QA entry, P2P order, or guide chapter.',
+          'When someone opens your link, Akrmna automatically opens the matching section and sub-tab, scrolls smoothly to that exact card, and briefly pulses a gold border around it.',
+        ],
+      },
+      {
+        heading: '04. Core Rules, Verification & Safety',
+        summary: 'How trust, disputes, and accountability work across every section.',
+        steps: [
+          'Unverified service logs remain pending in Authentication Logs until confirmed or denied by independent tagged verifier(s)—self-confirmation is always blocked.',
+          'Once confirmed, Karam releases immediately to your Spendable Balance; if anti-cheat flags a log, it notifies the Admin for optional review without locking funds in a 24-hour escrow hold.',
+          'Anyone can submit Advice to any group in The Peace: majority agreement adds it to the Advice Book, while majority rejection moves it to Unapproved Advice where members can still vote it back to approve.',
+          'Use the red Emergency SOS button in the top header anytime to lock GPS coordinates, post a priority red map pin, and alert eligible responders in your city.',
+        ],
+      },
+    ],
+    tipsAndSafeguards: [
+      'Always use each section’s dedicated Guide button to jump directly to that section’s detailed workflows and optional explainer video.',
+      'Check the "Guide Last Updated" and "Video Last Updated" timestamps at the top of each Guide tab to see what changed recently.',
+      'Never share private passwords or sensitive documents publicly—use Private Messages for direct coordination and Report buttons for violations.',
+    ],
+  },
+
   map: {
     id: 'map',
     tabLabel: 'Front Map',
@@ -167,7 +250,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       'Schedule & Rooms combines personal time discipline with live community coordination. Organize your weekly schedule across 8 Mastery Categories, track Mastery & Leadership hours toward certificates, and host or join Public or Private Live Video Rooms with host-controlled speaker moderation.',
     audienceAndAccess:
       'Everyone can browse public rooms and inspect schedule structures. Signed-in members customize and save their personal weekly schedule to the cloud, raise hands in rooms, vote for room leaders, and request access to Private rooms.',
-    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    defaultGuideUpdatedAt: '2026-12-28T14:30:00.000Z',
     keyHighlights: [
       {
         label: 'Public vs. Private Rooms',
@@ -192,7 +275,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         summary: 'Design your ideal weekly cadence and see daily hours aligned with the 22-Category Basket.',
         steps: [
           'Click any day block or the schedule title to customize your workdays, focus blocks, and Friday rest/review schedule.',
-          'Scroll to the Yearly Schedule (12 → 1) to view Hijri and Gregorian months, events, vacations, and seasons—your current Hijri month (green) and current Gregorian month (gold) are highlighted automatically, and clicking any month lets you edit it.',
+          'Scroll to the Yearly Schedule (12 → 1) to view Hijri and Gregorian months, events, vacations, and seasons—your current Hijri month (green) and current Gregorian month (gold) are highlighted automatically. Click Edit to modify any month, use Download PNG or Download CSV to save a copy, or share it directly with its Share Card link.',
           'Switch to the "Mastery & Certificates" tab to inspect hours logged across the 8 Mastery Categories and Complete Life Tiers.',
           'Use "Print Schedule" for a clean paper sheet or reset to defaults anytime.',
         ],
@@ -231,7 +314,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       'The Peace is Akrmna’s structured civic governance framework spanning five nested geographical tiers: House (Family/Street), District, City, National (Country), and Global. It separates official executive posting authority from universal member participation—members vote, submit and update candidacy videos, debate laws, and comment on leader posts—while every group’s Peace Court is formed by its elected Group Leader together with the elected Leaders of the immediate lower groups from that exact related area.',
     audienceAndAccess:
       'Guests can inspect every level’s laws, records, candidates, Court benches, and Peace Forces. Signed-in verified members can vote in elections, post/update candidacy videos, comment on leader posts, join Peace Force tasks, and propose opinions in the Decision Ledger.',
-    defaultGuideUpdatedAt: '2026-12-22T03:39:00.000Z',
+    defaultGuideUpdatedAt: '2026-12-28T14:30:00.000Z',
     keyHighlights: [
       {
         label: 'Strict Hierarchy Posting Authority',
@@ -260,7 +343,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         summary: 'Select House, District, City, National, or Global from the level switcher at the top.',
         steps: [
           'Verify your GPS Residency when voting or applying for local leadership so your District and City alignment is recorded.',
-          'Review active directives, Peace Laws, Court cases, Commands, and Advice Book entries published for your chosen tier.',
+          'Review active directives, Peace Laws, Court cases, Commands, and Advice Book entries published for your chosen tier—anyone can submit Advice to any group, and majority-rejected items sit in Unapproved Advice where members can vote them back to approve.',
           'Read and respond inside comment threads under any leader post using text, video, image, or document links.',
         ],
       },
@@ -303,10 +386,10 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     sectionTitle: 'Interest Network, Deal Lifecycle & Service Logs',
     subtitle: 'Connect around shared goals, negotiate terms privately, log verified work with the Karam Equation, and inspect member profiles.',
     overview:
-      'Networking & Community lets members publish Interest Posts ("I am" / "Looking for"), negotiate offers step by step, and log verified work Recognitions that mint Karam through the Akrmna Service Log Equation with full anti-cheat escrow protection.',
+      'Networking & Community lets members publish Interest Posts ("I am" / "Looking for"), negotiate offers step by step, and log verified work Recognitions that mint Karam through the Akrmna Service Log Equation with immediate release on confirmation and Admin alerts for flagged logs.',
     audienceAndAccess:
       'Guests can browse public interest posts and recognitions. Signed-in members can publish interest posts, send deal responses, negotiate in threaded messages, log service recognitions, and click any member’s name or avatar to inspect their full profile and resume.',
-    defaultGuideUpdatedAt: '2026-12-23T04:03:00.000Z',
+    defaultGuideUpdatedAt: '2026-12-28T14:30:00.000Z',
     keyHighlights: [
       {
         label: 'Shareable Member Profiles & Active Looking-For Feed',
@@ -341,7 +424,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         steps: [
           'Switch to the "Recognitions" tab and enter a structured 3-word service (<Scope> <Industry> <Action>) plus work hours (≤12h) and Appreciation score (1–10).',
           'Akrmna automatically computes the local Availability score (1–10) by scanning active providers in your scope and industry.',
-          'Tagged verifiers vote Confirm or Deny; once authenticated and past the 24-hour escrow window, claim your Karam into spendable balance.',
+          'Tagged verifiers vote Confirm or Deny; once authenticated, claim your Karam immediately into spendable balance (flagged logs notify Admin for optional review without an escrow hold).',
         ],
       },
     ],
@@ -414,7 +497,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       'Technology & Engineering bridges software capabilities with physical manufacturing. It houses the Universal AI Function Store, Automated Object Lifecycle (AOL) device workflows, and certified Physical Engineering blueprints with escrow orders and automated internal patent checks.',
     audienceAndAccess:
       'Guests can browse AI Functions, Physical Engineering blueprints, and AOL device specs. Signed-in members can publish AI Functions or hardware blueprints (with automatic internal non-exclusive 20% profit-share checking) and place escrowed engineering orders.',
-    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    defaultGuideUpdatedAt: '2026-12-28T14:30:00.000Z',
     keyHighlights: [
       {
         label: 'Certified Physical Engineering Blueprints',
@@ -627,7 +710,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       'Akrmna Bank anchors the entire Karam currency system. Unlike fiat money printed by central banks, new Karam is only generated through verified human service using the Proof-of-Service Equation: Karam = Work Hours (capped at 12h/day) × Appreciation Score (1–10) ÷ Matched Availability Score (1–10). By default, 1 Karam equals $16 USD and the monthly living basket spans 22 essential categories totaling 88 Karam/month (matching 4h × 5 ÷ 5 = 4 K/day across 22 workdays). Beyond minting and claiming earned Karam, Akrmna Bank hosts P2P Karam ⇄ Fiat trading, Wealth Successors, Akrmna Pay (Options 1–6), UIN-locked Pay Links with Reference Numbers (TIDs), and embeddable widgets.',
     audienceAndAccess:
       'Guests can inspect the Proof-of-Service equation, 22-Category Living Basket, exchange rates, widget integration guides, and preview any locked Pay Link before signing in. Signed-in members submit service logs, confirm tagged verifications, claim verified Karam immediately (flagged logs notify Admin without holding funds in escrow), trade on P2P Escrow, register PIDs/PNs, create and revoke UIN-locked Pay Links for Options 1–5, pay via Options 1–5, issue/redeem Option 6 Printed Karam, and configure Wealth Successors.',
-    defaultGuideUpdatedAt: '2026-12-26T05:50:00.000Z',
+    defaultGuideUpdatedAt: '2026-12-28T14:30:00.000Z',
     keyHighlights: [
       {
         label: 'How Karam Is Generated (Proof-of-Service Equation)',
@@ -656,13 +739,13 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     ],
     chapters: [
       {
-        heading: '01. How Karam Is Generated (Equation, 1–10 Scales & 24h Claim Lifecycle)',
-        summary: 'Understand the exact math, verifier requirements, and anti-cheat escrow that mint new Karam.',
+        heading: '01. How Karam Is Generated (Equation, 1–10 Scales & Instant Claim Lifecycle)',
+        summary: 'Understand the exact math, verifier requirements, and immediate claim workflow that mint new Karam.',
         steps: [
           'Build a 3-Word Service Description (<Scope> <Industry> <Action>, e.g., "City Medical Nursing") in Bank → "Service Log Equation & Authentication" (or from the Map / Networking log panels). Akrmna expands meaning synonyms against real local providers to compute Availability (1–10): 1–4 when only one person/entity serves that scope (Global, Country, City, District), 5–8 when many serve it regionally, 9 for single-provider household work, and 10 when everyone serves it.',
           'Select Verified Work Hours (capped at 12 hours per day) and your Appreciation Score (1–10), which automatically sets the required independent verifier: 10 Saved Many Lives (Area Leader) · 9 Saved a Person/Family Life (Tagged Person) · 8 Helped Person/Family Life for Best (Tagged Person) · 7 Helped an Entity (Entity Leader) · 6 Helped a Person Work (Tagged Person) · 5 Saved My Family Life (Family Majority) · 4 Improved My Family Life (Family Majority) · 3 Worked for My Family (Family Majority) · 2 Sick/Unable to Work (Certified Doctor) · 1 No Work Available (Tags City Entities in help-request mode and mints 0 Karam).',
           'Submit the log (Target UIN is optional; even logging your own work requires the tagged verifier). Newly minted Karam lands in Unverified Karam—you cannot spend, trade, or transfer it yet.',
-          'Once the tagged verifier(s) confirm ("Authenticated") and the 24-hour anti-cheat escrow window clears, click "Claim Verified Karam" in your Authentication Logs to write a permanent claim receipt and move the funds into your Verified Spendable Balance. Peace Force task rewards follow the same claim receipt path, whereas new accounts start with 100 Locked Trial Karam (fee-only credit) until Admin verification.',
+          'Once the tagged verifier(s) confirm ("Authenticated"), click "Claim Verified Karam" in your Authentication Logs (or allow automatic credit) to move the funds immediately into your Verified Spendable Balance—flagged logs notify Admin for optional review without any 24-hour escrow hold. Peace Force task rewards follow the same claim receipt path, whereas new accounts start with 100 Locked Trial Karam (fee-only credit) until Admin verification.',
         ],
       },
       {
@@ -698,7 +781,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
     ],
     tipsAndSafeguards: [
       'Self-confirmation is strictly blocked by server rules—only independent tagged persons, family majority, entity leaders, doctors, or area leaders can verify a service log.',
-      'Unverified Karam and the 100 K Locked Trial credit cannot be transferred, traded on P2P Escrow, or printed as vouchers until verified/graduated and claimed after the 24h anti-cheat window.',
+      'Unverified Karam and the 100 K Locked Trial credit cannot be transferred, traded on P2P Escrow, or printed as vouchers until verified/graduated and claimed.',
       'Locked Pay Links are immutable once created and verified against Firestore on open, so editing URL parameters cannot change the payment option, issuer UIN, PID/PN, plan, or fixed price. Revoked links block payment immediately.',
       'Save or print your Printed Karam voucher code immediately—plaintext codes are never stored in Firestore.',
       'External websites cannot forge PN prices or receiver splits; Akrmna Pay always re-verifies canonical Firestore records before executing a TID.',
@@ -878,7 +961,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       'The Admin Panel is restricted to the authorized platform administrator (UIN-1) and governs system-wide economic parameters, safety moderation, credential approvals, version recovery, and this Akrmna Guide’s optional explainer videos and update timestamps.',
     audienceAndAccess:
       'Strictly restricted to verified Administrator Google accounts (amrelyon@gmail.com or appointed Admin UIDs). Non-admin members can read this Admin Guide tab to understand platform governance and transparency guarantees.',
-    defaultGuideUpdatedAt: DEFAULT_GUIDE_BASELINE_ISO,
+    defaultGuideUpdatedAt: '2026-12-28T14:30:00.000Z',
     keyHighlights: [
       {
         label: '22-Category Basket & Exchange Calibration',
@@ -890,7 +973,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
       },
       {
         label: 'Guide & Explainer Video Manager',
-        detail: 'Add or update an optional explainer video for any of the 12 section guide tabs, add addendum notes, and track independent Guide vs. Video last-update timestamps.',
+        detail: 'Add or update an optional explainer video for any of the 15 section guide tabs (including General Guide), add addendum notes, and track independent Guide vs. Video last-update timestamps.',
       },
       {
         label: 'Mock Data Toggle & Single Previous-Version Recovery',

@@ -1030,7 +1030,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return saved || 'light';
   });
   const [activeSection, _setActiveSection] = useState<NavSection>('map');
-  const [activeGuideTab, setActiveGuideTab] = useState<GuideSectionId>('map');
+  const [activeGuideTab, setActiveGuideTab] = useState<GuideSectionId>('general');
   const [guideConfig, _setGuideConfig] = useState<PlatformGuideConfig>(() => {
     try {
       const raw = localStorage.getItem('akrmna_guide_config');
