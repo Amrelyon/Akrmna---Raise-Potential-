@@ -28,6 +28,7 @@ import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot } from '../lib/editHistory';
 import type {
   AreaScope,
   MediaAttachment,
@@ -1890,36 +1891,87 @@ export const NewsFeedView: React.FC = () => {
                   hasChildParticipation={hasChild}
                   editLog={post.editLog}
                   initialTitle={post.title}
+                  titleLabel="Headline / Title"
+                  textLabel="Post Content & Attachments / Video"
                   initialMedia={{
                     text: post.text,
                     ...(post.media || {}),
                   }}
-                  onSaveEdit={(nextMedia, summary, nextTitle) => {
-                    const updatedTitle = nextTitle || post.title;
-                    const updatedText = nextMedia.text || post.text;
+                  initialExtraFields={[
+                    {
+                      key: 'category',
+                      label: 'Category',
+                      type: 'select',
+                      value: post.category,
+                      options: ECONOMIC_CATEGORIES_22.map((c) => ({ value: c.name, label: c.name })),
+                    },
+                    {
+                      key: 'scope',
+                      label: 'Area Scope',
+                      type: 'select',
+                      value: post.scope,
+                      options: ['Global', 'Country', 'City', 'District', 'House'].map((s) => ({ value: s, label: s })),
+                    },
+                    {
+                      key: 'isEmergency',
+                      label: 'Mark as Emergency',
+                      type: 'checkbox',
+                      value: Boolean(post.isEmergency),
+                      helpText: 'Also updates the linked map pin',
+                    },
+                  ]}
+                  onSaveFullEdit={({ title, media, extraFields, summary }) => {
+                    const updatedTitle = title || post.title;
+                    const updatedText = media.text || post.text;
+                    const updatedCategory = String(extraFields?.category ?? post.category);
+                    const updatedScope = String(extraFields?.scope ?? post.scope) as AreaScope;
+                    const updatedEmergency = Boolean(extraFields?.isEmergency ?? post.isEmergency);
                     const cleanMedia: MediaAttachment = {
-                      videoUrl: nextMedia.videoUrl,
-                      imageUrl: nextMedia.imageUrl,
-                      documentUrl: nextMedia.documentUrl,
-                      linkUrl: nextMedia.linkUrl,
+                      videoUrl: media.videoUrl,
+                      imageUrl: media.imageUrl,
+                      documentUrl: media.documentUrl,
+                      linkUrl: media.linkUrl,
                     };
                     setNewsPosts((prev) =>
                       prev.map((x) => {
                         if (x.id !== post.id) return x;
+                        const prevSnap = buildSnapshot({
+                          title: x.title,
+                          text: x.text,
+                          media: { ...(x.media || {}), text: x.text },
+                          metadata: {
+                            category: x.category,
+                            scope: x.scope,
+                            isEmergency: Boolean(x.isEmergency),
+                          },
+                        });
+                        const nextSnap = buildSnapshot({
+                          title: updatedTitle,
+                          text: updatedText,
+                          media: { ...cleanMedia, text: updatedText },
+                          metadata: {
+                            category: updatedCategory,
+                            scope: updatedScope,
+                            isEmergency: updatedEmergency,
+                          },
+                        });
                         const updated: NewsPost = {
                           ...x,
                           title: updatedTitle,
                           text: updatedText,
+                          category: updatedCategory,
+                          scope: updatedScope,
+                          isEmergency: updatedEmergency,
                           media: cleanMedia,
                           editLog: [
                             ...(x.editLog || []),
-                            {
-                              editedAt: new Date().toISOString(),
+                            buildEditLogEntry({
                               editorName: currentUser.displayName,
                               editorUin: currentUser.uin,
                               summary,
-                              previousText: x.text,
-                            },
+                              previousSnapshot: prevSnap,
+                              nextSnapshot: nextSnap,
+                            }),
                           ],
                         };
                         void syncRecordToFirestore('news_post', updated.id, updated.title, updated, Boolean(updated.isMock), updated.ownerUid);
@@ -1934,6 +1986,9 @@ export const NewsFeedView: React.FC = () => {
                             ...mp,
                             title: updatedTitle,
                             description: updatedText,
+                            category: updatedCategory,
+                            scope: updatedScope,
+                            kind: updatedEmergency ? ('emergency' as const) : ('news' as const),
                             media: { ...cleanMedia, text: updatedText },
                           };
                           void addOrUpdateMapPin(updatedPin);
@@ -1941,7 +1996,80 @@ export const NewsFeedView: React.FC = () => {
                         })
                       );
                     }
-                    showToast('News post updated & logged.', 'success');
+                    showToast('News post updated & previous version saved.', 'success');
+                  }}
+                  onRestoreVersion={(entry, idx) => {
+                    const snap = entry.previousSnapshot;
+                    if (!snap) return;
+                    const restoredTitle = snap.title ?? post.title;
+                    const restoredText = snap.text ?? snap.media?.text ?? post.text;
+                    const restoredCategory = String(snap.metadata?.category ?? post.category);
+                    const restoredScope = (String(snap.metadata?.scope ?? post.scope) as AreaScope);
+                    const restoredEmergency =
+                      typeof snap.metadata?.isEmergency === 'boolean'
+                        ? snap.metadata.isEmergency
+                        : post.isEmergency;
+                    const restoredMedia: MediaAttachment = {
+                      videoUrl: snap.media?.videoUrl,
+                      imageUrl: snap.media?.imageUrl,
+                      documentUrl: snap.media?.documentUrl,
+                      linkUrl: snap.media?.linkUrl,
+                    };
+                    setNewsPosts((prev) =>
+                      prev.map((x) => {
+                        if (x.id !== post.id) return x;
+                        const currentSnap = buildSnapshot({
+                          title: x.title,
+                          text: x.text,
+                          media: { ...(x.media || {}), text: x.text },
+                          metadata: {
+                            category: x.category,
+                            scope: x.scope,
+                            isEmergency: Boolean(x.isEmergency),
+                          },
+                        });
+                        const restored: NewsPost = {
+                          ...x,
+                          title: restoredTitle,
+                          text: restoredText,
+                          category: restoredCategory,
+                          scope: restoredScope,
+                          isEmergency: restoredEmergency,
+                          media: restoredMedia,
+                          editLog: [
+                            ...(x.editLog || []),
+                            buildEditLogEntry({
+                              editorName: currentUser.displayName,
+                              editorUin: currentUser.uin,
+                              summary: `Restored version from before edit #${idx + 1}`,
+                              previousSnapshot: currentSnap,
+                              nextSnapshot: snap,
+                            }),
+                          ],
+                        };
+                        void syncRecordToFirestore('news_post', restored.id, restored.title, restored, Boolean(restored.isMock), restored.ownerUid);
+                        return restored;
+                      })
+                    );
+                    if (post.pinId) {
+                      setMapPins((prev) =>
+                        prev.map((mp) => {
+                          if (mp.id !== post.pinId) return mp;
+                          const updatedPin = {
+                            ...mp,
+                            title: restoredTitle,
+                            description: restoredText,
+                            category: restoredCategory,
+                            scope: restoredScope,
+                            kind: restoredEmergency ? ('emergency' as const) : ('news' as const),
+                            media: { ...restoredMedia, text: restoredText },
+                          };
+                          void addOrUpdateMapPin(updatedPin);
+                          return updatedPin;
+                        })
+                      );
+                    }
+                    showToast('Restored previous news post version.', 'success');
                   }}
                   onDelete={() => {
                     setNewsPosts((prev) => prev.filter((x) => x.id !== post.id));

@@ -23,6 +23,7 @@ import { ShareLinkButton } from '../components/ShareLinkButton';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot, normalizeRestoredSteps } from '../lib/editHistory';
 import type { DoctorProfile, HealthGuide, MediaAttachment, StepGuideItem } from '../types/akrmna';
 
 type HealthTab = 'guides' | 'profile' | 'doctors';
@@ -479,31 +480,99 @@ export const HealthView: React.FC = () => {
                     hasChildParticipation={g.agreeVotes.length > 1 || g.disagreeVotes.length > 0}
                     editLog={g.editLog}
                     initialTitle={g.conditionName}
-                    initialMedia={g.media || { text: g.steps[0]?.text || '' }}
-                    onSaveEdit={(nextMedia, summary, nextTitle) => {
+                    titleLabel="Condition Name"
+                    textLabel="Overview & Main Media / Video"
+                    initialMedia={g.media || { text: '' }}
+                    initialSteps={g.steps}
+                    initialExtraFields={[
+                      {
+                        key: 'symptomTags',
+                        label: 'Symptom Tags (comma separated)',
+                        type: 'text',
+                        value: g.symptomTags.join(', '),
+                        placeholder: 'fever, cough, headache',
+                      },
+                    ]}
+                    onSaveFullEdit={({ title, media, steps, extraFields, summary }) => {
                       setHealthGuides((prev) =>
                         prev.map((x) => {
                           if (x.id !== g.id) return x;
+                          const nextCondition = title || x.conditionName;
+                          const rawTags = String(extraFields?.symptomTags ?? x.symptomTags.join(', '));
+                          const nextTags = rawTags.split(',').map((t) => t.trim()).filter(Boolean);
+                          const nextSteps = steps !== undefined ? steps : x.steps;
+                          const prevSnap = buildSnapshot({
+                            title: x.conditionName,
+                            media: x.media,
+                            steps: x.steps,
+                            metadata: { symptoms: x.symptomTags.join(', ') },
+                          });
+                          const nextSnap = buildSnapshot({
+                            title: nextCondition,
+                            media,
+                            steps: nextSteps,
+                            metadata: { symptoms: nextTags.join(', ') },
+                          });
                           const nextGuide: HealthGuide = {
                             ...x,
-                            conditionName: nextTitle || x.conditionName,
-                            media: nextMedia,
+                            conditionName: nextCondition,
+                            symptomTags: nextTags,
+                            media,
+                            steps: nextSteps,
                             editLog: [
                               ...(x.editLog || []),
-                              {
-                                editedAt: new Date().toISOString(),
+                              buildEditLogEntry({
                                 editorName: currentUser.displayName,
                                 editorUin: currentUser.uin,
                                 summary,
-                                previousText: x.conditionName,
-                              },
+                                previousSnapshot: prevSnap,
+                                nextSnapshot: nextSnap,
+                              }),
                             ],
                           };
                           void syncRecordToFirestore('health_guide', nextGuide.id, nextGuide.conditionName, nextGuide, Boolean(nextGuide.isMock), nextGuide.doctorUid);
                           return nextGuide;
                         })
                       );
-                      showToast('Treatment guide updated & logged.', 'success');
+                      showToast('Treatment guide (details, symptoms, media & steps) updated & logged.', 'success');
+                    }}
+                    onRestoreVersion={(entry, idx) => {
+                      const snap = entry.previousSnapshot;
+                      if (!snap) return;
+                      setHealthGuides((prev) =>
+                        prev.map((x) => {
+                          if (x.id !== g.id) return x;
+                          const currentSnap = buildSnapshot({
+                            title: x.conditionName,
+                            media: x.media,
+                            steps: x.steps,
+                            metadata: { symptoms: x.symptomTags.join(', ') },
+                          });
+                          const restoredTags = snap.metadata?.symptoms
+                            ? String(snap.metadata.symptoms).split(',').map((t) => t.trim()).filter(Boolean)
+                            : x.symptomTags;
+                          const restored: HealthGuide = {
+                            ...x,
+                            conditionName: snap.title ?? x.conditionName,
+                            symptomTags: restoredTags,
+                            media: snap.media ?? x.media,
+                            steps: snap.steps ? normalizeRestoredSteps(snap.steps) : x.steps,
+                            editLog: [
+                              ...(x.editLog || []),
+                              buildEditLogEntry({
+                                editorName: currentUser.displayName,
+                                editorUin: currentUser.uin,
+                                summary: `Restored version from before edit #${idx + 1}`,
+                                previousSnapshot: currentSnap,
+                                nextSnapshot: snap,
+                              }),
+                            ],
+                          };
+                          void syncRecordToFirestore('health_guide', restored.id, restored.conditionName, restored, Boolean(restored.isMock), restored.doctorUid);
+                          return restored;
+                        })
+                      );
+                      showToast('Restored previous treatment guide version.', 'success');
                     }}
                     onDelete={() => {
                       setHealthGuides((prev) => prev.filter((x) => x.id !== g.id));

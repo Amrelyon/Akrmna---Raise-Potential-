@@ -53,6 +53,7 @@ import type { AreaScope, CertificateRecord, DaySchedule, GroupRoom, MediaAttachm
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot } from '../lib/editHistory';
 import { PostShareBookmarkActions } from '../components/PostShareBookmarkActions';
 import { ShareLinkButton } from '../components/ShareLinkButton';
 import { CertificatePreviewModal } from '../components/CertificatePreviewModal';
@@ -4134,39 +4135,115 @@ export const ScheduleMasteryView: React.FC = () => {
                           hasChildParticipation={dl.adPaid}
                           editLog={dl.editLog}
                           initialTitle={dl.title}
+                          titleLabel="Listing Title"
+                          textLabel="Purpose & Attachments / Video"
                           initialMedia={{ text: dl.purpose, ...(dl.media || {}) }}
-                          onSaveEdit={(nextMedia, summary, nextTitle) => {
+                          initialExtraFields={[
+                            {
+                              key: 'priceKaram',
+                              label: 'Price (Karam)',
+                              type: 'number',
+                              min: 0,
+                              step: 'any',
+                              value: dl.priceKaram,
+                            },
+                          ]}
+                          onSaveFullEdit={({ title, media, extraFields, summary }) => {
                             setRooms((prev) =>
                               prev.map((r) => {
                                 if (r.id !== activeRoom.id) return r;
                                 const updated: GroupRoom = {
                                   ...r,
-                                  linkedListings: r.linkedListings.map((x) =>
-                                    x.id !== dl.id
-                                      ? x
-                                      : {
-                                          ...x,
-                                          title: nextTitle || x.title,
-                                          purpose: nextMedia.text || x.purpose,
-                                          media: { ...nextMedia, text: undefined },
-                                          editLog: [
-                                            ...(x.editLog || []),
-                                            {
-                                              editedAt: new Date().toISOString(),
-                                              editorName: currentUser.displayName,
-                                              editorUin: currentUser.uin,
-                                              summary,
-                                              previousText: x.purpose,
-                                            },
-                                          ],
-                                        }
-                                  ),
+                                  linkedListings: r.linkedListings.map((x) => {
+                                    if (x.id !== dl.id) return x;
+                                    const nextTitle = title || x.title;
+                                    const nextPurpose = media.text || x.purpose;
+                                    const nextPrice = Number(extraFields?.priceKaram ?? x.priceKaram);
+                                    const prevSnap = buildSnapshot({
+                                      title: x.title,
+                                      text: x.purpose,
+                                      media: { ...(x.media || {}), text: x.purpose },
+                                      metadata: { priceKaram: x.priceKaram },
+                                    });
+                                    const nextSnap = buildSnapshot({
+                                      title: nextTitle,
+                                      text: nextPurpose,
+                                      media: { ...media, text: nextPurpose },
+                                      metadata: { priceKaram: Number.isNaN(nextPrice) ? x.priceKaram : nextPrice },
+                                    });
+                                    return {
+                                      ...x,
+                                      title: nextTitle,
+                                      purpose: nextPurpose,
+                                      priceKaram: Number.isNaN(nextPrice) ? x.priceKaram : nextPrice,
+                                      media: { ...media, text: undefined },
+                                      editLog: [
+                                        ...(x.editLog || []),
+                                        buildEditLogEntry({
+                                          editorName: currentUser.displayName,
+                                          editorUin: currentUser.uin,
+                                          summary,
+                                          previousSnapshot: prevSnap,
+                                          nextSnapshot: nextSnap,
+                                        }),
+                                      ],
+                                    };
+                                  }),
                                 };
                                 void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
                                 return updated;
                               })
                             );
-                            showToast('Room listing updated & logged.', 'success');
+                            showToast('Room listing updated & previous version saved.', 'success');
+                          }}
+                          onRestoreVersion={(entry, idx) => {
+                            const snap = entry.previousSnapshot;
+                            if (!snap) return;
+                            setRooms((prev) =>
+                              prev.map((r) => {
+                                if (r.id !== activeRoom.id) return r;
+                                const updated: GroupRoom = {
+                                  ...r,
+                                  linkedListings: r.linkedListings.map((x) => {
+                                    if (x.id !== dl.id) return x;
+                                    const currentSnap = buildSnapshot({
+                                      title: x.title,
+                                      text: x.purpose,
+                                      media: { ...(x.media || {}), text: x.purpose },
+                                      metadata: { priceKaram: x.priceKaram },
+                                    });
+                                    return {
+                                      ...x,
+                                      title: snap.title ?? x.title,
+                                      purpose: snap.text ?? snap.media?.text ?? x.purpose,
+                                      priceKaram:
+                                        typeof snap.metadata?.priceKaram === 'number'
+                                          ? snap.metadata.priceKaram
+                                          : x.priceKaram,
+                                      media: {
+                                        videoUrl: snap.media?.videoUrl,
+                                        imageUrl: snap.media?.imageUrl,
+                                        documentUrl: snap.media?.documentUrl,
+                                        linkUrl: snap.media?.linkUrl,
+                                      },
+                                      editLog: [
+                                        ...(x.editLog || []),
+                                        buildEditLogEntry({
+                                          editorName: currentUser.displayName,
+                                          editorUin: currentUser.uin,
+                                          summary: `Restored version from before edit #${idx + 1}`,
+                                          previousSnapshot: currentSnap,
+                                          nextSnapshot: snap,
+                                        }),
+                                      ],
+                                    };
+                                  }),
+                                };
+                                void syncRecordToFirestore('group_room', updated.id, updated.title, updated, Boolean(updated.isMock), updated.creatorUid || updated.leaderUid);
+                                return updated;
+                              })
+                            );
+                            showToast('Restored previous room listing version.', 'success');
                           }}
                           onDelete={() => {
                             setRooms((prev) =>

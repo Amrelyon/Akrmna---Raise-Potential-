@@ -30,6 +30,7 @@ import { SectionGuideButton } from '../components/SectionGuideButton';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot, normalizeRestoredSteps } from '../lib/editHistory';
 import { DecisionLedgerPanel } from '../components/DecisionLedgerPanel';
 import { getPeaceCourtBench } from '../lib/peaceCourt';
 import type {
@@ -2346,32 +2347,133 @@ export const PeaceGovernanceView: React.FC = () => {
                   isOwner={isOwner}
                   isAdmin={isAdminUser}
                   hasChildParticipation={rec.comments.length > 0 || rec.votesFor.length > 1 || rec.votesAgainst.length > 0 || (rec.forcesFundKaram || 0) > 0}
-                  editLog={rec.editHistory.map((h) => ({
-                    editedAt: h.editedAt,
-                    editorName: rec.ownerName,
-                    editorUin: rec.ownerUin,
-                    summary: h.summary,
-                    previousText: h.previousTitle,
-                  }))}
+                  editLog={
+                    rec.editLog && rec.editLog.length > 0
+                      ? rec.editLog
+                      : rec.editHistory.map((h) => ({
+                          editedAt: h.editedAt,
+                          editorName: rec.ownerName,
+                          editorUin: rec.ownerUin,
+                          summary: h.summary,
+                          previousText: h.previousTitle,
+                        }))
+                  }
                   initialTitle={rec.title}
+                  titleLabel="Title"
+                  textLabel="Statement & Main Media / Video"
                   initialMedia={rec.media || { text: '' }}
-                  onSaveEdit={(nextMedia, summary, nextTitle) => {
+                  initialSteps={rec.steps}
+                  initialExtraFields={[
+                    {
+                      key: 'departmentCategory',
+                      label: 'Department Category',
+                      type: 'select',
+                      value: rec.departmentCategory || 'Govern',
+                      options: ['Govern', 'Educate', 'Work', 'Social'].map((d) => ({ value: d, label: d })),
+                    },
+                    {
+                      key: 'taggedMemberUins',
+                      label: 'Tagged Member UINs (comma separated)',
+                      type: 'text',
+                      value: (rec.taggedMemberUins || []).join(', '),
+                    },
+                  ]}
+                  onSaveFullEdit={({ title, media, steps, extraFields, summary }) => {
+                    const nextTitle = title || rec.title;
+                    const nextDept = String(extraFields?.departmentCategory ?? rec.departmentCategory ?? 'Govern') as PeaceRecord['departmentCategory'];
+                    const nextTags = String(extraFields?.taggedMemberUins ?? (rec.taggedMemberUins || []).join(', '))
+                      .split(',')
+                      .map((u) => u.trim())
+                      .filter(Boolean);
+                    const nextSteps = steps !== undefined ? steps : rec.steps;
+                    const prevSnap = buildSnapshot({
+                      title: rec.title,
+                      media: rec.media,
+                      steps: rec.steps,
+                      metadata: {
+                        departmentCategory: rec.departmentCategory,
+                        taggedMemberUins: (rec.taggedMemberUins || []).join(', '),
+                      },
+                    });
+                    const nextSnap = buildSnapshot({
+                      title: nextTitle,
+                      media,
+                      steps: nextSteps,
+                      metadata: {
+                        departmentCategory: nextDept,
+                        taggedMemberUins: nextTags.join(', '),
+                      },
+                    });
+                    const logEntry = buildEditLogEntry({
+                      editorName: currentUser.displayName,
+                      editorUin: currentUser.uin,
+                      summary,
+                      previousSnapshot: prevSnap,
+                      nextSnapshot: nextSnap,
+                    });
                     const updatedRec: PeaceRecord = {
                       ...rec,
-                      title: nextTitle || rec.title,
-                      media: nextMedia,
+                      title: nextTitle,
+                      departmentCategory: nextDept,
+                      taggedMemberUins: nextTags.length > 0 ? nextTags : undefined,
+                      media,
+                      steps: nextSteps,
+                      editLog: [...(rec.editLog || []), logEntry],
                       editHistory: [
                         {
-                          editedAt: new Date().toISOString(),
+                          editedAt: logEntry.editedAt,
                           previousTitle: rec.title,
-                          summary,
+                          summary: logEntry.summary,
                         },
                         ...rec.editHistory,
                       ],
                     };
                     setPeaceRecords((prev) => prev.map((p) => (p.id === rec.id ? updatedRec : p)));
                     void syncRecordToFirestore('peace_record', updatedRec.id, updatedRec.title, updatedRec, Boolean(updatedRec.isMock), updatedRec.ownerUid);
-                    showToast('Updated Peace participation & recorded Edit Log.', 'success');
+                    showToast('Updated Peace record (all fields & steps) & saved previous version.', 'success');
+                  }}
+                  onRestoreVersion={(entry, idx) => {
+                    const snap = entry.previousSnapshot;
+                    if (!snap) return;
+                    const currentSnap = buildSnapshot({
+                      title: rec.title,
+                      media: rec.media,
+                      steps: rec.steps,
+                      metadata: {
+                        departmentCategory: rec.departmentCategory,
+                        taggedMemberUins: (rec.taggedMemberUins || []).join(', '),
+                      },
+                    });
+                    const restoredTags = snap.metadata?.taggedMemberUins
+                      ? String(snap.metadata.taggedMemberUins).split(',').map((u) => u.trim()).filter(Boolean)
+                      : rec.taggedMemberUins;
+                    const logEntry = buildEditLogEntry({
+                      editorName: currentUser.displayName,
+                      editorUin: currentUser.uin,
+                      summary: `Restored version from before edit #${idx + 1}`,
+                      previousSnapshot: currentSnap,
+                      nextSnapshot: snap,
+                    });
+                    const restored: PeaceRecord = {
+                      ...rec,
+                      title: snap.title ?? rec.title,
+                      departmentCategory: (snap.metadata?.departmentCategory as PeaceRecord['departmentCategory']) ?? rec.departmentCategory,
+                      taggedMemberUins: restoredTags,
+                      media: snap.media ?? rec.media,
+                      steps: snap.steps ? normalizeRestoredSteps(snap.steps) : rec.steps,
+                      editLog: [...(rec.editLog || []), logEntry],
+                      editHistory: [
+                        {
+                          editedAt: logEntry.editedAt,
+                          previousTitle: rec.title,
+                          summary: logEntry.summary,
+                        },
+                        ...rec.editHistory,
+                      ],
+                    };
+                    setPeaceRecords((prev) => prev.map((p) => (p.id === rec.id ? restored : p)));
+                    void syncRecordToFirestore('peace_record', restored.id, restored.title, restored, Boolean(restored.isMock), restored.ownerUid);
+                    showToast('Restored previous Peace record version.', 'success');
                   }}
                   onDelete={() => {
                     setPeaceRecords((prev) => prev.filter((p) => p.id !== rec.id));

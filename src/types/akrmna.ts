@@ -33,12 +33,22 @@ export type MapPinKind =
   | 'logistics'
   | 'health';
 
+export interface EditSnapshot {
+  title?: string;
+  text?: string;
+  media?: MediaAttachment;
+  steps?: StepGuideItem[];
+  metadata?: Record<string, string | number | boolean>;
+}
+
 export interface EditLogEntry {
   editedAt: string;
   editorName: string;
   editorUin?: string;
   summary: string;
   previousText?: string;
+  previousSnapshot?: EditSnapshot;
+  changedFields?: string[];
 }
 
 export interface MediaAttachment {
@@ -631,6 +641,7 @@ export interface PeaceRecord {
   courtRulings?: NewsJudicialRuling[];
   comments: PeaceComment[];
   editHistory: { editedAt: string; previousTitle: string; summary: string }[];
+  editLog?: EditLogEntry[];
   createdAt: string;
   isMock?: boolean;
 }

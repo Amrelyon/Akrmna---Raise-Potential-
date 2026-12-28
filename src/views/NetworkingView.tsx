@@ -21,6 +21,7 @@ import { SectionGuideButton } from '../components/SectionGuideButton';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot } from '../lib/editHistory';
 import { ShareLinkButton } from '../components/ShareLinkButton';
 import { ServiceLogMatcher } from '../components/ServiceLogMatcher';
 import {
@@ -1134,32 +1135,158 @@ export const NetworkingView: React.FC = () => {
                   hasChildParticipation={hasResponses}
                   editLog={p.editLog}
                   initialTitle={p.lookingFor}
+                  titleLabel="Looking For"
+                  textLabel="I Am / Details & Attachments / Video"
                   initialMedia={{ text: p.iAm, ...(p.media || {}) }}
-                  onSaveEdit={(nextMedia, summary, nextTitle) => {
+                  initialExtraFields={[
+                    {
+                      key: 'interestCategory',
+                      label: 'Category',
+                      type: 'select',
+                      value: p.interestCategory,
+                      options: ['Relationship', 'Personal', 'Business', 'Community'].map((c) => ({ value: c, label: c })),
+                    },
+                    {
+                      key: 'scope',
+                      label: 'Scope',
+                      type: 'select',
+                      value: p.scope,
+                      options: ['Individual', 'City', 'Country', 'Global'].map((s) => ({ value: s, label: s })),
+                    },
+                    {
+                      key: 'paymentType',
+                      label: 'Payment Type',
+                      type: 'select',
+                      value: p.paymentType,
+                      options: ['Free', 'One Time Payment', 'Installments', 'Auction'].map((t) => ({ value: t, label: t })),
+                    },
+                    {
+                      key: 'optionalPrice',
+                      label: 'Price (Karam)',
+                      type: 'number',
+                      min: 0,
+                      step: 'any',
+                      value: p.optionalPrice ?? '',
+                    },
+                    {
+                      key: 'obligation',
+                      label: 'Obligation / Terms',
+                      type: 'textarea',
+                      value: p.obligation || '',
+                    },
+                  ]}
+                  onSaveFullEdit={({ title, media, extraFields, summary }) => {
                     setInterestPosts((prev) =>
                       prev.map((x) => {
                         if (x.id !== p.id) return x;
+                        const nextLookingFor = title || x.lookingFor;
+                        const nextIAm = media.text || x.iAm;
+                        const nextCategory = String(extraFields?.interestCategory ?? x.interestCategory) as InterestPost['interestCategory'];
+                        const nextScope = String(extraFields?.scope ?? x.scope) as InterestPost['scope'];
+                        const nextPaymentType = String(extraFields?.paymentType ?? x.paymentType) as InterestPost['paymentType'];
+                        const nextPriceRaw = extraFields?.optionalPrice;
+                        const nextPrice = nextPriceRaw === '' || nextPriceRaw === undefined ? undefined : Number(nextPriceRaw);
+                        const nextObligation = String(extraFields?.obligation ?? x.obligation ?? '').trim() || undefined;
+                        const prevSnap = buildSnapshot({
+                          title: x.lookingFor,
+                          text: x.iAm,
+                          media: { ...(x.media || {}), text: x.iAm },
+                          metadata: {
+                            category: x.interestCategory,
+                            scope: x.scope,
+                            paymentType: x.paymentType,
+                            price: x.optionalPrice,
+                            obligation: x.obligation,
+                          },
+                        });
+                        const nextSnap = buildSnapshot({
+                          title: nextLookingFor,
+                          text: nextIAm,
+                          media: { ...media, text: nextIAm },
+                          metadata: {
+                            category: nextCategory,
+                            scope: nextScope,
+                            paymentType: nextPaymentType,
+                            price: nextPrice,
+                            obligation: nextObligation,
+                          },
+                        });
                         const updated: InterestPost = {
                           ...x,
-                          lookingFor: nextTitle || x.lookingFor,
-                          iAm: nextMedia.text || x.iAm,
-                          media: { ...nextMedia, text: undefined },
+                          lookingFor: nextLookingFor,
+                          iAm: nextIAm,
+                          interestCategory: nextCategory,
+                          scope: nextScope,
+                          paymentType: nextPaymentType,
+                          optionalPrice: nextPrice,
+                          obligation: nextObligation,
+                          media: { ...media, text: undefined },
                           editLog: [
                             ...(x.editLog || []),
-                            {
-                              editedAt: new Date().toISOString(),
+                            buildEditLogEntry({
                               editorName: currentUser.displayName,
                               editorUin: currentUser.uin,
                               summary,
-                              previousText: `${x.iAm} | ${x.lookingFor}`,
-                            },
+                              previousSnapshot: prevSnap,
+                              nextSnapshot: nextSnap,
+                            }),
                           ],
                         };
                         void syncRecordToFirestore('interest_post', updated.id, updated.lookingFor, updated, Boolean(updated.isMock), updated.ownerUid);
                         return updated;
                       })
                     );
-                    showToast('Interest post updated & logged.', 'success');
+                    showToast('Interest post updated & previous version saved.', 'success');
+                  }}
+                  onRestoreVersion={(entry, idx) => {
+                    const snap = entry.previousSnapshot;
+                    if (!snap) return;
+                    setInterestPosts((prev) =>
+                      prev.map((x) => {
+                        if (x.id !== p.id) return x;
+                        const currentSnap = buildSnapshot({
+                          title: x.lookingFor,
+                          text: x.iAm,
+                          media: { ...(x.media || {}), text: x.iAm },
+                          metadata: {
+                            category: x.interestCategory,
+                            scope: x.scope,
+                            paymentType: x.paymentType,
+                            price: x.optionalPrice,
+                            obligation: x.obligation,
+                          },
+                        });
+                        const restored: InterestPost = {
+                          ...x,
+                          lookingFor: snap.title ?? x.lookingFor,
+                          iAm: snap.text ?? snap.media?.text ?? x.iAm,
+                          interestCategory: (String(snap.metadata?.category ?? x.interestCategory) as InterestPost['interestCategory']),
+                          scope: (String(snap.metadata?.scope ?? x.scope) as InterestPost['scope']),
+                          paymentType: (String(snap.metadata?.paymentType ?? x.paymentType) as InterestPost['paymentType']),
+                          optionalPrice: typeof snap.metadata?.price === 'number' ? snap.metadata.price : x.optionalPrice,
+                          obligation: snap.metadata?.obligation !== undefined ? String(snap.metadata.obligation) || undefined : x.obligation,
+                          media: {
+                            videoUrl: snap.media?.videoUrl,
+                            imageUrl: snap.media?.imageUrl,
+                            documentUrl: snap.media?.documentUrl,
+                            linkUrl: snap.media?.linkUrl,
+                          },
+                          editLog: [
+                            ...(x.editLog || []),
+                            buildEditLogEntry({
+                              editorName: currentUser.displayName,
+                              editorUin: currentUser.uin,
+                              summary: `Restored version from before edit #${idx + 1}`,
+                              previousSnapshot: currentSnap,
+                              nextSnapshot: snap,
+                            }),
+                          ],
+                        };
+                        void syncRecordToFirestore('interest_post', restored.id, restored.lookingFor, restored, Boolean(restored.isMock), restored.ownerUid);
+                        return restored;
+                      })
+                    );
+                    showToast('Restored previous interest post version.', 'success');
                   }}
                   onDelete={() => {
                     setInterestPosts((prev) => prev.filter((x) => x.id !== p.id));

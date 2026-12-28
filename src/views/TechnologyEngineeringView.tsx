@@ -43,6 +43,7 @@ import { AI_SECTORS, ASSETS, PHYSICAL_ENGINEERING_CATEGORIES } from '../data/see
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, resolveDisplayImageUrl, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot, normalizeRestoredSteps } from '../lib/editHistory';
 import { ShareLinkButton } from '../components/ShareLinkButton';
 import type {
   AIFunctionItem,
@@ -1445,15 +1446,53 @@ export const TechnologyEngineeringView: React.FC = () => {
         },
         editLog: [
           ...(prod.editLog || []),
-          {
-            editedAt: new Date().toISOString(),
+          buildEditLogEntry({
             editorName: currentUser.displayName,
             editorUin: currentUser.uin,
             summary:
               editingPhysDraft.editNote.trim() ||
               `Updated blueprint details, pricing, and ${mappedSteps.length}-stage build guide.`,
-            previousText: prod.description,
-          },
+            previousSnapshot: buildSnapshot({
+              title: prod.title,
+              text: prod.description,
+              media: {
+                ...(prod.media || {}),
+                imageUrl: prod.imageUrl || prod.media?.imageUrl,
+                text: prod.description,
+              },
+              steps: prod.projectStructure.functions[0]?.guides[0]?.steps || [],
+              metadata: {
+                category: prod.category,
+                guidePriceKaram: prod.guidePriceKaram,
+                hirePriceKaram: prod.hirePriceKaram,
+                productPriceKaram: prod.productPriceKaram,
+                serviceLocations: (prod.serviceLocations || []).join(', '),
+                projectName: prod.projectStructure.projectName,
+                functionName: prod.projectStructure.functions[0]?.functionName || '',
+                guideTitle: prod.projectStructure.functions[0]?.guides[0]?.guideTitle || '',
+              },
+            }),
+            nextSnapshot: buildSnapshot({
+              title: editingPhysDraft.title.trim(),
+              text: editingPhysDraft.description.trim(),
+              media: {
+                ...(prod.media || {}),
+                imageUrl: sanitizeHttpUrl(editingPhysDraft.imageUrl) || prod.imageUrl || ASSETS.blueprintHardware,
+                text: editingPhysDraft.description.trim(),
+              },
+              steps: mappedSteps,
+              metadata: {
+                category: editingPhysDraft.category,
+                guidePriceKaram: Math.max(0.1, Number(editingPhysDraft.guidePriceKaram) || prod.guidePriceKaram),
+                hirePriceKaram: Math.max(0.1, Number(editingPhysDraft.hirePriceKaram) || prod.hirePriceKaram),
+                productPriceKaram: Math.max(0.1, Number(editingPhysDraft.productPriceKaram) || prod.productPriceKaram),
+                serviceLocations: (serviceLocations.length > 0 ? serviceLocations : prod.serviceLocations).join(', '),
+                projectName: editingPhysDraft.projectName.trim() || editingPhysDraft.title.trim(),
+                functionName: editingPhysDraft.functionName.trim() || 'Primary Engineering Assembly',
+                guideTitle: editingPhysDraft.guideTitle.trim() || `Full ${mappedSteps.length}-Stage Build & Tooling Guide`,
+              },
+            }),
+          }),
         ],
       };
 
@@ -2632,6 +2671,8 @@ export const TechnologyEngineeringView: React.FC = () => {
                           }
                           editLog={fn.editLog}
                           initialTitle={fn.title}
+                          titleLabel="Function Title"
+                          textLabel="Description & Demo Video / Media"
                           initialMedia={{
                             text: fn.description,
                             videoUrl: fn.media?.videoUrl || fn.adminVideoUrl,
@@ -2639,22 +2680,86 @@ export const TechnologyEngineeringView: React.FC = () => {
                             documentUrl: fn.media?.documentUrl,
                             linkUrl: fn.media?.linkUrl,
                           }}
-                          onSaveEdit={(nextMedia, summary, nextTitle) => {
+                          initialExtraFields={[
+                            {
+                              key: 'sector',
+                              label: 'Sector',
+                              type: 'select',
+                              value: fn.sector,
+                              options: AI_SECTORS.map((s) => ({ value: s, label: s })),
+                            },
+                            { key: 'version', label: 'Version', type: 'text', value: fn.version || '1.0.0' },
+                            {
+                              key: 'monthlyPriceKaram',
+                              label: 'Monthly Price (Karam)',
+                              type: 'number',
+                              min: 0,
+                              step: 'any',
+                              value: fn.monthlyPriceKaram,
+                            },
+                            {
+                              key: 'yearlyPriceKaram',
+                              label: 'Yearly Price (Karam)',
+                              type: 'number',
+                              min: 0,
+                              step: 'any',
+                              value: fn.yearlyPriceKaram,
+                            },
+                          ]}
+                          onSaveFullEdit={({ title, media, extraFields, summary }) => {
+                            const nextTitle = title || fn.title;
+                            const nextDesc = media.text || fn.description;
+                            const nextSector = String(extraFields?.sector ?? fn.sector);
+                            const nextVersion = String(extraFields?.version ?? fn.version ?? '1.0.0').trim() || fn.version;
+                            const nextMonthly = Number(extraFields?.monthlyPriceKaram ?? fn.monthlyPriceKaram);
+                            const nextYearly = Number(extraFields?.yearlyPriceKaram ?? fn.yearlyPriceKaram);
+                            const prevSnap = buildSnapshot({
+                              title: fn.title,
+                              text: fn.description,
+                              media: {
+                                text: fn.description,
+                                videoUrl: fn.media?.videoUrl || fn.adminVideoUrl,
+                                imageUrl: fn.media?.imageUrl,
+                                documentUrl: fn.media?.documentUrl,
+                                linkUrl: fn.media?.linkUrl,
+                              },
+                              metadata: {
+                                sector: fn.sector,
+                                version: fn.version || '1.0.0',
+                                monthlyPriceKaram: fn.monthlyPriceKaram,
+                                yearlyPriceKaram: fn.yearlyPriceKaram,
+                              },
+                            });
+                            const nextSnap = buildSnapshot({
+                              title: nextTitle,
+                              text: nextDesc,
+                              media: { ...media, text: nextDesc },
+                              metadata: {
+                                sector: nextSector,
+                                version: nextVersion || '1.0.0',
+                                monthlyPriceKaram: Number.isNaN(nextMonthly) ? fn.monthlyPriceKaram : nextMonthly,
+                                yearlyPriceKaram: Number.isNaN(nextYearly) ? fn.yearlyPriceKaram : nextYearly,
+                              },
+                            });
                             const updatedFn: AIFunctionItem = {
                               ...fn,
-                              title: nextTitle || fn.title,
-                              description: nextMedia.text || fn.description,
-                              adminVideoUrl: nextMedia.videoUrl || fn.adminVideoUrl,
-                              media: { ...nextMedia, text: undefined },
+                              title: nextTitle,
+                              description: nextDesc,
+                              sector: nextSector,
+                              version: nextVersion,
+                              monthlyPriceKaram: Number.isNaN(nextMonthly) ? fn.monthlyPriceKaram : nextMonthly,
+                              yearlyPriceKaram: Number.isNaN(nextYearly) ? fn.yearlyPriceKaram : nextYearly,
+                              adminVideoUrl: media.videoUrl || undefined,
+                              media: { ...media, text: undefined },
                               editLog: [
                                 ...(fn.editLog || []),
-                                {
-                                  editedAt: new Date().toISOString(),
+                                buildEditLogEntry({
                                   editorName: currentUser.displayName,
                                   editorUin: currentUser.uin,
                                   summary,
-                                  previousText: fn.description,
-                                },
+                                  previousSnapshot: prevSnap,
+                                  nextSnapshot: nextSnap,
+                                }),
                               ],
                             };
                             setAiFunctions((prev) => prev.map((x) => (x.id === fn.id ? updatedFn : x)));
@@ -2666,7 +2771,70 @@ export const TechnologyEngineeringView: React.FC = () => {
                               Boolean(updatedFn.isMock),
                               updatedFn.developerUid
                             );
-                            showToast('AI Function updated & logged.', 'success');
+                            showToast('AI Function updated & previous version saved.', 'success');
+                          }}
+                          onRestoreVersion={(entry, idx) => {
+                            const snap = entry.previousSnapshot;
+                            if (!snap) return;
+                            const currentSnap = buildSnapshot({
+                              title: fn.title,
+                              text: fn.description,
+                              media: {
+                                text: fn.description,
+                                videoUrl: fn.media?.videoUrl || fn.adminVideoUrl,
+                                imageUrl: fn.media?.imageUrl,
+                                documentUrl: fn.media?.documentUrl,
+                                linkUrl: fn.media?.linkUrl,
+                              },
+                              metadata: {
+                                sector: fn.sector,
+                                version: fn.version || '1.0.0',
+                                monthlyPriceKaram: fn.monthlyPriceKaram,
+                                yearlyPriceKaram: fn.yearlyPriceKaram,
+                              },
+                            });
+                            const restored: AIFunctionItem = {
+                              ...fn,
+                              title: snap.title ?? fn.title,
+                              description: snap.text ?? snap.media?.text ?? fn.description,
+                              sector: String(snap.metadata?.sector ?? fn.sector),
+                              version: String(snap.metadata?.version ?? fn.version ?? '1.0.0'),
+                              monthlyPriceKaram:
+                                typeof snap.metadata?.monthlyPriceKaram === 'number'
+                                  ? snap.metadata.monthlyPriceKaram
+                                  : fn.monthlyPriceKaram,
+                              yearlyPriceKaram:
+                                typeof snap.metadata?.yearlyPriceKaram === 'number'
+                                  ? snap.metadata.yearlyPriceKaram
+                                  : fn.yearlyPriceKaram,
+                              adminVideoUrl: snap.media?.videoUrl,
+                              media: {
+                                videoUrl: snap.media?.videoUrl,
+                                imageUrl: snap.media?.imageUrl,
+                                documentUrl: snap.media?.documentUrl,
+                                linkUrl: snap.media?.linkUrl,
+                              },
+                              editLog: [
+                                ...(fn.editLog || []),
+                                buildEditLogEntry({
+                                  editorName: currentUser.displayName,
+                                  editorUin: currentUser.uin,
+                                  summary: `Restored version from before edit #${idx + 1}`,
+                                  previousSnapshot: currentSnap,
+                                  nextSnapshot: snap,
+                                }),
+                              ],
+                            };
+                            setAiFunctions((prev) => prev.map((x) => (x.id === fn.id ? restored : x)));
+                            void syncRecordToFirestore(
+                              'ai_function',
+                              restored.id,
+                              restored.title,
+                              restored,
+                              Boolean(restored.isMock),
+                              restored.developerUid
+                            );
+                            showToast('Restored previous AI Function version.', 'success');
                           }}
                           onDelete={() => {
                             setAiFunctions((prev) => prev.filter((x) => x.id !== fn.id));
@@ -4737,23 +4905,122 @@ export const TechnologyEngineeringView: React.FC = () => {
                         }
                         editLog={prod.editLog}
                         initialTitle={prod.title}
-                        initialMedia={{ text: prod.description, ...(prod.media || {}) }}
-                        onSaveEdit={(nextMedia, summary, nextTitle) => {
+                        titleLabel="Blueprint Title"
+                        textLabel="Description & Main Media / Video"
+                        initialMedia={{
+                          text: prod.description,
+                          ...(prod.media || {}),
+                          imageUrl: prod.media?.imageUrl || prod.imageUrl,
+                        }}
+                        initialSteps={prod.projectStructure.functions[0]?.guides[0]?.steps || []}
+                        showStepsCost
+                        showStepsTechnical
+                        initialExtraFields={[
+                          {
+                            key: 'category',
+                            label: 'Category',
+                            type: 'select',
+                            value: prod.category,
+                            options: PHYSICAL_ENGINEERING_CATEGORIES.map((c) => ({ value: c, label: c })),
+                          },
+                          {
+                            key: 'guidePriceKaram',
+                            label: 'Guide Price (Karam)',
+                            type: 'number',
+                            min: 0.1,
+                            step: 'any',
+                            value: prod.guidePriceKaram,
+                          },
+                          {
+                            key: 'hirePriceKaram',
+                            label: 'Hire Price (Karam)',
+                            type: 'number',
+                            min: 0.1,
+                            step: 'any',
+                            value: prod.hirePriceKaram,
+                          },
+                          {
+                            key: 'productPriceKaram',
+                            label: 'Product Price (Karam)',
+                            type: 'number',
+                            min: 0.1,
+                            step: 'any',
+                            value: prod.productPriceKaram,
+                          },
+                        ]}
+                        onSaveFullEdit={({ title, media, steps, extraFields, summary }) => {
+                          const existingFn = prod.projectStructure.functions[0];
+                          const existingGuide = existingFn?.guides[0];
+                          const nextTitle = title || prod.title;
+                          const nextDesc = media.text || prod.description;
+                          const nextCategory = String(extraFields?.category ?? prod.category);
+                          const nextGuidePrice = Math.max(0.1, Number(extraFields?.guidePriceKaram ?? prod.guidePriceKaram));
+                          const nextHirePrice = Math.max(0.1, Number(extraFields?.hirePriceKaram ?? prod.hirePriceKaram));
+                          const nextProductPrice = Math.max(0.1, Number(extraFields?.productPriceKaram ?? prod.productPriceKaram));
+                          const nextSteps = steps !== undefined ? steps : (existingGuide?.steps || []);
+                          const nextBom = Number(nextSteps.reduce((s, st) => s + (st.estimatedCost || 0), 0).toFixed(2));
+                          const prevSnap = buildSnapshot({
+                            title: prod.title,
+                            text: prod.description,
+                            media: {
+                              ...(prod.media || {}),
+                              imageUrl: prod.imageUrl || prod.media?.imageUrl,
+                              text: prod.description,
+                            },
+                            steps: existingGuide?.steps || [],
+                            metadata: {
+                              category: prod.category,
+                              guidePriceKaram: prod.guidePriceKaram,
+                              hirePriceKaram: prod.hirePriceKaram,
+                              productPriceKaram: prod.productPriceKaram,
+                            },
+                          });
+                          const nextSnap = buildSnapshot({
+                            title: nextTitle,
+                            text: nextDesc,
+                            media: { ...media, text: nextDesc },
+                            steps: nextSteps,
+                            metadata: {
+                              category: nextCategory,
+                              guidePriceKaram: nextGuidePrice,
+                              hirePriceKaram: nextHirePrice,
+                              productPriceKaram: nextProductPrice,
+                            },
+                          });
                           const updatedProd: PhysicalEngineeringProduct = {
                             ...prod,
-                            title: nextTitle || prod.title,
-                            description: nextMedia.text || prod.description,
-                            imageUrl: nextMedia.imageUrl || prod.imageUrl,
-                            media: { ...nextMedia, text: undefined },
+                            title: nextTitle,
+                            category: nextCategory,
+                            description: nextDesc,
+                            imageUrl: media.imageUrl || prod.imageUrl,
+                            guidePriceKaram: nextGuidePrice,
+                            hirePriceKaram: nextHirePrice,
+                            productPriceKaram: nextProductPrice,
+                            media: { ...media, text: undefined },
+                            projectStructure: {
+                              ...prod.projectStructure,
+                              functions: [
+                                {
+                                  functionName: existingFn?.functionName || 'Primary Engineering Assembly',
+                                  guides: [
+                                    {
+                                      guideTitle: existingGuide?.guideTitle || `Full ${nextSteps.length}-Stage Build & Tooling Guide`,
+                                      totalCost: nextBom,
+                                      steps: nextSteps,
+                                    },
+                                  ],
+                                },
+                              ],
+                            },
                             editLog: [
                               ...(prod.editLog || []),
-                              {
-                                editedAt: new Date().toISOString(),
+                              buildEditLogEntry({
                                 editorName: currentUser.displayName,
                                 editorUin: currentUser.uin,
                                 summary,
-                                previousText: prod.description,
-                              },
+                                previousSnapshot: prevSnap,
+                                nextSnapshot: nextSnap,
+                              }),
                             ],
                           };
                           setPhysicalProducts((prev) => prev.map((x) => (x.id === prod.id ? updatedProd : x)));
@@ -4765,7 +5032,93 @@ export const TechnologyEngineeringView: React.FC = () => {
                             Boolean(updatedProd.isMock),
                             updatedProd.engineerUid
                           );
-                          showToast('Engineering blueprint updated & logged.', 'success');
+                          showToast('Engineering blueprint (all details, prices & steps) updated & logged.', 'success');
+                        }}
+                        onRestoreVersion={(entry, idx) => {
+                          const snap = entry.previousSnapshot;
+                          if (!snap) return;
+                          const existingFn = prod.projectStructure.functions[0];
+                          const existingGuide = existingFn?.guides[0];
+                          const currentSnap = buildSnapshot({
+                            title: prod.title,
+                            text: prod.description,
+                            media: {
+                              ...(prod.media || {}),
+                              imageUrl: prod.imageUrl || prod.media?.imageUrl,
+                              text: prod.description,
+                            },
+                            steps: existingGuide?.steps || [],
+                            metadata: {
+                              category: prod.category,
+                              guidePriceKaram: prod.guidePriceKaram,
+                              hirePriceKaram: prod.hirePriceKaram,
+                              productPriceKaram: prod.productPriceKaram,
+                            },
+                          });
+                          const restoredSteps = snap.steps ? normalizeRestoredSteps(snap.steps) : (existingGuide?.steps || []);
+                          const restoredBom = Number(restoredSteps.reduce((s, st) => s + (st.estimatedCost || 0), 0).toFixed(2));
+                          const restored: PhysicalEngineeringProduct = {
+                            ...prod,
+                            title: snap.title ?? prod.title,
+                            description: snap.text ?? snap.media?.text ?? prod.description,
+                            category: String(snap.metadata?.category ?? prod.category),
+                            imageUrl: snap.media?.imageUrl || prod.imageUrl,
+                            guidePriceKaram:
+                              typeof snap.metadata?.guidePriceKaram === 'number'
+                                ? snap.metadata.guidePriceKaram
+                                : prod.guidePriceKaram,
+                            hirePriceKaram:
+                              typeof snap.metadata?.hirePriceKaram === 'number'
+                                ? snap.metadata.hirePriceKaram
+                                : prod.hirePriceKaram,
+                            productPriceKaram:
+                              typeof snap.metadata?.productPriceKaram === 'number'
+                                ? snap.metadata.productPriceKaram
+                                : prod.productPriceKaram,
+                            media: {
+                              videoUrl: snap.media?.videoUrl,
+                              imageUrl: snap.media?.imageUrl,
+                              documentUrl: snap.media?.documentUrl,
+                              linkUrl: snap.media?.linkUrl,
+                            },
+                            projectStructure: {
+                              ...prod.projectStructure,
+                              functions: [
+                                {
+                                  functionName: String(snap.metadata?.functionName ?? existingFn?.functionName ?? 'Primary Engineering Assembly'),
+                                  guides: [
+                                    {
+                                      guideTitle: String(
+                                        snap.metadata?.guideTitle ?? existingGuide?.guideTitle ?? `Full ${restoredSteps.length}-Stage Build & Tooling Guide`
+                                      ),
+                                      totalCost: restoredBom,
+                                      steps: restoredSteps,
+                                    },
+                                  ],
+                                },
+                              ],
+                            },
+                            editLog: [
+                              ...(prod.editLog || []),
+                              buildEditLogEntry({
+                                editorName: currentUser.displayName,
+                                editorUin: currentUser.uin,
+                                summary: `Restored version from before edit #${idx + 1}`,
+                                previousSnapshot: currentSnap,
+                                nextSnapshot: snap,
+                              }),
+                            ],
+                          };
+                          setPhysicalProducts((prev) => prev.map((x) => (x.id === prod.id ? restored : x)));
+                          void syncRecordToFirestore(
+                            'physical_product',
+                            restored.id,
+                            restored.title,
+                            restored,
+                            Boolean(restored.isMock),
+                            restored.engineerUid
+                          );
+                          showToast('Restored previous blueprint version.', 'success');
                         }}
                         onDelete={() => {
                           setPhysicalProducts((prev) => prev.filter((x) => x.id !== prod.id));

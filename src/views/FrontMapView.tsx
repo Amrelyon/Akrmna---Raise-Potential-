@@ -61,6 +61,7 @@ import {
   sanitizeHttpUrl,
 } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot } from '../lib/editHistory';
 import {
   canUserViewPersonLocation,
   PersonDirectionsPanel,
@@ -1823,13 +1824,33 @@ export const FrontMapView: React.FC = () => {
                 onEditPin={(target, nextMedia, summary, nextTitle) => {
                   const updatedTitle = nextTitle || target.title;
                   const updatedText = nextMedia.text || target.description;
-                  const editEntry = {
-                    editedAt: new Date().toISOString(),
+                  const prevSnap = buildSnapshot({
+                    title: target.title,
+                    text: target.description,
+                    media: { ...(target.media || {}), text: target.description },
+                    metadata: {
+                      kind: target.kind,
+                      scope: target.scope,
+                      category: target.category,
+                    },
+                  });
+                  const nextSnap = buildSnapshot({
+                    title: updatedTitle,
+                    text: updatedText,
+                    media: { ...nextMedia, text: updatedText },
+                    metadata: {
+                      kind: target.kind,
+                      scope: target.scope,
+                      category: target.category,
+                    },
+                  });
+                  const editEntry = buildEditLogEntry({
                     editorName: currentUser.displayName,
                     editorUin: currentUser.uin,
                     summary,
-                    previousText: target.description,
-                  };
+                    previousSnapshot: prevSnap,
+                    nextSnapshot: nextSnap,
+                  });
                   const updated: MapPin = {
                     ...target,
                     title: updatedTitle,

@@ -26,6 +26,7 @@ import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot } from '../lib/editHistory';
 import type { AreaScope, Association, DeliveryOrder, LogisticsProvider, MarketplaceListing, MarketplaceListingChoice, MediaAttachment, PatentAnalysis } from '../types/akrmna';
 
 type MarketTab = 'marketplace' | 'applicants' | 'logistics' | 'orders';
@@ -1377,32 +1378,119 @@ export const MarketplaceLogisticsView: React.FC = () => {
                       hasChildParticipation={item.dealsCount > 0 || Boolean(item.jobMeta?.applicants?.length)}
                       editLog={item.editLog}
                       initialTitle={item.title}
+                      titleLabel="Listing Title"
+                      textLabel="Description & Attachments / Video"
                       initialMedia={{ text: item.description, ...(item.media || {}) }}
-                      onSaveEdit={(nextMedia, summary, nextTitle) => {
+                      initialExtraFields={[
+                        {
+                          key: 'listingType',
+                          label: 'Listing Type',
+                          type: 'select',
+                          value: item.listingType,
+                          options: ['ServiceSupply', 'ServiceDemand', 'ProductSupply', 'ProductDemand', 'JobOffer', 'JobDemand'].map((t) => ({ value: t, label: t })),
+                        },
+                        {
+                          key: 'category',
+                          label: 'Category',
+                          type: 'select',
+                          value: item.category,
+                          options: ECONOMIC_CATEGORIES_22.map((c) => ({ value: c.name, label: c.name })),
+                        },
+                        {
+                          key: 'scope',
+                          label: 'Scope',
+                          type: 'select',
+                          value: item.scope,
+                          options: ['Global', 'Country', 'City', 'District', 'House'].map((s) => ({ value: s, label: s })),
+                        },
+                        {
+                          key: 'paymentModel',
+                          label: 'Payment Model',
+                          type: 'select',
+                          value: item.paymentModel,
+                          options: ['OneTime', 'Installments', 'Subscription'].map((p) => ({ value: p, label: p })),
+                        },
+                        {
+                          key: 'priceKaram',
+                          label: 'Price (Karam)',
+                          type: 'number',
+                          min: 0,
+                          step: 'any',
+                          value: item.priceKaram,
+                        },
+                        {
+                          key: 'unitCostKaram',
+                          label: 'Unit Cost (Karam)',
+                          type: 'number',
+                          min: 0,
+                          step: 'any',
+                          value: item.unitCostKaram ?? '',
+                        },
+                      ]}
+                      onSaveFullEdit={({ title, media, extraFields, summary }) => {
+                        const nextTitle = title || item.title;
+                        const nextDesc = media.text || item.description;
+                        const nextType = String(extraFields?.listingType ?? item.listingType) as MarketplaceListing['listingType'];
+                        const nextCategory = String(extraFields?.category ?? item.category);
+                        const nextScope = String(extraFields?.scope ?? item.scope) as AreaScope;
+                        const nextPayment = String(extraFields?.paymentModel ?? item.paymentModel) as MarketplaceListing['paymentModel'];
+                        const nextPrice = Number(extraFields?.priceKaram ?? item.priceKaram);
+                        const nextUnitCostRaw = extraFields?.unitCostKaram;
+                        const nextUnitCost = nextUnitCostRaw === '' || nextUnitCostRaw === undefined ? undefined : Number(nextUnitCostRaw);
+                        const prevSnap = buildSnapshot({
+                          title: item.title,
+                          text: item.description,
+                          media: { ...(item.media || {}), text: item.description },
+                          metadata: {
+                            listingType: item.listingType,
+                            category: item.category,
+                            scope: item.scope,
+                            paymentModel: item.paymentModel,
+                            priceKaram: item.priceKaram,
+                            unitCostKaram: item.unitCostKaram,
+                          },
+                        });
+                        const nextSnap = buildSnapshot({
+                          title: nextTitle,
+                          text: nextDesc,
+                          media: { ...media, text: nextDesc },
+                          metadata: {
+                            listingType: nextType,
+                            category: nextCategory,
+                            scope: nextScope,
+                            paymentModel: nextPayment,
+                            priceKaram: Number.isNaN(nextPrice) ? item.priceKaram : nextPrice,
+                            unitCostKaram: nextUnitCost,
+                          },
+                        });
+                        const logEntry = buildEditLogEntry({
+                          editorName: currentUser.displayName,
+                          editorUin: currentUser.uin,
+                          summary,
+                          previousSnapshot: prevSnap,
+                          nextSnapshot: nextSnap,
+                        });
                         const updatedListing: MarketplaceListing = {
                           ...item,
-                          title: nextTitle || item.title,
-                          description: nextMedia.text || item.description,
-                          media: { ...nextMedia, text: undefined },
+                          title: nextTitle,
+                          description: nextDesc,
+                          listingType: nextType,
+                          category: nextCategory,
+                          scope: nextScope,
+                          paymentModel: nextPayment,
+                          priceKaram: Number.isNaN(nextPrice) ? item.priceKaram : nextPrice,
+                          unitCostKaram: nextUnitCost,
+                          media: { ...media, text: undefined },
                           inspectionLog: [
                             {
                               version: item.inspectionLog.length + 1,
-                              updatedAt: new Date().toISOString(),
+                              updatedAt: logEntry.editedAt,
                               previousSummary: `${item.title} (${item.priceKaram} K)`,
                               dealsMadeCount: item.dealsCount,
                             },
                             ...item.inspectionLog,
                           ],
-                          editLog: [
-                            ...(item.editLog || []),
-                            {
-                              editedAt: new Date().toISOString(),
-                              editorName: currentUser.displayName,
-                              editorUin: currentUser.uin,
-                              summary,
-                              previousText: item.description,
-                            },
-                          ],
+                          editLog: [...(item.editLog || []), logEntry],
                         };
                         setMarketplaceListings((prev) =>
                           prev.map((m) => (m.id === item.id ? updatedListing : m))
@@ -1415,7 +1503,70 @@ export const MarketplaceLogisticsView: React.FC = () => {
                           Boolean(updatedListing.isMock),
                           updatedListing.ownerUid
                         );
-                        showToast('Listing updated & logged.', 'success');
+                        showToast('Listing updated & previous version saved.', 'success');
+                      }}
+                      onRestoreVersion={(entry, idx) => {
+                        const snap = entry.previousSnapshot;
+                        if (!snap) return;
+                        const currentSnap = buildSnapshot({
+                          title: item.title,
+                          text: item.description,
+                          media: { ...(item.media || {}), text: item.description },
+                          metadata: {
+                            listingType: item.listingType,
+                            category: item.category,
+                            scope: item.scope,
+                            paymentModel: item.paymentModel,
+                            priceKaram: item.priceKaram,
+                            unitCostKaram: item.unitCostKaram,
+                          },
+                        });
+                        const logEntry = buildEditLogEntry({
+                          editorName: currentUser.displayName,
+                          editorUin: currentUser.uin,
+                          summary: `Restored version from before edit #${idx + 1}`,
+                          previousSnapshot: currentSnap,
+                          nextSnapshot: snap,
+                        });
+                        const restored: MarketplaceListing = {
+                          ...item,
+                          title: snap.title ?? item.title,
+                          description: snap.text ?? snap.media?.text ?? item.description,
+                          listingType: (String(snap.metadata?.listingType ?? item.listingType) as MarketplaceListing['listingType']),
+                          category: String(snap.metadata?.category ?? item.category),
+                          scope: (String(snap.metadata?.scope ?? item.scope) as AreaScope),
+                          paymentModel: (String(snap.metadata?.paymentModel ?? item.paymentModel) as MarketplaceListing['paymentModel']),
+                          priceKaram: typeof snap.metadata?.priceKaram === 'number' ? snap.metadata.priceKaram : item.priceKaram,
+                          unitCostKaram: typeof snap.metadata?.unitCostKaram === 'number' ? snap.metadata.unitCostKaram : item.unitCostKaram,
+                          media: {
+                            videoUrl: snap.media?.videoUrl,
+                            imageUrl: snap.media?.imageUrl,
+                            documentUrl: snap.media?.documentUrl,
+                            linkUrl: snap.media?.linkUrl,
+                          },
+                          inspectionLog: [
+                            {
+                              version: item.inspectionLog.length + 1,
+                              updatedAt: logEntry.editedAt,
+                              previousSummary: `${item.title} (${item.priceKaram} K)`,
+                              dealsMadeCount: item.dealsCount,
+                            },
+                            ...item.inspectionLog,
+                          ],
+                          editLog: [...(item.editLog || []), logEntry],
+                        };
+                        setMarketplaceListings((prev) =>
+                          prev.map((m) => (m.id === item.id ? restored : m))
+                        );
+                        void syncRecordToFirestore(
+                          'marketplace_listing',
+                          restored.id,
+                          restored.title,
+                          restored,
+                          Boolean(restored.isMock),
+                          restored.ownerUid
+                        );
+                        showToast('Restored previous listing version.', 'success');
                       }}
                       onDelete={() => {
                         setMarketplaceListings((prev) => prev.filter((m) => m.id !== item.id));
@@ -1815,24 +1966,81 @@ export const MarketplaceLogisticsView: React.FC = () => {
                   hasChildParticipation={deliveryOrders.some((o) => o.providerId === lp.id)}
                   editLog={lp.editLog}
                   initialTitle={lp.providerName}
+                  titleLabel="Provider Name"
+                  textLabel="Accepted Item Types (comma separated) & Media / Video"
                   initialMedia={{ text: lp.itemTypes.join(', '), ...(lp.media || {}) }}
-                  onSaveEdit={(nextMedia, summary, nextTitle) => {
+                  initialExtraFields={[
+                    {
+                      key: 'scope',
+                      label: 'Delivery Scope',
+                      type: 'select',
+                      value: lp.scope,
+                      options: ['Global', 'Country', 'City', 'District', 'House'].map((s) => ({ value: s, label: s })),
+                    },
+                    {
+                      key: 'priceKaram',
+                      label: 'Price (Karam)',
+                      type: 'number',
+                      min: 0,
+                      step: 'any',
+                      value: lp.priceKaram,
+                    },
+                    { key: 'country', label: 'Country', type: 'text', value: lp.country },
+                    { key: 'city', label: 'City', type: 'text', value: lp.city },
+                    { key: 'district', label: 'District', type: 'text', value: lp.district },
+                  ]}
+                  onSaveFullEdit={({ title, media, extraFields, summary }) => {
+                    const nextItems = media.text
+                      ? media.text.split(',').map((s) => s.trim()).filter(Boolean)
+                      : lp.itemTypes;
+                    const nextScope = String(extraFields?.scope ?? lp.scope) as AreaScope;
+                    const nextPrice = Number(extraFields?.priceKaram ?? lp.priceKaram);
+                    const nextCountry = String(extraFields?.country ?? lp.country).trim() || lp.country;
+                    const nextCity = String(extraFields?.city ?? lp.city).trim() || lp.city;
+                    const nextDistrict = String(extraFields?.district ?? lp.district).trim() || lp.district;
+                    const prevSnap = buildSnapshot({
+                      title: lp.providerName,
+                      text: lp.itemTypes.join(', '),
+                      media: { ...(lp.media || {}), text: lp.itemTypes.join(', ') },
+                      metadata: {
+                        scope: lp.scope,
+                        priceKaram: lp.priceKaram,
+                        country: lp.country,
+                        city: lp.city,
+                        district: lp.district,
+                      },
+                    });
+                    const nextSnap = buildSnapshot({
+                      title: title || lp.providerName,
+                      text: nextItems.join(', '),
+                      media: { ...media, text: nextItems.join(', ') },
+                      metadata: {
+                        scope: nextScope,
+                        priceKaram: Number.isNaN(nextPrice) ? lp.priceKaram : nextPrice,
+                        country: nextCountry,
+                        city: nextCity,
+                        district: nextDistrict,
+                      },
+                    });
                     const updatedLp: LogisticsProvider = {
                       ...lp,
-                      providerName: nextTitle || lp.providerName,
-                      itemTypes: nextMedia.text
-                        ? nextMedia.text.split(',').map((s) => s.trim()).filter(Boolean)
-                        : lp.itemTypes,
-                      media: { ...nextMedia, text: undefined },
+                      providerName: title || lp.providerName,
+                      itemTypes: nextItems,
+                      scope: nextScope,
+                      priceKaram: Number.isNaN(nextPrice) ? lp.priceKaram : nextPrice,
+                      country: nextCountry,
+                      city: nextCity,
+                      district: nextDistrict,
+                      media: { ...media, text: undefined },
                       editLog: [
                         ...(lp.editLog || []),
-                        {
-                          editedAt: new Date().toISOString(),
+                        buildEditLogEntry({
                           editorName: currentUser.displayName,
                           editorUin: currentUser.uin,
                           summary,
-                          previousText: `${lp.providerName} (${lp.itemTypes.join(', ')})`,
-                        },
+                          previousSnapshot: prevSnap,
+                          nextSnapshot: nextSnap,
+                        }),
                       ],
                     };
                     setLogisticsProviders((prev) =>
@@ -1846,7 +2054,64 @@ export const MarketplaceLogisticsView: React.FC = () => {
                       Boolean(updatedLp.isMock),
                       updatedLp.ownerUid
                     );
-                    showToast('Logistics profile updated & logged.', 'success');
+                    showToast('Logistics profile updated & previous version saved.', 'success');
+                  }}
+                  onRestoreVersion={(entry, idx) => {
+                    const snap = entry.previousSnapshot;
+                    if (!snap) return;
+                    const currentSnap = buildSnapshot({
+                      title: lp.providerName,
+                      text: lp.itemTypes.join(', '),
+                      media: { ...(lp.media || {}), text: lp.itemTypes.join(', ') },
+                      metadata: {
+                        scope: lp.scope,
+                        priceKaram: lp.priceKaram,
+                        country: lp.country,
+                        city: lp.city,
+                        district: lp.district,
+                      },
+                    });
+                    const restoredItems = snap.text
+                      ? snap.text.split(',').map((s) => s.trim()).filter(Boolean)
+                      : lp.itemTypes;
+                    const restored: LogisticsProvider = {
+                      ...lp,
+                      providerName: snap.title ?? lp.providerName,
+                      itemTypes: restoredItems,
+                      scope: (String(snap.metadata?.scope ?? lp.scope) as AreaScope),
+                      priceKaram: typeof snap.metadata?.priceKaram === 'number' ? snap.metadata.priceKaram : lp.priceKaram,
+                      country: String(snap.metadata?.country ?? lp.country),
+                      city: String(snap.metadata?.city ?? lp.city),
+                      district: String(snap.metadata?.district ?? lp.district),
+                      media: {
+                        videoUrl: snap.media?.videoUrl,
+                        imageUrl: snap.media?.imageUrl,
+                        documentUrl: snap.media?.documentUrl,
+                        linkUrl: snap.media?.linkUrl,
+                      },
+                      editLog: [
+                        ...(lp.editLog || []),
+                        buildEditLogEntry({
+                          editorName: currentUser.displayName,
+                          editorUin: currentUser.uin,
+                          summary: `Restored version from before edit #${idx + 1}`,
+                          previousSnapshot: currentSnap,
+                          nextSnapshot: snap,
+                        }),
+                      ],
+                    };
+                    setLogisticsProviders((prev) =>
+                      prev.map((x) => (x.id === lp.id ? restored : x))
+                    );
+                    void syncRecordToFirestore(
+                      'logistics_provider',
+                      restored.id,
+                      restored.providerName,
+                      restored,
+                      Boolean(restored.isMock),
+                      restored.ownerUid
+                    );
+                    showToast('Restored previous logistics profile version.', 'success');
                   }}
                   onDelete={() => {
                     setLogisticsProviders((prev) => prev.filter((x) => x.id !== lp.id));

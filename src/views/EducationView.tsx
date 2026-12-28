@@ -25,6 +25,7 @@ import { ASSETS } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot, normalizeRestoredSteps } from '../lib/editHistory';
 import { ShareLinkButton } from '../components/ShareLinkButton';
 import { CertificatePreviewModal } from '../components/CertificatePreviewModal';
 import type { CertificateRecord, EducationLesson, MediaAttachment, StepGuideItem } from '../types/akrmna';
@@ -391,13 +392,35 @@ export const EducationView: React.FC = () => {
           steps: [...l.steps, newStep],
           editLog: [
             ...(l.editLog || []),
-            {
-              editedAt: new Date().toISOString(),
+            buildEditLogEntry({
               editorName: currentUser.displayName,
               editorUin: currentUser.uin,
               summary: `Added Step ${nextStepNumber}: ${newStep.title}`,
-              previousText: `${l.steps.length} steps`,
-            },
+              previousSnapshot: buildSnapshot({
+                title: l.title,
+                media: l.media,
+                steps: l.steps,
+                metadata: {
+                  reality: l.path.reality,
+                  subject: l.path.subject,
+                  category: l.path.category,
+                  thing: l.path.thing,
+                  name: l.path.name,
+                },
+              }),
+              nextSnapshot: buildSnapshot({
+                title: l.title,
+                media: l.media,
+                steps: [...l.steps, newStep],
+                metadata: {
+                  reality: l.path.reality,
+                  subject: l.path.subject,
+                  category: l.path.category,
+                  thing: l.path.thing,
+                  name: l.path.name,
+                },
+              }),
+            }),
           ],
         };
         void syncRecordToFirestore('education_lesson', updated.id, updated.title, updated, Boolean(updated.isMock), updated.ownerUid);
@@ -843,31 +866,116 @@ export const EducationView: React.FC = () => {
                   hasChildParticipation={activeLesson.debates.length > 0}
                   editLog={activeLesson.editLog}
                   initialTitle={activeLesson.title}
-                  initialMedia={activeLesson.media || { text: activeLesson.steps[0]?.text || '' }}
-                  onSaveEdit={(nextMedia, summary, nextTitle) => {
+                  titleLabel="Lesson Title"
+                  textLabel="Overview & Main Media / Video"
+                  initialMedia={activeLesson.media || { text: '' }}
+                  initialSteps={activeLesson.steps}
+                  initialExtraFields={[
+                    { key: 'reality', label: 'Reality / Branch', type: 'text', value: activeLesson.path.reality },
+                    { key: 'subject', label: 'Subject', type: 'text', value: activeLesson.path.subject },
+                    { key: 'category', label: 'Category', type: 'text', value: activeLesson.path.category },
+                    { key: 'thing', label: 'Topic / Thing', type: 'text', value: activeLesson.path.thing },
+                    { key: 'name', label: 'Lesson Name', type: 'text', value: activeLesson.path.name },
+                  ]}
+                  onSaveFullEdit={({ title, media, steps, extraFields, summary }) => {
                     setEducationLessons((prev) =>
                       prev.map((l) => {
                         if (l.id !== activeLesson.id) return l;
+                        const nextPath = {
+                          reality: String(extraFields?.reality ?? l.path.reality).trim() || l.path.reality,
+                          subject: String(extraFields?.subject ?? l.path.subject).trim() || l.path.subject,
+                          category: String(extraFields?.category ?? l.path.category).trim() || l.path.category,
+                          thing: String(extraFields?.thing ?? l.path.thing).trim() || l.path.thing,
+                          name: String(extraFields?.name ?? l.path.name).trim() || l.path.name,
+                        };
+                        const nextTitle = title || l.title;
+                        const nextSteps = steps !== undefined ? steps : l.steps;
+                        const prevSnap = buildSnapshot({
+                          title: l.title,
+                          media: l.media,
+                          steps: l.steps,
+                          metadata: {
+                            reality: l.path.reality,
+                            subject: l.path.subject,
+                            category: l.path.category,
+                            thing: l.path.thing,
+                            name: l.path.name,
+                          },
+                        });
+                        const nextSnap = buildSnapshot({
+                          title: nextTitle,
+                          media,
+                          steps: nextSteps,
+                          metadata: nextPath,
+                        });
+                        const logEntry = buildEditLogEntry({
+                          editorName: currentUser.displayName,
+                          editorUin: currentUser.uin,
+                          summary,
+                          previousSnapshot: prevSnap,
+                          nextSnapshot: nextSnap,
+                        });
                         const updated: EducationLesson = {
                           ...l,
-                          title: nextTitle || l.title,
-                          media: nextMedia,
-                          editLog: [
-                            ...(l.editLog || []),
-                            {
-                              editedAt: new Date().toISOString(),
-                              editorName: currentUser.displayName,
-                              editorUin: currentUser.uin,
-                              summary,
-                              previousText: l.title,
-                            },
-                          ],
+                          title: nextTitle,
+                          path: nextPath,
+                          media,
+                          steps: nextSteps,
+                          editLog: [...(l.editLog || []), logEntry],
                         };
                         void syncRecordToFirestore('education_lesson', updated.id, updated.title, updated, Boolean(updated.isMock), updated.ownerUid);
                         return updated;
                       })
                     );
-                    showToast('Lesson participation updated & logged.', 'success');
+                    showToast('Lesson (details, media, path & steps) updated & previous version saved.', 'success');
+                  }}
+                  onRestoreVersion={(entry, idx) => {
+                    const snap = entry.previousSnapshot;
+                    if (!snap) return;
+                    setEducationLessons((prev) =>
+                      prev.map((l) => {
+                        if (l.id !== activeLesson.id) return l;
+                        const currentSnap = buildSnapshot({
+                          title: l.title,
+                          media: l.media,
+                          steps: l.steps,
+                          metadata: {
+                            reality: l.path.reality,
+                            subject: l.path.subject,
+                            category: l.path.category,
+                            thing: l.path.thing,
+                            name: l.path.name,
+                          },
+                        });
+                        const restoredPath = {
+                          reality: String(snap.metadata?.reality ?? l.path.reality),
+                          subject: String(snap.metadata?.subject ?? l.path.subject),
+                          category: String(snap.metadata?.category ?? l.path.category),
+                          thing: String(snap.metadata?.thing ?? l.path.thing),
+                          name: String(snap.metadata?.name ?? l.path.name),
+                        };
+                        const restored: EducationLesson = {
+                          ...l,
+                          title: snap.title ?? l.title,
+                          path: restoredPath,
+                          media: snap.media ?? l.media,
+                          steps: snap.steps ? normalizeRestoredSteps(snap.steps) : l.steps,
+                          editLog: [
+                            ...(l.editLog || []),
+                            buildEditLogEntry({
+                              editorName: currentUser.displayName,
+                              editorUin: currentUser.uin,
+                              summary: `Restored version from before edit #${idx + 1}`,
+                              previousSnapshot: currentSnap,
+                              nextSnapshot: snap,
+                            }),
+                          ],
+                        };
+                        void syncRecordToFirestore('education_lesson', restored.id, restored.title, restored, Boolean(restored.isMock), restored.ownerUid);
+                        return restored;
+                      })
+                    );
+                    showToast('Restored previous lesson version.', 'success');
                   }}
                   onDelete={() => {
                     setEducationLessons((prev) => prev.filter((l) => l.id !== activeLesson.id));

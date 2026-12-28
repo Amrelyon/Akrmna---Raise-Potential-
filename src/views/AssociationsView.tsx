@@ -27,6 +27,7 @@ import { runLocalInternalPatentScan } from '../lib/qaCalculations';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { buildEditLogEntry, buildSnapshot, normalizeRestoredSteps } from '../lib/editHistory';
 import { PostShareBookmarkActions } from '../components/PostShareBookmarkActions';
 import { DecisionLedgerPanel } from '../components/DecisionLedgerPanel';
 import type {
@@ -1460,32 +1461,101 @@ export const AssociationsView: React.FC = () => {
                   hasChildParticipation={proj.functions.length > 0 || Boolean(proj.investmentRequest)}
                   editLog={proj.editLog}
                   initialTitle={proj.title}
+                  titleLabel="Project Title"
+                  textLabel="Project Description & Attachments / Video"
                   initialMedia={{ text: proj.description, ...(proj.media || {}) }}
-                  onSaveEdit={(nextMedia, summary, nextTitle) => {
+                  initialExtraFields={[
+                    {
+                      key: 'binSpentCostKaram',
+                      label: 'Market Project Cost (Karam)',
+                      type: 'number',
+                      min: 0,
+                      step: 'any',
+                      value: proj.binSpentCostKaram || 0,
+                    },
+                  ]}
+                  onSaveFullEdit={({ title, media, extraFields, summary }) => {
                     updateSelectedAssoc((a) => ({
                       ...a,
-                      projects: a.projects.map((p) =>
-                        p.id !== proj.id
-                          ? p
-                          : {
-                              ...p,
-                              title: nextTitle || p.title,
-                              description: nextMedia.text || p.description,
-                              media: { ...nextMedia, text: undefined },
-                              editLog: [
-                                ...(p.editLog || []),
-                                {
-                                  editedAt: new Date().toISOString(),
-                                  editorName: currentUser.displayName,
-                                  editorUin: currentUser.uin,
-                                  summary,
-                                  previousText: p.description,
-                                },
-                              ],
-                            }
-                      ),
+                      projects: a.projects.map((p) => {
+                        if (p.id !== proj.id) return p;
+                        const nextTitle = title || p.title;
+                        const nextDesc = media.text || p.description;
+                        const nextCost = Number(extraFields?.binSpentCostKaram ?? p.binSpentCostKaram ?? 0);
+                        const prevSnap = buildSnapshot({
+                          title: p.title,
+                          text: p.description,
+                          media: { ...(p.media || {}), text: p.description },
+                          metadata: { binSpentCostKaram: p.binSpentCostKaram || 0 },
+                        });
+                        const nextSnap = buildSnapshot({
+                          title: nextTitle,
+                          text: nextDesc,
+                          media: { ...media, text: nextDesc },
+                          metadata: { binSpentCostKaram: Number.isNaN(nextCost) ? (p.binSpentCostKaram || 0) : nextCost },
+                        });
+                        return {
+                          ...p,
+                          title: nextTitle,
+                          description: nextDesc,
+                          binSpentCostKaram: Number.isNaN(nextCost) ? (p.binSpentCostKaram || 0) : nextCost,
+                          media: { ...media, text: undefined },
+                          editLog: [
+                            ...(p.editLog || []),
+                            buildEditLogEntry({
+                              editorName: currentUser.displayName,
+                              editorUin: currentUser.uin,
+                              summary,
+                              previousSnapshot: prevSnap,
+                              nextSnapshot: nextSnap,
+                            }),
+                          ],
+                        };
+                      }),
                     }));
-                    showToast('Project updated & logged.', 'success');
+                    showToast('Project updated & previous version saved.', 'success');
+                  }}
+                  onRestoreVersion={(entry, idx) => {
+                    const snap = entry.previousSnapshot;
+                    if (!snap) return;
+                    updateSelectedAssoc((a) => ({
+                      ...a,
+                      projects: a.projects.map((p) => {
+                        if (p.id !== proj.id) return p;
+                        const currentSnap = buildSnapshot({
+                          title: p.title,
+                          text: p.description,
+                          media: { ...(p.media || {}), text: p.description },
+                          metadata: { binSpentCostKaram: p.binSpentCostKaram || 0 },
+                        });
+                        return {
+                          ...p,
+                          title: snap.title ?? p.title,
+                          description: snap.text ?? snap.media?.text ?? p.description,
+                          binSpentCostKaram:
+                            typeof snap.metadata?.binSpentCostKaram === 'number'
+                              ? snap.metadata.binSpentCostKaram
+                              : p.binSpentCostKaram,
+                          media: {
+                            videoUrl: snap.media?.videoUrl,
+                            imageUrl: snap.media?.imageUrl,
+                            documentUrl: snap.media?.documentUrl,
+                            linkUrl: snap.media?.linkUrl,
+                          },
+                          editLog: [
+                            ...(p.editLog || []),
+                            buildEditLogEntry({
+                              editorName: currentUser.displayName,
+                              editorUin: currentUser.uin,
+                              summary: `Restored version from before edit #${idx + 1}`,
+                              previousSnapshot: currentSnap,
+                              nextSnapshot: snap,
+                            }),
+                          ],
+                        };
+                      }),
+                    }));
+                    showToast('Restored previous project version.', 'success');
                   }}
                   onDelete={() => {
                     updateSelectedAssoc((a) => ({
@@ -2040,8 +2110,12 @@ export const AssociationsView: React.FC = () => {
                         hasChildParticipation={g.executionLogs.length > 0 || g.comments.length > 0 || g.likes.length > 1 || g.dislikes.length > 0 || g.status !== 'Pending'}
                         editLog={g.editLog}
                         initialTitle={g.title}
-                        initialMedia={{ text: g.steps[0]?.text || '', ...(g.media || {}) }}
-                        onSaveEdit={(nextMedia, summary, nextTitle) => {
+                        titleLabel="Guide Title"
+                        textLabel="Guide Notes & Main Media / Video"
+                        initialMedia={{ ...(g.media || {}) }}
+                        initialSteps={g.steps}
+                        showStepsCost
+                        onSaveFullEdit={({ title, media, steps, summary }) => {
                           updateSelectedAssoc((a) => ({
                             ...a,
                             projects: a.projects.map((p) =>
@@ -2054,35 +2128,89 @@ export const AssociationsView: React.FC = () => {
                                         ? f
                                         : {
                                             ...f,
-                                            guides: f.guides.map((gd) =>
-                                              gd.id !== g.id
-                                                ? gd
-                                                : {
-                                                    ...gd,
-                                                    title: nextTitle || gd.title,
-                                                    media: { ...nextMedia, text: undefined },
-                                                    steps:
-                                                      gd.steps.length > 0 && nextMedia.text
-                                                        ? [{ ...gd.steps[0], text: nextMedia.text }, ...gd.steps.slice(1)]
-                                                        : gd.steps,
-                                                    editLog: [
-                                                      ...(gd.editLog || []),
-                                                      {
-                                                        editedAt: new Date().toISOString(),
-                                                        editorName: currentUser.displayName,
-                                                        editorUin: currentUser.uin,
-                                                        summary,
-                                                        previousText: gd.title,
-                                                      },
-                                                    ],
-                                                  }
-                                            ),
+                                            guides: f.guides.map((gd) => {
+                                              if (gd.id !== g.id) return gd;
+                                              const nextSteps = steps !== undefined ? steps : gd.steps;
+                                              const nextTitle = title || gd.title;
+                                              const prevSnap = buildSnapshot({
+                                                title: gd.title,
+                                                media: gd.media,
+                                                steps: gd.steps,
+                                              });
+                                              const nextSnap = buildSnapshot({
+                                                title: nextTitle,
+                                                media,
+                                                steps: nextSteps,
+                                              });
+                                              return {
+                                                ...gd,
+                                                title: nextTitle,
+                                                media,
+                                                steps: nextSteps,
+                                                editLog: [
+                                                  ...(gd.editLog || []),
+                                                  buildEditLogEntry({
+                                                    editorName: currentUser.displayName,
+                                                    editorUin: currentUser.uin,
+                                                    summary,
+                                                    previousSnapshot: prevSnap,
+                                                    nextSnapshot: nextSnap,
+                                                  }),
+                                                ],
+                                              };
+                                            }),
                                           }
                                     ),
                                   }
                             ),
                           }));
-                          showToast('Guide updated & logged.', 'success');
+                          showToast('Guide (details, media, steps & costs) updated & logged.', 'success');
+                        }}
+                        onRestoreVersion={(entry, idx) => {
+                          const snap = entry.previousSnapshot;
+                          if (!snap) return;
+                          updateSelectedAssoc((a) => ({
+                            ...a,
+                            projects: a.projects.map((p) =>
+                              p.id !== proj.id
+                                ? p
+                                : {
+                                    ...p,
+                                    functions: p.functions.map((f) =>
+                                      f.id !== fn.id
+                                        ? f
+                                        : {
+                                            ...f,
+                                            guides: f.guides.map((gd) => {
+                                              if (gd.id !== g.id) return gd;
+                                              const currentSnap = buildSnapshot({
+                                                title: gd.title,
+                                                media: gd.media,
+                                                steps: gd.steps,
+                                              });
+                                              return {
+                                                ...gd,
+                                                title: snap.title ?? gd.title,
+                                                media: snap.media ?? gd.media,
+                                                steps: snap.steps ? normalizeRestoredSteps(snap.steps) : gd.steps,
+                                                editLog: [
+                                                  ...(gd.editLog || []),
+                                                  buildEditLogEntry({
+                                                    editorName: currentUser.displayName,
+                                                    editorUin: currentUser.uin,
+                                                    summary: `Restored version from before edit #${idx + 1}`,
+                                                    previousSnapshot: currentSnap,
+                                                    nextSnapshot: snap,
+                                                  }),
+                                                ],
+                                              };
+                                            }),
+                                          }
+                                    ),
+                                  }
+                            ),
+                          }));
+                          showToast('Restored previous guide version.', 'success');
                         }}
                         onDelete={() => {
                           updateSelectedAssoc((a) => ({
