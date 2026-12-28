@@ -359,6 +359,22 @@ export interface DaySchedule {
   blocks: ScheduleBlock[];
 }
 
+export interface YearlyScheduleMonth {
+  monthNumber: number; // 1..12
+  hijriName: string;
+  hijriEvents: string[];
+  hijriMidEvent: string;
+  gregorianLabel: string;
+  gregorianEvents: string[];
+  gregorianMonthlyNote: string;
+  season: string;
+}
+
+export interface YearlyScheduleData {
+  title: string;
+  months: YearlyScheduleMonth[]; // Ordered 12 down to 1 matching the yearly calendar layout
+}
+
 export interface ScheduleMeta {
   pageTitle: string;
   pageSubtitle: string;
@@ -366,6 +382,7 @@ export interface ScheduleMeta {
   mealNote: string;
   workdaysGroupLabel: string;
   todayPlanTitle: string;
+  yearlySchedule?: YearlyScheduleData;
 }
 
 export interface RoomRecording {

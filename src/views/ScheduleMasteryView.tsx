@@ -55,6 +55,7 @@ import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
 import { PostShareBookmarkActions } from '../components/PostShareBookmarkActions';
 import { CertificatePreviewModal } from '../components/CertificatePreviewModal';
+import { YearlyScheduleCard } from '../components/YearlyScheduleCard';
 
 export const ScheduleMasteryView: React.FC = () => {
   const {
@@ -73,6 +74,7 @@ export const ScheduleMasteryView: React.FC = () => {
     users,
     firebaseUser,
     isAdminUser,
+    requireAuth,
     updateCurrentUser,
     rooms,
     setRooms,
@@ -2840,6 +2842,19 @@ export const ScheduleMasteryView: React.FC = () => {
                 </tbody>
               </table>
             </div>
+
+            {/* Editable Yearly Schedule (12 -> 1 Hijri & Gregorian with Live Current Month Highlight) */}
+            <YearlyScheduleCard
+              data={scheduleMeta.yearlySchedule}
+              onRequireAuth={() => requireAuth('edit your yearly schedule')}
+              onSave={(nextYearly) => {
+                setScheduleMeta((prev) => ({
+                  ...prev,
+                  yearlySchedule: nextYearly,
+                }));
+                showToast('Yearly schedule saved.', 'success');
+              }}
+            />
           </div>
         );
       })()}

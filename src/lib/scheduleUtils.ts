@@ -442,3 +442,69 @@ export function cloneSchedule(days: DaySchedule[]): DaySchedule[] {
     })),
   }));
 }
+
+export interface CurrentCalendarInfo {
+  gregorianMonth: number; // 1..12
+  gregorianDay: number;
+  gregorianYear: number;
+  gregorianFormatted: string;
+  hijriMonth: number; // 1..12
+  hijriDay: number;
+  hijriYear: number;
+  hijriFormatted: string;
+}
+
+export function getCurrentCalendarInfo(now: Date = new Date()): CurrentCalendarInfo {
+  const gregorianMonth = now.getMonth() + 1;
+  const gregorianDay = now.getDate();
+  const gregorianYear = now.getFullYear();
+  const gregorianFormatted = now.toLocaleDateString('en-US', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  let hijriMonth = 1;
+  let hijriDay = 1;
+  let hijriYear = 1448;
+  let hijriFormatted = '';
+
+  const locales = ['en-u-ca-islamic-umalqura', 'en-u-ca-islamic-civil', 'en-u-ca-islamic'];
+  for (const locale of locales) {
+    try {
+      const parts = new Intl.DateTimeFormat(locale, {
+        day: 'numeric',
+        month: 'numeric',
+        year: 'numeric',
+      }).formatToParts(now);
+      const m = Number(parts.find((p) => p.type === 'month')?.value);
+      const d = Number(parts.find((p) => p.type === 'day')?.value);
+      const y = Number(parts.find((p) => p.type === 'year')?.value);
+      if (Number.isFinite(m) && m >= 1 && m <= 12) {
+        hijriMonth = m;
+        hijriDay = Number.isFinite(d) && d >= 1 && d <= 30 ? d : 1;
+        hijriYear = Number.isFinite(y) && y > 1300 ? y : hijriYear;
+        hijriFormatted = new Intl.DateTimeFormat(locale, {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+        }).format(now);
+        break;
+      }
+    } catch {
+      // try next calendar locale
+    }
+  }
+
+  return {
+    gregorianMonth,
+    gregorianDay,
+    gregorianYear,
+    gregorianFormatted,
+    hijriMonth,
+    hijriDay,
+    hijriYear,
+    hijriFormatted: hijriFormatted || `Month ${hijriMonth}, ${hijriYear} AH`,
+  };
+}
+

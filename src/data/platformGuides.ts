@@ -192,6 +192,7 @@ export const PLATFORM_SECTION_GUIDES: Record<GuideSectionId, PlatformSectionGuid
         summary: 'Design your ideal weekly cadence and see daily hours aligned with the 22-Category Basket.',
         steps: [
           'Click any day block or the schedule title to customize your workdays, focus blocks, and Friday rest/review schedule.',
+          'Scroll to the Yearly Schedule (12 → 1) to view Hijri and Gregorian months, events, vacations, and seasons—your current Hijri month (green) and current Gregorian month (gold) are highlighted automatically, and clicking any month lets you edit it.',
           'Switch to the "Mastery & Certificates" tab to inspect hours logged across the 8 Mastery Categories and Complete Life Tiers.',
           'Use "Print Schedule" for a clean paper sheet or reset to defaults anytime.',
         ],
