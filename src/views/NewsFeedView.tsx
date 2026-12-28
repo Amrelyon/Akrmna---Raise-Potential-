@@ -1328,6 +1328,7 @@ export const NewsFeedView: React.FC = () => {
             return (
               <article
                 id={`news-card-${post.id}`}
+                data-share-id={post.id}
                 key={post.id}
                 className={`rounded-2xl border p-5 space-y-4 transition-all ${
                   highlightedNewsId === post.id ? 'ring-2 ring-[#C5A059] shadow-[0_0_24px_rgba(197,160,89,0.28)] ' : ''

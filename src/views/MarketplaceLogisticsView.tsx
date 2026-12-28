@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
@@ -56,9 +56,21 @@ export const MarketplaceLogisticsView: React.FC = () => {
     globalSearch,
     syncRecordToFirestore,
     deleteRecordFromFirestore,
+    focusedShareItem,
   } = useAkrmna();
 
   const [tab, setTab] = useState<MarketTab>('marketplace');
+
+  useEffect(() => {
+    if (!focusedShareItem || focusedShareItem.section !== 'marketplace') return;
+    if (
+      focusedShareItem.tab === 'marketplace' ||
+      focusedShareItem.tab === 'logistics' ||
+      focusedShareItem.tab === 'applicants'
+    ) {
+      setTab(focusedShareItem.tab);
+    }
+  }, [focusedShareItem]);
   const [typeFilter, setTypeFilter] = useState<'all' | MarketplaceListing['listingType']>('all');
   const [catFilter, setCatFilter] = useState('all');
   const [scopeFilter, setScopeFilter] = useState<'all' | AreaScope>('all');
@@ -1205,7 +1217,11 @@ export const MarketplaceLogisticsView: React.FC = () => {
               const isOwner = item.ownerUid === currentUser.uid;
               const isJob = item.listingType === 'JobOffer' || item.listingType === 'JobDemand';
               return (
-                <div key={item.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 flex flex-col justify-between gap-4">
+                <div
+                  key={item.id}
+                  data-share-id={item.id}
+                  className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 flex flex-col justify-between gap-4"
+                >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-[11px] uppercase tracking-wider font-semibold text-[#C5A059]">
@@ -1774,7 +1790,11 @@ export const MarketplaceLogisticsView: React.FC = () => {
 
           <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
             {logisticsProviders.map((lp) => (
-              <div key={lp.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 space-y-2">
+              <div
+                key={lp.id}
+                data-share-id={lp.id}
+                className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 space-y-2"
+              >
                 <div className="flex items-start justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wider text-[#C5A059]">{lp.scope} Courier</span>
                   <span className="font-mono-num font-bold text-base">{lp.priceKaram} K</span>
@@ -1785,6 +1805,11 @@ export const MarketplaceLogisticsView: React.FC = () => {
                 <MediaBlock media={lp.media} compact />
                 <ParticipationControls
                   compact
+                  shareSection="marketplace"
+                  shareTab="logistics"
+                  shareItemId={lp.id}
+                  shareTitle={`${lp.providerName} — ${lp.scope} Courier`}
+                  shareSummary={`Items: ${lp.itemTypes.join(', ')} · ${lp.priceKaram} K`}
                   isOwner={lp.ownerUid === currentUser.uid}
                   isAdmin={isAdminUser}
                   hasChildParticipation={deliveryOrders.some((o) => o.providerId === lp.id)}

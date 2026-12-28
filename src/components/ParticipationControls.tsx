@@ -19,6 +19,7 @@ interface ParticipationControlsProps {
   compact?: boolean;
   shareSection?: NavSection;
   shareItemId?: string;
+  shareTab?: string;
   shareTitle?: string;
   shareSummary?: string;
 }
@@ -36,6 +37,7 @@ export const ParticipationControls: React.FC<ParticipationControlsProps> = ({
   compact = false,
   shareSection,
   shareItemId,
+  shareTab,
   shareTitle,
   shareSummary,
 }) => {
@@ -87,6 +89,7 @@ export const ParticipationControls: React.FC<ParticipationControlsProps> = ({
           <PostShareBookmarkActions
             section={shareSection || activeSection}
             itemId={shareItemId}
+            tab={shareTab}
             title={shareTitle || initialTitle || 'Akrmna Post'}
             summary={shareSummary || initialMedia?.text}
             compact={compact}

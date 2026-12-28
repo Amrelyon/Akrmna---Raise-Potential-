@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -32,6 +32,7 @@ import {
 } from 'recharts';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { SectionGuideButton } from '../components/SectionGuideButton';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { ECONOMIC_CATEGORIES_22 } from '../data/seedData';
 import { ServiceLogMatcher } from '../components/ServiceLogMatcher';
 import { sanitizeHttpUrl } from '../components/MediaBlock';
@@ -89,10 +90,27 @@ export const BankEconomyView: React.FC = () => {
     syncRecordToFirestore,
     qaContributions,
     qaSubjectApplications,
+    focusedShareItem,
   } = useAkrmna();
 
   const [tab, setTab] = useState<BankTab>('overview');
   const [p2pSubTab, setP2pSubTab] = useState<'sell' | 'buy' | 'my_deals'>('sell');
+
+  useEffect(() => {
+    if (!focusedShareItem || focusedShareItem.section !== 'bank') return;
+    if (
+      focusedShareItem.tab === 'overview' ||
+      focusedShareItem.tab === 'transfer' ||
+      focusedShareItem.tab === 'p2p' ||
+      focusedShareItem.tab === 'pay' ||
+      focusedShareItem.tab === 'service_log' ||
+      focusedShareItem.tab === 'ledger'
+    ) {
+      setTab(focusedShareItem.tab as BankTab);
+    } else if (focusedShareItem.itemId.startsWith('p2p-')) {
+      setTab('p2p');
+    }
+  }, [focusedShareItem]);
   const [p2pSide, setP2pSide] = useState<'sell' | 'buy'>('sell');
   const [p2pKaramAmount, setP2pKaramAmount] = useState(10);
   const [p2pFiatTotal, setP2pFiatTotal] = useState(160);
@@ -1228,7 +1246,11 @@ export const BankEconomyView: React.FC = () => {
                     const isMine = order.ownerUid === currentUser.uid;
                     const unitRate = (order.fiatPriceTotal / Math.max(0.1, order.karamAmount)).toFixed(2);
                     return (
-                      <div key={order.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3 text-xs">
+                      <div
+                        key={order.id}
+                        data-share-id={order.id}
+                        className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3 text-xs"
+                      >
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <span className="font-bold uppercase tracking-wider text-[#C5A059]">
@@ -1241,11 +1263,21 @@ export const BankEconomyView: React.FC = () => {
                               Rate: {unitRate} {order.fiatCurrency} / K · Posted by {order.ownerName} ({order.ownerUin})
                             </p>
                           </div>
-                          {order.karamEscrowed && (
-                            <span className="px-2 py-1 rounded border border-emerald-500/40 text-emerald-600 font-semibold">
-                              Escrowed
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {order.karamEscrowed && (
+                              <span className="px-2 py-1 rounded border border-emerald-500/40 text-emerald-600 font-semibold">
+                                Escrowed
+                              </span>
+                            )}
+                            <ShareLinkButton
+                              section="bank"
+                              tab="p2p"
+                              itemId={order.id}
+                              title={`P2P ${order.karamAmount} K ⇄ ${order.fiatPriceTotal} ${order.fiatCurrency}`}
+                              iconOnly
+                              compact
+                            />
+                          </div>
                         </div>
                         <div className="p-2.5 rounded-xl border border-[var(--ak-border)] bg-[var(--ak-bg)]/40 space-y-1">
                           <p><strong>Payment Method Details:</strong> {order.paymentDetails}</p>
@@ -1294,7 +1326,11 @@ export const BankEconomyView: React.FC = () => {
                     const safeEvidenceUrl = sanitizeHttpUrl(order.disputeEvidenceUrl);
 
                     return (
-                      <div key={order.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3 text-xs">
+                      <div
+                        key={order.id}
+                        data-share-id={order.id}
+                        className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3 text-xs"
+                      >
                         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--ak-border)] pb-3">
                           <div>
                             <span className="font-bold uppercase tracking-wider text-[#C5A059]">
@@ -1308,6 +1344,15 @@ export const BankEconomyView: React.FC = () => {
                               <strong>{order.buyerName || 'Pending'} ({order.buyerUin || '—'})</strong>
                             </p>
                           </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                          <ShareLinkButton
+                            section="bank"
+                            tab="p2p"
+                            itemId={order.id}
+                            title={`P2P Order ${order.id}`}
+                            iconOnly
+                            compact
+                          />
                           <span
                             className={`px-2.5 py-1 rounded-lg font-bold ${
                               order.status === 'Completed' || order.status === 'SettledReleaseBuyer' || order.status === 'SettledRefundSeller'
@@ -1319,6 +1364,7 @@ export const BankEconomyView: React.FC = () => {
                           >
                             {order.status} {order.karamEscrowed ? '· Karam Escrowed' : ''}
                           </span>
+                          </div>
                         </div>
 
                         <div className="p-3 rounded-xl border border-[var(--ak-border)] bg-[var(--ak-bg)]/40 space-y-1">

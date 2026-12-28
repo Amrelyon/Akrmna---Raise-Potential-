@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Calendar,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { getAssociationBin, useAkrmna } from '../context/AkrmnaContext';
 import { SectionGuideButton } from '../components/SectionGuideButton';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import type { TravelOffer, TravelRequest } from '../types/akrmna';
 
 type TravelTab = 'open' | 'mine' | 'offers' | 'agencies';
@@ -47,9 +48,23 @@ export const TravelView: React.FC = () => {
     openPrivateChat,
     openProfileModal,
     globalSearch,
+    focusedShareItem,
   } = useAkrmna();
 
   const [tab, setTab] = useState<TravelTab>('open');
+
+  useEffect(() => {
+    if (!focusedShareItem || focusedShareItem.section !== 'travel') return;
+    if (
+      focusedShareItem.tab === 'open' ||
+      focusedShareItem.tab === 'mine' ||
+      focusedShareItem.tab === 'offers' ||
+      focusedShareItem.tab === 'agencies'
+    ) {
+      setTab(focusedShareItem.tab);
+    }
+  }, [focusedShareItem]);
+
   const [showCreateReq, setShowCreateReq] = useState(false);
   const [showRegisterAgency, setShowRegisterAgency] = useState(false);
 
@@ -656,7 +671,11 @@ export const TravelView: React.FC = () => {
             </div>
           ) : (
             openRequests.map((req) => (
-              <div key={req.id} className="p-5 rounded-2xl border border-[var(--ak-border)] space-y-3">
+              <div
+                key={req.id}
+                data-share-id={req.id}
+                className="p-5 rounded-2xl border border-[var(--ak-border)] space-y-3"
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -712,6 +731,14 @@ export const TravelView: React.FC = () => {
                         </button>
                       </>
                     )}
+                    <ShareLinkButton
+                      section="travel"
+                      tab="open"
+                      itemId={req.id}
+                      title={`${req.origin ? `${req.origin} → ` : ''}${req.destination}`}
+                      summary={req.requirements}
+                      compact
+                    />
                   </div>
                 </div>
                 {req.requirements && <p className="text-xs leading-relaxed opacity-90">{req.requirements}</p>}
@@ -809,7 +836,11 @@ export const TravelView: React.FC = () => {
               const reqOffers = offersByRequest[req.id] || [];
               const approvedOffer = reqOffers.find((o) => o.id === req.acceptedOfferId || o.status === 'Approved');
               return (
-                <div key={req.id} className="p-5 rounded-2xl border border-[var(--ak-border)] space-y-3">
+                <div
+                  key={req.id}
+                  data-share-id={req.id}
+                  className="p-5 rounded-2xl border border-[var(--ak-border)] space-y-3"
+                >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -833,15 +864,25 @@ export const TravelView: React.FC = () => {
                         {req.destination}
                       </h3>
                     </div>
-                    {req.status === 'Open' && (
-                      <button
-                        type="button"
-                        onClick={() => void cancelTravelRequest(req.id)}
-                        className="px-3 py-1.5 rounded-lg text-xs border border-red-500/50 text-red-700 hover:bg-red-50 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <XCircle className="w-3.5 h-3.5" /> Cancel Request
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2">
+                      <ShareLinkButton
+                        section="travel"
+                        tab="mine"
+                        itemId={req.id}
+                        title={`${req.origin ? `${req.origin} → ` : ''}${req.destination}`}
+                        summary={req.requirements}
+                        compact
+                      />
+                      {req.status === 'Open' && (
+                        <button
+                          type="button"
+                          onClick={() => void cancelTravelRequest(req.id)}
+                          className="px-3 py-1.5 rounded-lg text-xs border border-red-500/50 text-red-700 hover:bg-red-50 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" /> Cancel Request
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {req.requirements && <p className="text-xs opacity-85">{req.requirements}</p>}
 
@@ -916,24 +957,38 @@ export const TravelView: React.FC = () => {
               const isRequester = o.requesterUid === currentUser.uid;
               const isAgencyOwner = o.agencyOwnerUid === currentUser.uid;
               return (
-                <div key={o.id} className="p-4 rounded-2xl border border-[var(--ak-border)] space-y-2 text-xs">
+                <div
+                  key={o.id}
+                  data-share-id={o.id}
+                  className="p-4 rounded-2xl border border-[var(--ak-border)] space-y-2 text-xs"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <strong>{o.agencyName}</strong> →{' '}
                       <strong>{req?.destination || o.requestId}</strong> ·{' '}
                       <span className="font-mono-num font-bold text-[#96722D]">{o.quotedPriceKaram} K</span>
                     </div>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                        o.status === 'Approved'
-                          ? 'bg-emerald-500/20 text-emerald-700'
-                          : o.status === 'Declined' || o.status === 'Withdrawn'
-                            ? 'bg-red-500/20 text-red-700'
-                            : 'bg-[#C5A059]/20 text-[#96722D]'
-                      }`}
-                    >
-                      {o.status}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                          o.status === 'Approved'
+                            ? 'bg-emerald-500/20 text-emerald-700'
+                            : o.status === 'Declined' || o.status === 'Withdrawn'
+                              ? 'bg-red-500/20 text-red-700'
+                              : 'bg-[#C5A059]/20 text-[#96722D]'
+                        }`}
+                      >
+                        {o.status}
+                      </span>
+                      <ShareLinkButton
+                        section="travel"
+                        tab="offers"
+                        itemId={o.id}
+                        title={`Travel Offer: ${o.agencyName}`}
+                        summary={o.servicesSummary}
+                        compact
+                      />
+                    </div>
                   </div>
                   <p className="opacity-90">{o.servicesSummary}</p>
                   {o.status === 'Approved' && req && renderApprovedAgencyContact(o, req)}
@@ -1000,7 +1055,11 @@ export const TravelView: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {travelAgencies.map((a) => (
-                <div key={a.id} className="p-4 rounded-2xl border border-[var(--ak-border)] space-y-2 text-xs">
+                <div
+                  key={a.id}
+                  data-share-id={a.id}
+                  className="p-4 rounded-2xl border border-[var(--ak-border)] space-y-2 text-xs"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] uppercase tracking-wider font-bold text-[#96722D]">
@@ -1008,6 +1067,14 @@ export const TravelView: React.FC = () => {
                       </span>
                       <h3 className="text-base font-bold">{a.name}</h3>
                     </div>
+                    <ShareLinkButton
+                      section="travel"
+                      tab="agencies"
+                      itemId={a.id}
+                      title={a.name}
+                      summary={a.travelAgencyInfo?.servicesOffered}
+                      compact
+                    />
                   </div>
                   <div className="ak-text-muted">
                     {a.district}, {a.city}, {a.country} · Lead: <strong>{a.leaderName}</strong>

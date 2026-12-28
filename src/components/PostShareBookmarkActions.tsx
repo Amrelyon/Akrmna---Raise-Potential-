@@ -6,6 +6,7 @@ import type { NavSection } from '../types/akrmna';
 interface PostShareBookmarkActionsProps {
   section: NavSection;
   itemId: string;
+  tab?: string;
   title: string;
   summary?: string;
   compact?: boolean;
@@ -15,6 +16,7 @@ interface PostShareBookmarkActionsProps {
 export const PostShareBookmarkActions: React.FC<PostShareBookmarkActionsProps> = ({
   section,
   itemId,
+  tab,
   title,
   summary,
   compact = false,
@@ -30,7 +32,7 @@ export const PostShareBookmarkActions: React.FC<PostShareBookmarkActionsProps> =
     >
       <button
         type="button"
-        onClick={() => void sharePost({ section, itemId, title, summary })}
+        onClick={() => void sharePost({ section, itemId, tab, title, summary })}
         title="Share link"
         aria-label="Share post link"
         className={`inline-flex items-center gap-1 rounded-lg border border-[var(--ak-border)] hover:border-[#C5A059] transition-colors cursor-pointer ${

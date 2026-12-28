@@ -29,6 +29,8 @@ import {
   PLATFORM_SECTION_GUIDES,
 } from '../data/platformGuides';
 import { resolveVideoEmbed, sanitizeHttpUrl } from '../components/MediaBlock';
+import { ShareLinkButton } from '../components/ShareLinkButton';
+import { syncBrowserShareUrl } from '../lib/shareLinks';
 import type { GuideSectionId } from '../types/akrmna';
 
 const SECTION_ICONS: Record<GuideSectionId, React.ComponentType<{ className?: string }>> = {
@@ -201,7 +203,10 @@ export const GuideView: React.FC = () => {
               type="button"
               role="tab"
               aria-selected={isActive}
-              onClick={() => setActiveGuideTab(id)}
+              onClick={() => {
+                setActiveGuideTab(id);
+                syncBrowserShareUrl({ section: 'guide', tab: id });
+              }}
               className={`px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 isActive
                   ? 'ak-gold-btn shadow-sm'
@@ -267,6 +272,13 @@ export const GuideView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <ShareLinkButton
+              section="guide"
+              tab={currentTabId}
+              title={`${guide.tabLabel} Guide — Akrmna`}
+              label="Share Guide"
+              variant="gold"
+            />
             {(currentTabId !== 'admin' || isAdminUser) && (
               <button
                 type="button"
@@ -395,14 +407,27 @@ export const GuideView: React.FC = () => {
         <div className="space-y-4 border-t border-[var(--ak-border)] pt-5">
           <h3 className="text-base font-bold">Step-by-Step Workflows</h3>
           <div className="space-y-4">
-            {guide.chapters.map((chap) => (
+            {guide.chapters.map((chap, chapIdx) => {
+              const chapId = `guide-${currentTabId}-ch-${chapIdx + 1}`;
+              return (
               <div
                 key={chap.heading}
+                data-share-id={chapId}
                 className="rounded-xl border border-[var(--ak-border)] p-4 sm:p-5 space-y-3"
               >
-                <div>
-                  <h4 className="text-sm sm:text-base font-bold">{chap.heading}</h4>
-                  <p className="text-xs sm:text-sm ak-text-muted mt-0.5">{chap.summary}</p>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h4 className="text-sm sm:text-base font-bold">{chap.heading}</h4>
+                    <p className="text-xs sm:text-sm ak-text-muted mt-0.5">{chap.summary}</p>
+                  </div>
+                  <ShareLinkButton
+                    section="guide"
+                    tab={currentTabId}
+                    itemId={chapId}
+                    title={`${guide.tabLabel}: ${chap.heading}`}
+                    summary={chap.summary}
+                    compact
+                  />
                 </div>
                 <ol className="space-y-2 text-xs sm:text-sm">
                   {chap.steps.map((step, idx) => (
@@ -415,7 +440,8 @@ export const GuideView: React.FC = () => {
                   ))}
                 </ol>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 

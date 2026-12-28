@@ -34,6 +34,7 @@ import { LanguageSelector } from './LanguageSelector';
 import { AnnouncementBanner } from './AnnouncementBanner';
 import { BookmarksDrawer } from './BookmarksDrawer';
 import { GlobalSearchPanel } from './GlobalSearchPanel';
+import { ShareLinkButton } from './ShareLinkButton';
 import { resolveDisplayImageUrl } from './MediaBlock';
 import { ASSETS } from '../data/seedData';
 import type { NavSection, PlatformTheme } from '../types/akrmna';
@@ -604,22 +605,33 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
               const Icon = item.icon;
               const active = activeSection === item.id;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveSection(item.id)}
-                  title={item.label}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors cursor-pointer ${
-                    active ? 'ak-gold-container font-semibold' : 'hover:bg-[#C5A059]/10'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0 text-[#B89246]" />
+                <div key={item.id} className="group flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection(item.id)}
+                    title={item.label}
+                    className={`flex-1 min-w-0 flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors cursor-pointer ${
+                      active ? 'ak-gold-container font-semibold' : 'hover:bg-[#C5A059]/10'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0 text-[#B89246]" />
+                    {!sidebarCollapsed && (
+                      <span className={`truncate ${item.id === 'peace' ? 'font-cinzel font-bold' : ''}`}>
+                        {item.label}
+                      </span>
+                    )}
+                  </button>
                   {!sidebarCollapsed && (
-                    <span className={`truncate ${item.id === 'peace' ? 'font-cinzel font-bold' : ''}`}>
-                      {item.label}
-                    </span>
+                    <ShareLinkButton
+                      section={item.id}
+                      title={`${item.label} — Akrmna`}
+                      iconOnly
+                      compact
+                      variant="subtle"
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                    />
                   )}
-                </button>
+                </div>
               );
             })}
           </nav>
@@ -678,6 +690,28 @@ export const NavigationShell: React.FC<{ children: React.ReactNode }> = ({ child
               </div>
             </div>
           )}
+
+          <div className="no-print flex items-center justify-between gap-2 px-3 sm:px-5 py-1.5 border-b border-[var(--ak-border)] ak-surface/80 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              {(() => {
+                const current = NAV_ITEMS.find((n) => n.id === activeSection);
+                const Icon = current?.icon || MapIcon;
+                return (
+                  <>
+                    <Icon className="w-3.5 h-3.5 text-[#B89246] shrink-0" />
+                    <span className="font-semibold truncate">{current?.label || activeSection}</span>
+                  </>
+                );
+              })()}
+            </div>
+            <ShareLinkButton
+              section={activeSection}
+              title={`${NAV_ITEMS.find((n) => n.id === activeSection)?.label || activeSection} — Akrmna`}
+              label="Share Section"
+              compact
+              variant="gold"
+            />
+          </div>
 
           <div className="flex-1 min-w-0">{children}</div>
         </main>

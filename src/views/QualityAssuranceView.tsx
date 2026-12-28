@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { SectionGuideButton } from '../components/SectionGuideButton';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { QaEntryFormModal } from '../components/qa/QaEntryFormModal';
 import { QaEntryDetailModal } from '../components/qa/QaEntryDetailModal';
 import {
@@ -99,10 +100,27 @@ export const QualityAssuranceView: React.FC = () => {
     configureQaExamSubjectReward,
     reviewQaSubjectApplication,
     deleteQaResearchEntry,
+    focusedShareItem,
   } = useAkrmna();
 
   const [subTab, setSubTab] = useState<QaSubTab>('dashboard');
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!focusedShareItem || focusedShareItem.section !== 'qa_services') return;
+    if (
+      focusedShareItem.tab === 'dashboard' ||
+      focusedShareItem.tab === 'library' ||
+      focusedShareItem.tab === 'testing' ||
+      focusedShareItem.tab === 'execution' ||
+      focusedShareItem.tab === 'certificates' ||
+      focusedShareItem.tab === 'inventions' ||
+      focusedShareItem.tab === 'governance' ||
+      focusedShareItem.tab === 'admin_review'
+    ) {
+      setSubTab(focusedShareItem.tab as QaSubTab);
+    }
+  }, [focusedShareItem]);
   const [formOpen, setFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<QaResearchEntry | null>(null);
   const [defaultFormCat, setDefaultFormCat] = useState<QaCategory>('Materials');
@@ -708,6 +726,7 @@ export const QualityAssuranceView: React.FC = () => {
               return (
                 <article
                   key={entry.id}
+                  data-share-id={entry.id}
                   onClick={() => handleOpenEntry(entry.id)}
                   className="ak-surface rounded-2xl border border-[var(--ak-border)] hover:border-[#C5A059] p-4 space-y-2.5 cursor-pointer transition-colors"
                 >
@@ -719,13 +738,24 @@ export const QualityAssuranceView: React.FC = () => {
                       <span>·</span>
                       <span>{entry.workflowStatus}</span>
                     </div>
-                    <span className="font-semibold text-[var(--ak-text)]">
-                      {entry.evidenceClassification === 'IndependentlyReviewed'
-                        ? 'Independently Reviewed'
-                        : entry.evidenceClassification === 'SourcedInformation'
-                          ? 'Sourced Info'
-                          : 'Unverified Claim'}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-[var(--ak-text)]">
+                        {entry.evidenceClassification === 'IndependentlyReviewed'
+                          ? 'Independently Reviewed'
+                          : entry.evidenceClassification === 'SourcedInformation'
+                            ? 'Sourced Info'
+                            : 'Unverified Claim'}
+                      </span>
+                      <ShareLinkButton
+                        section="qa_services"
+                        tab="library"
+                        itemId={entry.id}
+                        title={`${entry.sourceNumber} — ${entry.name}`}
+                        summary={entry.usageSummary}
+                        iconOnly
+                        compact
+                      />
+                    </div>
                   </div>
                   <h3 className="font-cinzel text-sm font-bold leading-snug">{entry.name}</h3>
                   <p className="text-xs ak-text-muted line-clamp-2">{entry.usageSummary}</p>
@@ -841,6 +871,7 @@ export const QualityAssuranceView: React.FC = () => {
               return (
                 <div
                   key={entry.id}
+                  data-share-id={entry.id}
                   className="ak-surface rounded-2xl border border-[var(--ak-border)] p-4 space-y-2.5 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -848,13 +879,23 @@ export const QualityAssuranceView: React.FC = () => {
                       <span className="font-mono-num font-bold text-[#B89246] mr-2">{entry.sourceNumber}</span>
                       <span className="font-cinzel font-bold text-sm">{entry.name}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEntry(entry.id)}
-                      className="px-3 py-1.5 rounded-lg ak-gold-container font-semibold cursor-pointer"
-                    >
-                      Open Execution & Fund Study ({entry.studentCompletionFeeKaram} K)
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <ShareLinkButton
+                        section="qa_services"
+                        tab="execution"
+                        itemId={entry.id}
+                        title={`${entry.sourceNumber} — ${entry.name}`}
+                        iconOnly
+                        compact
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEntry(entry.id)}
+                        className="px-3 py-1.5 rounded-lg ak-gold-container font-semibold cursor-pointer"
+                      >
+                        Open Execution & Fund Study ({entry.studentCompletionFeeKaram} K)
+                      </button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                     <div className="p-2.5 rounded-xl border border-[var(--ak-border)]">
@@ -896,6 +937,7 @@ export const QualityAssuranceView: React.FC = () => {
             return (
               <div
                 key={proj.id}
+                data-share-id={proj.id}
                 onClick={() => handleOpenEntry(proj.entryId)}
                 className="ak-surface rounded-2xl border border-[var(--ak-border)] hover:border-[#C5A059] p-4 space-y-2 text-xs cursor-pointer"
               >
@@ -907,6 +949,15 @@ export const QualityAssuranceView: React.FC = () => {
                   <div className="flex items-center gap-2 font-mono-num text-[11px]">
                     {proj.preRegistrationLocked && <Lock className="w-3.5 h-3.5 text-emerald-600" />}
                     <span>{proj.examinationPeriod}</span>
+                    <ShareLinkButton
+                      section="qa_services"
+                      tab="testing"
+                      itemId={proj.id}
+                      title={proj.title}
+                      summary={proj.testingMethodology}
+                      iconOnly
+                      compact
+                    />
                   </div>
                 </div>
                 <p className="ak-text-muted">{proj.testingMethodology}</p>

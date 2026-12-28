@@ -21,6 +21,15 @@ import { applyConfirmationVote, resolveAreaLeaderForScope } from '../lib/service
 import { computeSnapshotChecksum, getUtf8ByteLength } from '../lib/exportUtils';
 import { DEFAULT_GUIDE_BASELINE_ISO, GUIDE_SECTION_ORDER } from '../data/platformGuides';
 import {
+  buildShareUrl,
+  findShareCardElement,
+  highlightShareCardElement,
+  isValidShareSection,
+  SHARE_SECTION_LABELS,
+  shareOrCopyLink,
+  syncBrowserShareUrl,
+} from '../lib/shareLinks';
+import {
   calculateContributionKaram,
   calculateStudentCompletionKaram,
   calculateSubjectParticipationReward,
@@ -421,9 +430,9 @@ interface AkrmnaContextValue {
   bookmarks: PostBookmark[];
   isBookmarked: (section: NavSection, itemId: string) => boolean;
   toggleBookmark: (item: { section: NavSection; itemId: string; title: string; summary?: string }) => Promise<void>;
-  sharePost: (item: { section: NavSection; itemId: string; title: string; summary?: string }) => Promise<void>;
-  focusedShareItem: { section: NavSection; itemId: string; nonce: number } | null;
-  setFocusedShareItem: React.Dispatch<React.SetStateAction<{ section: NavSection; itemId: string; nonce: number } | null>>;
+  sharePost: (item: { section: NavSection; itemId?: string; tab?: string; title?: string; summary?: string }) => Promise<void>;
+  focusedShareItem: { section: NavSection; itemId: string; tab?: string; nonce: number } | null;
+  setFocusedShareItem: React.Dispatch<React.SetStateAction<{ section: NavSection; itemId: string; tab?: string; nonce: number } | null>>;
   clearFocusedShareItem: () => void;
 
   // Platform Announcements
@@ -1159,7 +1168,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const [reports, _setReports] = useState<AdminReport[]>([]);
   const [bookmarks, _setBookmarks] = useState<PostBookmark[]>([]);
-  const [focusedShareItem, setFocusedShareItem] = useState<{ section: NavSection; itemId: string; nonce: number } | null>(null);
+  const [focusedShareItem, setFocusedShareItem] = useState<{ section: NavSection; itemId: string; tab?: string; nonce: number } | null>(null);
   const [announcements, _setAnnouncements] = useState<PlatformAnnouncement[]>([]);
   const [decisionEntries, _setDecisionEntries] = useState<DecisionEntry[]>([]);
   const [previousVersionBackup, _setPreviousVersionBackup] = useState<PreviousVersionBackup | null>(null);
@@ -1577,6 +1586,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
       _setActiveSection(section);
+      syncBrowserShareUrl({ section });
     },
     [showToast]
   );
@@ -1584,6 +1594,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const openGuideTab = useCallback((tab: GuideSectionId) => {
     setActiveGuideTab(tab);
     _setActiveSection('guide');
+    syncBrowserShareUrl({ section: 'guide', tab });
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -1746,11 +1757,11 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     void testFirestoreConnection();
   }, []);
 
-  // Parse deep-link query params (?section=<sec>&item=<id> or ?profile=<uidOrUin>) for shared posts and profiles
+  // Parse deep-link query params (?section=<sec>&tab=<tab>&item=<id> or ?profile=<uidOrUin>) for shared sections and cards
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('widgetCheckout') === '1') return;
+      if (params.get('widgetCheckout') === '1' || params.get('payLink') === '1') return;
       const certParam = (params.get('cert') || '').trim();
       if (certParam) {
         setQaCertificateModalNumber(certParam);
@@ -1759,25 +1770,32 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (profileParam) {
         setProfileModalUid(profileParam);
       }
-      const sectionParam = params.get('section') as NavSection | null;
-      const itemParam = params.get('item');
-      const allowedSections: NavSection[] = [
-        'map', 'news', 'schedule', 'peace', 'networking', 'education',
-        'technology', 'health', 'associations', 'marketplace', 'qa_services', 'bank', 'guide',
-      ];
-      if (sectionParam && allowedSections.includes(sectionParam)) {
+      const sectionParam = params.get('section');
+      const tabParam = (params.get('tab') || '').trim() || undefined;
+      const itemParam = (params.get('item') || '').trim() || undefined;
+      if (isValidShareSection(sectionParam)) {
         _setActiveSection(sectionParam);
-        const tabParam = params.get('tab') as GuideSectionId | null;
-        if (sectionParam === 'guide' && tabParam && GUIDE_SECTION_ORDER.includes(tabParam)) {
-          setActiveGuideTab(tabParam);
+        if (sectionParam === 'guide' && tabParam && GUIDE_SECTION_ORDER.includes(tabParam as GuideSectionId)) {
+          setActiveGuideTab(tabParam as GuideSectionId);
         }
-        if (itemParam) {
-          setFocusedShareItem({ section: sectionParam, itemId: itemParam, nonce: Date.now() });
-          if (sectionParam === 'news') setNewsFocusId(itemParam);
-          if (sectionParam === 'schedule') {
+        if (sectionParam === 'schedule') {
+          if (tabParam === 'schedule' || tabParam === 'rooms' || tabParam === 'mastery') {
+            setScheduleSubTab(tabParam);
+          } else if (itemParam && itemParam !== 'yearly-schedule' && itemParam !== 'weekly-schedule') {
             setScheduleSubTab('rooms');
             setSelectedRoomId(itemParam);
           }
+        }
+        if (itemParam || tabParam) {
+          setFocusedShareItem({
+            section: sectionParam,
+            itemId: itemParam || '',
+            tab: tabParam,
+            nonce: Date.now(),
+          });
+        }
+        if (itemParam) {
+          if (sectionParam === 'news') setNewsFocusId(itemParam);
           if (sectionParam === 'peace') {
             setPeaceFocusTarget({ recordId: itemParam, nonce: Date.now() });
           }
@@ -1790,6 +1808,26 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // ignore invalid URL params
     }
   }, []);
+
+  // Automatically scroll to and spotlight any card opened via a shared deep link (?section=...&item=...)
+  useEffect(() => {
+    if (!focusedShareItem || !focusedShareItem.itemId) return;
+    let attempts = 0;
+    const maxAttempts = 20;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      const el = findShareCardElement(focusedShareItem.itemId);
+      if (el) {
+        highlightShareCardElement(el);
+        window.clearInterval(timer);
+        return;
+      }
+      if (attempts >= maxAttempts) {
+        window.clearInterval(timer);
+      }
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [focusedShareItem]);
 
   // Real-time public listeners (available to Guests in view-only mode and synced instantaneously across accounts)
   useEffect(() => {
@@ -7226,42 +7264,31 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const sharePost = useCallback(
-    async (item: { section: NavSection; itemId: string; title: string; summary?: string }) => {
-      const shareUrl = `${window.location.origin}/?section=${encodeURIComponent(item.section)}&item=${encodeURIComponent(item.itemId)}`;
-      const shareData = {
-        title: item.title || 'Akrmna Post',
-        text: item.summary ? `${item.title} — ${item.summary.slice(0, 140)}` : item.title || 'Check out this post on Akrmna',
-        url: shareUrl,
-      };
-      try {
-        if (typeof navigator.share === 'function') {
-          await navigator.share(shareData);
-          showToast('Post shared.', 'success');
-          return;
-        }
-      } catch (err) {
-        if ((err as { name?: string })?.name === 'AbortError') return;
-      }
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(shareUrl);
-          showToast('Share link copied to clipboard.', 'success');
-          return;
-        }
-      } catch {
-        // fall through to fallback copy
-      }
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = shareUrl;
-        ta.style.position = 'fixed';
-        ta.style.left = '-9999px';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        showToast('Share link copied to clipboard.', 'success');
-      } catch {
+    async (item: { section: NavSection; itemId?: string; tab?: string; title?: string; summary?: string }) => {
+      const shareUrl = buildShareUrl({
+        section: item.section,
+        itemId: item.itemId,
+        tab: item.tab,
+      });
+      syncBrowserShareUrl({
+        section: item.section,
+        itemId: item.itemId,
+        tab: item.tab,
+      });
+      const fallbackLabel = SHARE_SECTION_LABELS[item.section] || 'Akrmna';
+      const result = await shareOrCopyLink(
+        shareUrl,
+        item.title || (item.itemId ? `${fallbackLabel} Card` : `${fallbackLabel} Section`),
+        item.summary
+      );
+      if (result === 'shared') {
+        showToast(item.itemId ? 'Card link shared.' : `${fallbackLabel} link shared.`, 'success');
+      } else if (result === 'copied') {
+        showToast(
+          item.itemId ? 'Card share link copied to clipboard.' : `${fallbackLabel} share link copied to clipboard.`,
+          'success'
+        );
+      } else if (result === 'fallback') {
         showToast(`Share URL: ${shareUrl}`, 'info');
       }
     },

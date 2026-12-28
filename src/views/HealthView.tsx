@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Bookmark,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { SectionGuideButton } from '../components/SectionGuideButton';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
@@ -59,9 +60,24 @@ export const HealthView: React.FC = () => {
     submitReport,
     showToast,
     globalSearch,
+    focusedShareItem,
   } = useAkrmna();
 
   const [tab, setTab] = useState<HealthTab>('guides');
+
+  useEffect(() => {
+    if (!focusedShareItem || focusedShareItem.section !== 'health') return;
+    if (
+      focusedShareItem.tab === 'guides' ||
+      focusedShareItem.tab === 'profile' ||
+      focusedShareItem.tab === 'doctors'
+    ) {
+      setTab(focusedShareItem.tab);
+    } else if (focusedShareItem.itemId.startsWith('doc-')) {
+      setTab('doctors');
+    }
+  }, [focusedShareItem]);
+
   const [symptomQuery, setSymptomQuery] = useState('');
 
   // Step-by-step Doctor Treatment Guide Dialog Wizard
@@ -426,7 +442,11 @@ export const HealthView: React.FC = () => {
               const saved = currentUser.savedHealthGuideIds.includes(g.id);
               const docProf = doctorProfiles.find((d) => d.doctorUid === g.doctorUid || d.doctorUin === g.doctorUin);
               return (
-                <div key={g.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
+                <div
+                  key={g.id}
+                  data-share-id={g.id}
+                  className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4"
+                >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2 text-xs font-semibold text-[#C5A059]">
@@ -613,9 +633,22 @@ export const HealthView: React.FC = () => {
             <p className="text-sm opacity-70">No guides saved yet. Save a treatment guide to keep it accessible.</p>
           ) : (
             savedGuides.map((g) => (
-              <div key={g.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4">
-                <h3 className="font-bold">{g.conditionName}</h3>
-                <p className="text-xs opacity-75">{g.steps.map((s) => s.title).join(' · ')}</p>
+              <div
+                key={g.id}
+                data-share-id={g.id}
+                className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <h3 className="font-bold">{g.conditionName}</h3>
+                  <p className="text-xs opacity-75">{g.steps.map((s) => s.title).join(' · ')}</p>
+                </div>
+                <ShareLinkButton
+                  section="health"
+                  tab="guides"
+                  itemId={g.id}
+                  title={g.conditionName}
+                  compact
+                />
               </div>
             ))
           )}
@@ -793,7 +826,11 @@ export const HealthView: React.FC = () => {
                 Boolean(doc.isMock) ||
                 Boolean(docUser?.roles.includes('doctor'));
               return (
-              <div key={doc.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
+              <div
+                key={doc.id}
+                data-share-id={doc.id}
+                className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <UserBadge uid={doc.doctorUid} name={doc.doctorName} uin={doc.doctorUin} subtitle={doc.specialty} />
@@ -823,9 +860,18 @@ export const HealthView: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                  <span className="font-mono-num font-bold text-sm text-[#C5A059]">
-                    {doc.isGovtVerifiedFree ? 'FREE (Gov Verified)' : `${doc.consultationPriceKaram} K`}
-                  </span>
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span className="font-mono-num font-bold text-sm text-[#C5A059]">
+                      {doc.isGovtVerifiedFree ? 'FREE (Gov Verified)' : `${doc.consultationPriceKaram} K`}
+                    </span>
+                    <ShareLinkButton
+                      section="health"
+                      tab="doctors"
+                      itemId={doc.id}
+                      title={`Dr. ${doc.doctorName} — ${doc.specialty}`}
+                      compact
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2 text-xs">

@@ -160,6 +160,25 @@ iframe.skiptranslate,
   box-shadow: none !important;
 }
 
+/* Highlight pulse when opening a shared card link (?section=...&item=...) */
+@keyframes akShareFocusPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(197, 160, 89, 0.85), 0 0 0 2px rgba(197, 160, 89, 0.95);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(197, 160, 89, 0), 0 0 0 3px rgba(197, 160, 89, 1);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(197, 160, 89, 0), 0 0 0 0 rgba(197, 160, 89, 0);
+  }
+}
+
+.ak-share-focus-pulse {
+  animation: akShareFocusPulse 1.15s ease-out 3;
+  outline: 2px solid #c5a059;
+  outline-offset: 2px;
+}
+
 /* Print optimization for Certificates, Schedule & Financial Ledger */
 @media print {
   .no-print {

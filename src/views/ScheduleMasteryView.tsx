@@ -54,6 +54,7 @@ import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
 import { PostShareBookmarkActions } from '../components/PostShareBookmarkActions';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { CertificatePreviewModal } from '../components/CertificatePreviewModal';
 import { YearlyScheduleCard } from '../components/YearlyScheduleCard';
 
@@ -2660,7 +2661,18 @@ export const ScheduleMasteryView: React.FC = () => {
             </div>
 
             {/* Desktop Full Grid Table (Editable Columns, Editable Time Column, Add/Remove/Swap per cell) */}
-            <div className="hidden md:block overflow-x-auto rounded-xl border border-[var(--ak-border)]">
+            <div data-share-id="weekly-schedule" className="hidden md:block overflow-x-auto rounded-xl border border-[var(--ak-border)]">
+              <div className="no-print flex items-center justify-end px-3 py-1.5 border-b border-[var(--ak-border)] bg-[var(--ak-surface)]">
+                <ShareLinkButton
+                  section="schedule"
+                  tab="schedule"
+                  itemId="weekly-schedule"
+                  title="Weekly Schedule — Akrmna"
+                  label="Share Weekly Schedule"
+                  compact
+                  variant="gold"
+                />
+              </div>
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
                   <tr className="ak-gold-container">
@@ -3205,6 +3217,7 @@ export const ScheduleMasteryView: React.FC = () => {
                   return (
                     <button
                       key={r.id}
+                      data-share-id={r.id}
                       type="button"
                       onClick={() => setSelectedRoomId(r.id)}
                       className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1 ${
@@ -3450,6 +3463,7 @@ export const ScheduleMasteryView: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2">
                     <PostShareBookmarkActions
                       section="schedule"
+                      tab="rooms"
                       itemId={activeRoom.id}
                       title={activeRoom.title}
                       summary={`${activeRoom.mode} Room · ${activeRoom.category}`}

@@ -2293,6 +2293,7 @@ export const PeaceGovernanceView: React.FC = () => {
           return (
             <div
               key={rec.id}
+              data-share-id={rec.id}
               className={`rounded-2xl border bg-[var(--ak-surface)] p-5 space-y-4 ${
                 isHighlighted ? 'border-[#C5A059] ring-1 ring-[#C5A059]' : 'border-[var(--ak-border)]'
               }`}

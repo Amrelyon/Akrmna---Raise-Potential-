@@ -21,6 +21,7 @@ import { SectionGuideButton } from '../components/SectionGuideButton';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { ServiceLogMatcher } from '../components/ServiceLogMatcher';
 import {
   computeAvailabilityMatch,
@@ -79,15 +80,30 @@ export const NetworkingView: React.FC = () => {
   useEffect(() => {
     if (!focusedShareItem || focusedShareItem.section !== 'networking') return;
     const targetId = focusedShareItem.itemId;
-    setTab('feed');
+    if (
+      focusedShareItem.tab === 'feed' ||
+      focusedShareItem.tab === 'received' ||
+      focusedShareItem.tab === 'sent' ||
+      focusedShareItem.tab === 'recognitions'
+    ) {
+      setTab(focusedShareItem.tab);
+    } else if (targetId.startsWith('rec-')) {
+      setTab('recognitions');
+    } else if (targetId) {
+      setTab('feed');
+    }
     setCatFilter('all');
     setDateFilter('all');
-    setFocusedPostId(targetId);
+    setFocusedPostId(targetId || null);
     const timer = window.setTimeout(() => {
-      const el = document.getElementById(`interest-post-${targetId}`);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (targetId) {
+        const el =
+          document.querySelector(`[data-share-id="${targetId}"]`) ||
+          document.getElementById(`interest-post-${targetId}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
       clearFocusedShareItem();
-    }, 120);
+    }, 140);
     return () => window.clearTimeout(timer);
   }, [focusedShareItem, clearFocusedShareItem]);
 
@@ -518,7 +534,11 @@ export const NetworkingView: React.FC = () => {
   const renderResponseCard = (r: InterestResponse, isReceiver: boolean) => {
     const isEditingThis = editingRespId === r.id;
     return (
-      <div key={r.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3">
+      <div
+        key={r.id}
+        data-share-id={r.id}
+        className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="font-mono-num text-xs font-bold text-[#C5A059]">{r.interestNumber}</span>
@@ -532,6 +552,14 @@ export const NetworkingView: React.FC = () => {
                 {r.priceOffer} K {r.paymentMethod ? `(${r.paymentMethod})` : ''}
               </span>
             )}
+            <ShareLinkButton
+              section="networking"
+              tab={isReceiver ? 'received' : 'sent'}
+              itemId={r.id}
+              title={r.postSummary}
+              iconOnly
+              compact
+            />
             <button
               type="button"
               onClick={() => {
@@ -1070,6 +1098,7 @@ export const NetworkingView: React.FC = () => {
               return (
               <div
                 id={`interest-post-${p.id}`}
+                data-share-id={p.id}
                 key={p.id}
                 className={`rounded-2xl border bg-[var(--ak-surface)] p-5 space-y-3 transition-shadow ${
                   isFocused ? 'border-[#C5A059] ring-2 ring-[#C5A059]' : 'border-[var(--ak-border)]'
@@ -1279,7 +1308,11 @@ export const NetworkingView: React.FC = () => {
               const majorityNeeded =
                 r.minConfirmationsRequired || (r.requiresMajority ? Math.floor(totalVoters / 2) + 1 : 1);
               return (
-              <div key={r.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 space-y-2">
+              <div
+                key={r.id}
+                data-share-id={r.id}
+                className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-4 space-y-2"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className={`font-bold flex items-center gap-1 ${r.sentiment === 'good' ? 'text-emerald-600' : 'text-red-500'}`}>
                     {r.sentiment === 'good' ? <ThumbsUp className="w-3.5 h-3.5" /> : <ThumbsDown className="w-3.5 h-3.5" />}
@@ -1306,6 +1339,15 @@ export const NetworkingView: React.FC = () => {
                       </span>
                     )}
                     <span className="font-mono-num opacity-70">{r.karamGenerated} K Impact</span>
+                    <ShareLinkButton
+                      section="networking"
+                      tab="recognitions"
+                      itemId={r.id}
+                      title={`${r.sentiment.toUpperCase()} Recognition — ${r.toName}`}
+                      summary={r.comment}
+                      iconOnly
+                      compact
+                    />
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">

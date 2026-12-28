@@ -1086,7 +1086,7 @@ export const AssociationsView: React.FC = () => {
         <div className="space-y-6">
           {/* Header Overview */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            <div className="lg:col-span-2 ak-gold-container rounded-2xl p-5 space-y-4">
+            <div data-share-id={selected.id} className="lg:col-span-2 ak-gold-container rounded-2xl p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1434,7 +1434,7 @@ export const AssociationsView: React.FC = () => {
           const builderTotalCost = builder.steps.reduce((sum, st) => sum + Math.max(0, Number(st.estimatedCost || 0)), 0);
           const invDraft = newInvInputs[proj.id] || { goal: 500, sharePct: 30, videoUrl: '', studyUrl: '' };
             return (
-            <div key={proj.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-5">
+            <div key={proj.id} data-share-id={proj.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-5">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>

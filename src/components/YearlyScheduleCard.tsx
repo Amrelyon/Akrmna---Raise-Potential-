@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, Download, FileSpreadsheet, Pencil, RotateCcw, Sparkles, X } from 'lucide-react';
 import { DEFAULT_YEARLY_SCHEDULE } from '../data/seedData';
 import { getCurrentCalendarInfo } from '../lib/scheduleUtils';
+import { ShareLinkButton } from './ShareLinkButton';
 import type { YearlyScheduleData, YearlyScheduleMonth } from '../types/akrmna';
 
 interface YearlyScheduleCardProps {
@@ -402,7 +403,10 @@ export const YearlyScheduleCard: React.FC<YearlyScheduleCardProps> = ({
   const focusedMonthDraft = draft.months.find((m) => m.monthNumber === selectedEditMonth) || draft.months[0];
 
   return (
-    <div className="rounded-2xl border border-[#C5A059]/70 bg-[var(--ak-surface)] p-4 sm:p-5 space-y-4">
+    <div
+      data-share-id="yearly-schedule"
+      className="rounded-2xl border border-[#C5A059]/70 bg-[var(--ak-surface)] p-4 sm:p-5 space-y-4"
+    >
       {/* Header & Live Dual-Calendar Indicator */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[var(--ak-border)] pb-3">
         <div className="space-y-1">
@@ -479,6 +483,14 @@ export const YearlyScheduleCard: React.FC<YearlyScheduleCardProps> = ({
           >
             <RotateCcw className="w-3.5 h-3.5" /> Reset Yearly Default
           </button>
+          <ShareLinkButton
+            section="schedule"
+            tab="schedule"
+            itemId="yearly-schedule"
+            title={activeSchedule.title || 'Yearly Schedule'}
+            label="Share Card"
+            variant="gold"
+          />
         </div>
       </div>
 

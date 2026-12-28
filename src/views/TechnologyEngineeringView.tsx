@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -43,6 +43,7 @@ import { AI_SECTORS, ASSETS, PHYSICAL_ENGINEERING_CATEGORIES } from '../data/see
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, resolveDisplayImageUrl, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import type {
   AIFunctionItem,
   AOLCapabilityCategory,
@@ -274,11 +275,40 @@ export const TechnologyEngineeringView: React.FC = () => {
     globalSearch,
     syncRecordToFirestore,
     deleteRecordFromFirestore,
+    focusedShareItem,
   } = useAkrmna();
 
   const [mainTab, setMainTab] = useState<MainTechTab>('ai');
   const [aiSubTab, setAiSubTab] = useState<AiSubTab>('store');
   const [aolSubTab, setAolSubTab] = useState<AolSubTab>('execute');
+
+  useEffect(() => {
+    if (!focusedShareItem || focusedShareItem.section !== 'technology') return;
+    if (focusedShareItem.tab === 'ai' || focusedShareItem.tab === 'physical') {
+      setMainTab(focusedShareItem.tab);
+    } else if (focusedShareItem.tab === 'store' || focusedShareItem.tab === 'devai' || focusedShareItem.tab === 'aol') {
+      setMainTab('ai');
+      setAiSubTab(focusedShareItem.tab);
+    } else if (
+      focusedShareItem.tab === 'execute' ||
+      focusedShareItem.tab === 'orchestrate' ||
+      focusedShareItem.tab === 'devices'
+    ) {
+      setMainTab('ai');
+      setAiSubTab('aol');
+      setAolSubTab(focusedShareItem.tab);
+    } else if (focusedShareItem.itemId.startsWith('prod-') || focusedShareItem.itemId.startsWith('phys-')) {
+      setMainTab('physical');
+    } else if (focusedShareItem.itemId.startsWith('dev-')) {
+      setMainTab('ai');
+      setAiSubTab('aol');
+      setAolSubTab('devices');
+    } else if (focusedShareItem.itemId.startsWith('wf-')) {
+      setMainTab('ai');
+      setAiSubTab('aol');
+      setAolSubTab('execute');
+    }
+  }, [focusedShareItem]);
   const [showAddDevicePanel, setShowAddDevicePanel] = useState(false);
   const [expandedReviewsIds, setExpandedReviewsIds] = useState<Record<string, boolean>>({});
   const [sectorFilter, setSectorFilter] = useState('all');
@@ -2527,6 +2557,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                   return (
                     <div
                       key={fn.id}
+                      data-share-id={fn.id}
                       className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-3.5 flex flex-col justify-between"
                     >
                       <div className="space-y-3">
@@ -4522,11 +4553,20 @@ export const TechnologyEngineeringView: React.FC = () => {
                   return (
                     <div
                       key={ord.id}
+                      data-share-id={ord.id}
                       className="bg-white/85 text-[#1A1610] rounded-xl p-3.5 border border-[#C5A059]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-sm">{ord.productTitle}</span>
+                          <ShareLinkButton
+                            section="technology"
+                            tab="physical"
+                            itemId={ord.id}
+                            title={`Engineering Order: ${ord.productTitle}`}
+                            iconOnly
+                            compact
+                          />
                           <span className="uppercase font-mono-num font-bold text-[11px] px-2 py-0.5 rounded border border-[#C5A059] text-[#9C7A35]">
                             {ord.mode}
                           </span>
@@ -4616,7 +4656,11 @@ export const TechnologyEngineeringView: React.FC = () => {
               );
               const isEngineerOwner = prod.engineerUid === currentUser.uid;
               return (
-                <div key={prod.id} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
+                <div
+                  key={prod.id}
+                  data-share-id={prod.id}
+                  className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4"
+                >
                   {/* PUBLIC INTRODUCTION ONLY (Visible before fulfillment) */}
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
                     <img
@@ -5724,6 +5768,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                   {aolWorkflows.slice(0, 5).map((wf) => (
                     <div
                       key={wf.id}
+                      data-share-id={wf.id}
                       className="bg-white/80 text-[#1A1610] rounded-xl p-3 border border-[#C5A059]/50 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div>
@@ -5732,6 +5777,15 @@ export const TechnologyEngineeringView: React.FC = () => {
                           {wf.workflowSteps.length} steps · Status: <strong>{wf.status}</strong> · {new Date(wf.createdAt).toLocaleString()}
                         </p>
                       </div>
+                      <div className="flex items-center gap-1.5">
+                        <ShareLinkButton
+                          section="technology"
+                          tab="execute"
+                          itemId={wf.id}
+                          title={wf.goalSummary}
+                          iconOnly
+                          compact
+                        />
                       {wf.status === 'Planned' ? (
                         <button
                           type="button"
@@ -5745,6 +5799,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                           <CheckCircle2 className="w-4 h-4" /> Executed
                         </span>
                       )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -5888,6 +5943,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                   {myDevices.map((dev) => (
                     <div
                       key={dev.id}
+                      data-share-id={dev.id}
                       className="rounded-xl border border-[var(--ak-border)] p-3.5 space-y-2 flex flex-col justify-between"
                     >
                       <div className="space-y-1.5">
@@ -5901,7 +5957,16 @@ export const TechnologyEngineeringView: React.FC = () => {
                               {dev.deviceId} · {dev.os}
                             </p>
                           </div>
-                          <button
+                          <div className="flex items-center gap-1 shrink-0">
+                            <ShareLinkButton
+                              section="technology"
+                              tab="devices"
+                              itemId={dev.id}
+                              title={dev.name}
+                              iconOnly
+                              compact
+                            />
+                            <button
                             type="button"
                             onClick={() => void handleToggleDeviceStatus(dev)}
                             className={`px-2 py-0.5 rounded border text-[11px] font-semibold cursor-pointer ${
@@ -5914,6 +5979,7 @@ export const TechnologyEngineeringView: React.FC = () => {
                           >
                             {dev.status}
                           </button>
+                          </div>
                         </div>
 
                         <p className="font-mono-num text-[11px] opacity-80">

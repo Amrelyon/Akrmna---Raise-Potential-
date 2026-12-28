@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -25,6 +25,7 @@ import { ASSETS } from '../data/seedData';
 import { UserBadge } from '../components/UserBadge';
 import { MediaAttachmentFields, MediaBlock, sanitizeHttpUrl } from '../components/MediaBlock';
 import { ParticipationControls } from '../components/ParticipationControls';
+import { ShareLinkButton } from '../components/ShareLinkButton';
 import { CertificatePreviewModal } from '../components/CertificatePreviewModal';
 import type { CertificateRecord, EducationLesson, MediaAttachment, StepGuideItem } from '../types/akrmna';
 
@@ -58,11 +59,28 @@ export const EducationView: React.FC = () => {
     requireAuth,
     showToast,
     globalSearch,
+    focusedShareItem,
   } = useAkrmna();
 
   const [realityTab, setRealityTab] = useState<'everybody' | 'personal' | 'progress'>('everybody');
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedLessonId, setSelectedLessonId] = useState<string>(educationLessons[0]?.id || '');
+
+  useEffect(() => {
+    if (!focusedShareItem || focusedShareItem.section !== 'education') return;
+    if (
+      focusedShareItem.tab === 'everybody' ||
+      focusedShareItem.tab === 'personal' ||
+      focusedShareItem.tab === 'progress'
+    ) {
+      setRealityTab(focusedShareItem.tab);
+    }
+    if (focusedShareItem.itemId && educationLessons.some((l) => l.id === focusedShareItem.itemId)) {
+      setSelectedLessonId(focusedShareItem.itemId);
+      setSelectedSubject('all');
+      setQuizSubmitted(false);
+    }
+  }, [focusedShareItem, educationLessons]);
   const [previewCert, setPreviewCert] = useState<CertificateRecord | null>(null);
 
   // Quiz state
@@ -666,12 +684,21 @@ export const EducationView: React.FC = () => {
               {scopedLessons.map((lesson) => {
                 const active = activeLesson?.id === lesson.id;
                 return (
-                  <button
+                  <div
                     key={lesson.id}
-                    type="button"
+                    data-share-id={lesson.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       setSelectedLessonId(lesson.id);
                       setQuizSubmitted(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedLessonId(lesson.id);
+                        setQuizSubmitted(false);
+                      }
                     }}
                     className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
                       active
@@ -679,17 +706,27 @@ export const EducationView: React.FC = () => {
                         : 'border-[var(--ak-border)] hover:border-[#C5A059]/60'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-[11px] opacity-75">
-                      <Folder className="w-3.5 h-3.5 text-[#C5A059]" />
-                      <span>{lesson.path.subject}</span>
-                      <ChevronRight className="w-3 h-3" />
-                      <span>{lesson.path.category}</span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] opacity-75 min-w-0">
+                        <Folder className="w-3.5 h-3.5 text-[#C5A059] shrink-0" />
+                        <span className="truncate">{lesson.path.subject}</span>
+                        <ChevronRight className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{lesson.path.category}</span>
+                      </div>
+                      <ShareLinkButton
+                        section="education"
+                        itemId={lesson.id}
+                        title={lesson.title}
+                        iconOnly
+                        compact
+                        variant="subtle"
+                      />
                     </div>
                     <p className="font-bold text-sm mt-1">{lesson.title}</p>
                     <p className="text-[11px] opacity-70">
                       {lesson.path.thing} · {lesson.steps.length} {lesson.steps.length === 1 ? 'Step' : 'Steps'} · {lesson.quiz.length} Quiz Qs
                     </p>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -701,7 +738,7 @@ export const EducationView: React.FC = () => {
               <Award className="w-4 h-4 text-[#9C7A35]" /> Academy Certificates
             </h3>
             {currentUser.earnedCertificates.map((c) => (
-              <div key={c.id} className="bg-white/80 rounded-xl p-3 border border-[#C5A059] space-y-2 text-xs">
+              <div key={c.id} data-share-id={c.id} className="bg-white/80 rounded-xl p-3 border border-[#C5A059] space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <img src={ASSETS.certificateSeal} alt="Seal" className="w-9 h-9 rounded-lg object-cover shrink-0" />
@@ -760,7 +797,7 @@ export const EducationView: React.FC = () => {
         <div className="lg:col-span-8 space-y-6">
           {activeLesson ? (
             <>
-              <div className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
+              <div data-share-id={`lesson-detail-${activeLesson.id}`} className="rounded-2xl border border-[var(--ak-border)] bg-[var(--ak-surface)] p-5 space-y-4">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#C5A059]">
                   <span>{activeLesson.path.reality}</span>
                   <ChevronRight className="w-3.5 h-3.5" />
