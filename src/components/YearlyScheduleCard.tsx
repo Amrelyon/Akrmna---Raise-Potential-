@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, Check, Pencil, RotateCcw, Sparkles, X } from 'lucide-react';
+import { Calendar, Check, Download, FileSpreadsheet, Pencil, RotateCcw, Sparkles, X } from 'lucide-react';
 import { DEFAULT_YEARLY_SCHEDULE } from '../data/seedData';
 import { getCurrentCalendarInfo } from '../lib/scheduleUtils';
 import type { YearlyScheduleData, YearlyScheduleMonth } from '../types/akrmna';
@@ -89,6 +89,314 @@ export const YearlyScheduleCard: React.FC<YearlyScheduleCardProps> = ({
     setIsEditing(false);
   };
 
+  const getSeasonCanvasColors = (season: string): { bg: string; text: string; border: string } => {
+    const s = season.trim().toLowerCase();
+    if (s.includes('winter')) return { bg: '#E0F2FE', text: '#0C4A6E', border: '#7DD3FC' };
+    if (s.includes('spring')) return { bg: '#D1FAE5', text: '#064E3B', border: '#6EE7B7' };
+    if (s.includes('summer')) return { bg: '#FEF3C7', text: '#78350F', border: '#FCD34D' };
+    if (s.includes('fall') || s.includes('autumn')) return { bg: '#FFEDD5', text: '#7C2D12', border: '#FDBA74' };
+    return { bg: '#F3F4F6', text: '#1F2937', border: '#D1D5DB' };
+  };
+
+  const wrapCanvasText = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] => {
+    const words = text.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return [];
+    const lines: string[] = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${current} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = words[i];
+      }
+    }
+    lines.push(current);
+    return lines;
+  };
+
+  const downloadYearlyPng = () => {
+    const src = isEditing ? draft : activeSchedule;
+    const months = src.months;
+    const width = 2200;
+    const height = 1140;
+    const padX = 56;
+    const tableX = padX;
+    const tableW = width - padX * 2;
+    const colW = tableW / Math.max(1, months.length);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Background & outer gold border
+    ctx.fillStyle = '#FDFBF7';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#C5A059';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(20, 20, width - 40, height - 40);
+
+    // Header Title
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#1A1610';
+    ctx.font = 'bold 44px Georgia, serif';
+    ctx.fillText(src.title || 'Yearly Schedule', padX, 88);
+
+    // Live Dual-Calendar Badges
+    ctx.font = '600 21px system-ui, -apple-system, sans-serif';
+    const hijriText = `Hijri Now: ${currentCal.hijriFormatted} (Month #${currentCal.hijriMonth})`;
+    const gregText = `Gregorian Now: ${currentCal.gregorianFormatted} (Month #${currentCal.gregorianMonth})`;
+
+    const hW = ctx.measureText(hijriText).width + 32;
+    ctx.fillStyle = '#D1FAE5';
+    ctx.fillRect(padX, 110, hW, 42);
+    ctx.strokeStyle = '#10B981';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(padX, 110, hW, 42);
+    ctx.fillStyle = '#064E3B';
+    ctx.fillText(hijriText, padX + 16, 138);
+
+    const gX = padX + hW + 18;
+    const gW = ctx.measureText(gregText).width + 32;
+    ctx.fillStyle = '#FEF3C7';
+    ctx.fillRect(gX, 110, gW, 42);
+    ctx.strokeStyle = '#F59E0B';
+    ctx.strokeRect(gX, 110, gW, 42);
+    ctx.fillStyle = '#78350F';
+    ctx.fillText(gregText, gX + 16, 138);
+
+    // Right legend
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#6B5A38';
+    ctx.font = '600 18px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Green = Current Hijri Month   ·   Gold = Current Gregorian Month', width - padX, 138);
+
+    // Table Rows
+    const rowDefs = [
+      { key: 'num', h: 96 },
+      { key: 'hijriName', h: 86 },
+      { key: 'hijriEvents', h: 205 },
+      { key: 'hijriMid', h: 86 },
+      { key: 'gregName', h: 86 },
+      { key: 'gregEvents', h: 175 },
+      { key: 'gregNote', h: 78 },
+      { key: 'season', h: 76 },
+    ] as const;
+
+    let cursorY = 182;
+    for (const r of rowDefs) {
+      for (let i = 0; i < months.length; i++) {
+        const m = months[i];
+        const x = tableX + i * colW;
+        const y = cursorY;
+        const isHijriNow = m.monthNumber === currentCal.hijriMonth;
+        const isGregNow = m.monthNumber === currentCal.gregorianMonth;
+
+        // Cell fill
+        let bg = '#FFFFFF';
+        if (r.key === 'num') {
+          if (isHijriNow && isGregNow) bg = '#059669';
+          else if (isHijriNow) bg = '#059669';
+          else if (isGregNow) bg = '#F59E0B';
+          else bg = '#F3EAD5';
+        } else if (r.key === 'hijriName') {
+          bg = isHijriNow ? '#D1FAE5' : '#ECFDF5';
+        } else if (r.key === 'hijriEvents') {
+          bg = isHijriNow ? '#ECFDF5' : '#FFFFFF';
+        } else if (r.key === 'hijriMid') {
+          bg = isHijriNow ? '#D1FAE5' : '#F8F6F1';
+        } else if (r.key === 'gregName') {
+          bg = isGregNow ? '#FDE68A' : '#FFFBEB';
+        } else if (r.key === 'gregEvents') {
+          bg = isGregNow ? '#FFFBEB' : '#FFFFFF';
+        } else if (r.key === 'gregNote') {
+          bg = isGregNow ? '#FEF3C7' : '#F8F6F1';
+        } else if (r.key === 'season') {
+          bg = isGregNow ? '#FFFBEB' : '#FFFFFF';
+        }
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(x, y, colW, r.h);
+
+        // Cell border
+        ctx.strokeStyle = '#C5A059';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, colW, r.h);
+
+        // Highlight side border for current months
+        const isHijriRow = r.key === 'hijriName' || r.key === 'hijriEvents' || r.key === 'hijriMid';
+        const isGregRow = r.key === 'gregName' || r.key === 'gregEvents' || r.key === 'gregNote' || r.key === 'season';
+        if (isHijriNow && isHijriRow) {
+          ctx.strokeStyle = '#10B981';
+          ctx.lineWidth = 3.5;
+          ctx.strokeRect(x + 1.5, y + 1.5, colW - 3, r.h - 3);
+        }
+        if (isGregNow && isGregRow) {
+          ctx.strokeStyle = '#F59E0B';
+          ctx.lineWidth = 3.5;
+          ctx.strokeRect(x + 1.5, y + 1.5, colW - 3, r.h - 3);
+        }
+
+        // Cell text
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const cx = x + colW / 2;
+
+        if (r.key === 'num') {
+          ctx.fillStyle = isHijriNow ? '#FFFFFF' : '#1A1610';
+          ctx.font = 'bold 28px ui-monospace, SFMono-Regular, monospace';
+          const numY = isHijriNow || isGregNow ? y + 32 : y + r.h / 2;
+          ctx.fillText(String(m.monthNumber), cx, numY);
+          if (isHijriNow && isGregNow) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 13px system-ui, sans-serif';
+            ctx.fillText('HIJRI · GREG NOW', cx, y + 68);
+          } else if (isHijriNow) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 14px system-ui, sans-serif';
+            ctx.fillText('HIJRI NOW', cx, y + 68);
+          } else if (isGregNow) {
+            ctx.fillStyle = '#1A1610';
+            ctx.font = 'bold 14px system-ui, sans-serif';
+            ctx.fillText('GREG NOW', cx, y + 68);
+          }
+        } else if (r.key === 'hijriName') {
+          ctx.direction = 'rtl';
+          ctx.fillStyle = isHijriNow ? '#064E3B' : '#1A1610';
+          ctx.font = 'bold 22px system-ui, "Segoe UI", Tahoma, Arial, sans-serif';
+          const hLines = wrapCanvasText(ctx, m.hijriName || '—', colW - 18).slice(0, 2);
+          const lineH = 26;
+          const startY = y + r.h / 2 - ((hLines.length - 1) * lineH) / 2;
+          hLines.forEach((line, li) => ctx.fillText(line, cx, startY + li * lineH));
+          ctx.direction = 'ltr';
+        } else if (r.key === 'hijriEvents') {
+          const events = m.hijriEvents.map((e) => e.trim()).filter(Boolean);
+          ctx.font = '600 17px system-ui, -apple-system, sans-serif';
+          let ey = y + 26;
+          if (events.length === 0) {
+            ctx.fillStyle = '#9CA3AF';
+            ctx.fillText('—', cx, y + r.h / 2);
+          } else {
+            for (const ev of events) {
+              const lines = wrapCanvasText(ctx, ev, colW - 24);
+              const boxH = lines.length * 21 + 12;
+              if (ey + boxH > y + r.h - 6) break;
+              ctx.fillStyle = isHijriNow ? '#A7F3D0' : '#ECFDF5';
+              ctx.fillRect(x + 8, ey - 10, colW - 16, boxH);
+              ctx.fillStyle = '#065F46';
+              lines.forEach((ln, li) => {
+                ctx.fillText(ln, cx, ey + 6 + li * 21);
+              });
+              ey += boxH + 8;
+            }
+          }
+        } else if (r.key === 'hijriMid') {
+          ctx.fillStyle = isHijriNow ? '#064E3B' : '#1A1610';
+          ctx.font = isHijriNow ? 'bold 17px system-ui, sans-serif' : '600 16px system-ui, sans-serif';
+          const lines = wrapCanvasText(ctx, m.hijriMidEvent || '—', colW - 16).slice(0, 2);
+          const startY = y + r.h / 2 - ((lines.length - 1) * 20) / 2;
+          lines.forEach((ln, li) => ctx.fillText(ln, cx, startY + li * 20));
+        } else if (r.key === 'gregName') {
+          ctx.fillStyle = isGregNow ? '#78350F' : '#1A1610';
+          ctx.font = 'bold 21px system-ui, -apple-system, sans-serif';
+          const lines = wrapCanvasText(ctx, m.gregorianLabel || '—', colW - 16).slice(0, 2);
+          const startY = y + r.h / 2 - ((lines.length - 1) * 24) / 2;
+          lines.forEach((ln, li) => ctx.fillText(ln, cx, startY + li * 24));
+        } else if (r.key === 'gregEvents') {
+          const events = m.gregorianEvents.map((e) => e.trim()).filter(Boolean);
+          ctx.font = '600 17px system-ui, -apple-system, sans-serif';
+          let ey = y + 26;
+          if (events.length === 0) {
+            ctx.fillStyle = '#9CA3AF';
+            ctx.fillText('—', cx, y + r.h / 2);
+          } else {
+            for (const ev of events) {
+              const lines = wrapCanvasText(ctx, ev, colW - 24);
+              const boxH = lines.length * 21 + 12;
+              if (ey + boxH > y + r.h - 6) break;
+              ctx.fillStyle = isGregNow ? '#FDE68A' : '#FEF3C7';
+              ctx.fillRect(x + 8, ey - 10, colW - 16, boxH);
+              ctx.fillStyle = '#78350F';
+              lines.forEach((ln, li) => {
+                ctx.fillText(ln, cx, ey + 6 + li * 21);
+              });
+              ey += boxH + 8;
+            }
+          }
+        } else if (r.key === 'gregNote') {
+          ctx.fillStyle = isGregNow ? '#78350F' : '#1A1610';
+          ctx.font = isGregNow ? 'bold 17px system-ui, sans-serif' : '600 16px system-ui, sans-serif';
+          ctx.fillText(m.gregorianMonthlyNote || '—', cx, y + r.h / 2);
+        } else if (r.key === 'season') {
+          const sc = getSeasonCanvasColors(m.season);
+          ctx.fillStyle = sc.bg;
+          ctx.fillRect(x + 10, y + 16, colW - 20, r.h - 32);
+          ctx.strokeStyle = sc.border;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 10, y + 16, colW - 20, r.h - 32);
+          ctx.fillStyle = sc.text;
+          ctx.font = 'bold 16px system-ui, sans-serif';
+          ctx.fillText((m.season || '—').toUpperCase(), cx, y + r.h / 2);
+        }
+      }
+      cursorY += r.h;
+    }
+
+    // Footer
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#6B5A38';
+    ctx.font = '500 16px system-ui, sans-serif';
+    ctx.fillText('Akrmna — Yearly Schedule (Hijri & Gregorian Dual Calendar)', padX, height - 38);
+
+    const slug = (src.title || 'yearly-schedule').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const link = document.createElement('a');
+    link.download = `akrmna-${slug || 'yearly-schedule'}.png`;
+    link.href = canvas.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const escapeCsvCell = (value: string): string => {
+    const clean = value.replace(/\r?\n/g, ' | ');
+    if (/[",]/.test(clean)) {
+      return `"${clean.replace(/"/g, '""')}"`;
+    }
+    return clean;
+  };
+
+  const downloadYearlyCsv = () => {
+    const src = isEditing ? draft : activeSchedule;
+    const months = src.months;
+    const rows: string[][] = [
+      [src.title || 'Yearly Schedule', ...Array(Math.max(0, months.length - 1)).fill('')],
+      months.map((m) => String(m.monthNumber)),
+      months.map((m) => m.hijriName),
+      months.map((m) => m.hijriEvents.filter((e) => e.trim()).join(' / ')),
+      months.map((m) => m.hijriMidEvent),
+      months.map((m) => m.gregorianLabel),
+      months.map((m) => m.gregorianEvents.filter((e) => e.trim()).join(' / ')),
+      months.map((m) => m.gregorianMonthlyNote),
+      months.map((m) => m.season),
+    ];
+
+    const csvBody = '\uFEFF' + rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const slug = (src.title || 'yearly-schedule').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `akrmna-${slug || 'yearly-schedule'}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const currentHijriEntry = activeSchedule.months.find((m) => m.monthNumber === currentCal.hijriMonth);
   const currentGregEntry = activeSchedule.months.find((m) => m.monthNumber === currentCal.gregorianMonth);
   const focusedMonthDraft = draft.months.find((m) => m.monthNumber === selectedEditMonth) || draft.months[0];
@@ -148,6 +456,22 @@ export const YearlyScheduleCard: React.FC<YearlyScheduleCardProps> = ({
               </button>
             </>
           )}
+          <button
+            type="button"
+            onClick={downloadYearlyPng}
+            className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#C5A059]/10"
+            title="Download Yearly Schedule as a high-resolution PNG image"
+          >
+            <Download className="w-3.5 h-3.5" /> Download PNG
+          </button>
+          <button
+            type="button"
+            onClick={downloadYearlyCsv}
+            className="px-3 py-2 rounded-lg border border-[#C5A059] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#C5A059]/10"
+            title="Download Yearly Schedule as a UTF-8 CSV spreadsheet (Excel / Sheets compatible)"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" /> Download CSV
+          </button>
           <button
             type="button"
             onClick={handleResetDefault}
