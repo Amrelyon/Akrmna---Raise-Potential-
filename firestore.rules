@@ -782,6 +782,33 @@ service cloud.firestore {
               incoming().payload.scope in ['platform', 'association'] &&
               !('officialDecision' in incoming().payload)) ||
             (incoming().domain == 'pay_platform' && incoming().payload.ownerUid == request.auth.uid) ||
+            (incoming().domain == 'pay_link' &&
+              incoming().payload.issuerUid == request.auth.uid &&
+              (
+                !('isCommunityLink' in incoming().payload) ||
+                incoming().payload.isCommunityLink == false ||
+                (
+                  incoming().payload.pid is string &&
+                  incoming().payload.pid.size() >= 2 &&
+                  incoming().payload.pid.size() <= 64 &&
+                  incoming().payload.pidOwnerUid is string &&
+                  incoming().payload.pidOwnerUid.size() >= 1 &&
+                  incoming().payload.pidOwnerUid.size() <= 128 &&
+                  incoming().payload.allowedDomain is string &&
+                  incoming().payload.allowedDomain.size() >= 3 &&
+                  incoming().payload.allowedDomain.size() <= 253 &&
+                  incoming().payload.reference is string &&
+                  incoming().payload.reference.size() >= 1 &&
+                  incoming().payload.reference.size() <= 200 &&
+                  incoming().payload.amountKaram is number &&
+                  incoming().payload.amountKaram > 0 &&
+                  incoming().payload.amountKaram <= 1000000 &&
+                  (
+                    incoming().payload.approvalStatus == 'Pending' ||
+                    (incoming().payload.pidOwnerUid == request.auth.uid && incoming().payload.approvalStatus == 'Approved')
+                  )
+                )
+              )) ||
             (incoming().domain == 'pay_product' &&
               incoming().payload.receiverUid == request.auth.uid &&
               incoming().payload.unitPriceKaram is number &&
@@ -807,7 +834,7 @@ service cloud.firestore {
             !(incoming().domain in [
               'recognition_record', 'peace_task', 'peace_force', 'doctor_profile',
               'p2p_exchange', 'engineering_order', 'platform_announcement', 'decision_entry',
-              'pay_platform', 'pay_product', 'pay_subscription_plan', 'pay_subscription', 'pay_tx_record'
+              'pay_platform', 'pay_link', 'pay_product', 'pay_subscription_plan', 'pay_subscription', 'pay_tx_record'
             ])
           )
         )
@@ -1095,6 +1122,34 @@ service cloud.firestore {
               existing().domain == 'pay_platform' &&
               existing().ownerUid == request.auth.uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['title', 'payload', 'updatedAt'])
+            ) ||
+            (
+              existing().domain == 'pay_link' &&
+              existing().payload.isCommunityLink == true &&
+              'pidOwnerUid' in existing().payload &&
+              existing().payload.pidOwnerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedAt']) &&
+              incoming().payload.issuerUid == existing().payload.issuerUid &&
+              incoming().payload.issuerUin == existing().payload.issuerUin &&
+              incoming().payload.receiverUin == existing().payload.receiverUin &&
+              incoming().payload.pid == existing().payload.pid &&
+              incoming().payload.pidOwnerUid == existing().payload.pidOwnerUid &&
+              incoming().payload.allowedDomain == existing().payload.allowedDomain &&
+              incoming().payload.amountKaram == existing().payload.amountKaram &&
+              incoming().payload.reference == existing().payload.reference &&
+              incoming().payload.approvalStatus in ['Pending', 'Approved', 'Rejected', 'Blocked'] &&
+              incoming().payload.diff(existing().payload).affectedKeys().hasOnly([
+                'approvalStatus', 'rejectionReason', 'approvedAt', 'approvedByUid', 'approvedByUin',
+                'communityFeeMode', 'communityFeeValue', 'communityFeeKaram', 'netReceiverKaram', 'updatedAt'
+              ]) &&
+              (
+                !('communityFeeKaram' in incoming().payload) ||
+                (incoming().payload.communityFeeKaram is number && incoming().payload.communityFeeKaram >= 0 && incoming().payload.communityFeeKaram <= existing().payload.amountKaram)
+              ) &&
+              (
+                !('netReceiverKaram' in incoming().payload) ||
+                (incoming().payload.netReceiverKaram is number && incoming().payload.netReceiverKaram >= 0)
+              )
             ) ||
             (
               existing().domain == 'pay_product' &&

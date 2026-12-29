@@ -30,6 +30,13 @@ import {
   syncBrowserShareUrl,
 } from '../lib/shareLinks';
 import {
+  computeCommunityFee,
+  isDomainAllowedForPlatform,
+  isOriginAllowedForDomain,
+  isValidDomainHostname,
+  normalizeDomain,
+} from '../lib/communityPayDomain';
+import {
   calculateContributionKaram,
   calculateStudentCompletionKaram,
   calculateSubjectParticipationReward,
@@ -111,6 +118,9 @@ import type {
   AOLWorkflowRun,
   AreaScope,
   Association,
+  BlockedCommunityUin,
+  CommunityFeeMode,
+  CommunityPayLinkStatus,
   DaySchedule,
   DecisionEntry,
   DeliveryOrder,
@@ -469,12 +479,40 @@ interface AkrmnaContextValue {
     reference: string;
   }) => Promise<AkrmnaPayLink | null>;
   deletePayLink: (linkId: string) => Promise<boolean>;
+  createCommunityPayLink: (input: {
+    pid: string;
+    optionType: 'Option4' | 'Option5';
+    amountKaram: number;
+    reference: string;
+    allowedDomain: string;
+    parentOrigin?: string;
+  }) => Promise<AkrmnaPayLink | null>;
+  moderateCommunityPayLink: (
+    linkId: string,
+    decision: CommunityPayLinkStatus,
+    opts?: { reason?: string; communityFeeMode?: CommunityFeeMode; communityFeeValue?: number }
+  ) => Promise<boolean>;
   registerPayPlatform: (input: {
     pid: string;
     platformName: string;
     description?: string;
     defaultOptionMode?: 'Option1' | 'Option2' | 'Option3' | 'Option5';
+    platformDomain?: string;
+    communityLinksEnabled?: boolean;
+    communityFeeMode?: CommunityFeeMode;
+    communityFeeValue?: number;
   }) => Promise<AkrmnaPayPlatform | null>;
+  updatePayPlatformCommunitySettings: (
+    platformId: string,
+    settings: {
+      platformDomain?: string;
+      communityLinksEnabled?: boolean;
+      communityFeeMode?: CommunityFeeMode;
+      communityFeeValue?: number;
+    }
+  ) => Promise<boolean>;
+  blockCommunityUinOnPid: (platformId: string, targetUin: string, reason?: string) => Promise<boolean>;
+  unblockCommunityUinOnPid: (platformId: string, targetUin: string) => Promise<boolean>;
   authorizePidReceiver: (platformId: string, receiverUin: string) => Promise<boolean>;
   removePidReceiver: (platformId: string, receiverUin: string) => Promise<boolean>;
   upsertPayProduct: (input: {
@@ -498,6 +536,7 @@ interface AkrmnaContextValue {
     idempotencyKey?: string;
     payLinkId?: string;
     issuerUin?: string;
+    parentOrigin?: string;
   }) => Promise<AkrmnaPayTransaction | null>;
   createSubscriptionPlan: (input: {
     platformId: string;
@@ -7669,12 +7708,236 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [requireAuth, showToast]
   );
 
+  const moderateCommunityPayLink = useCallback(
+    async (
+      linkId: string,
+      decision: CommunityPayLinkStatus,
+      opts?: { reason?: string; communityFeeMode?: CommunityFeeMode; communityFeeValue?: number }
+    ): Promise<boolean> => {
+      if (!requireAuth('review a community payment link')) return false;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const existing = payLinksRef.current.find((l) => l.id === linkId);
+      if (!existing || !existing.isCommunityLink) {
+        showToast('Community payment link not found.', 'error');
+        return false;
+      }
+      const isPidOwner = existing.pidOwnerUid === fb.uid;
+      if (!isPidOwner && !isAdminRef.current) {
+        showToast('Only the main PID owner can approve, reject, or block community payment links.', 'error');
+        return false;
+      }
+
+      const matchedPlat = existing.pid
+        ? payPlatformsRef.current.find((p) => p.pid.toUpperCase() === existing.pid!.toUpperCase())
+        : undefined;
+      const feeMode: CommunityFeeMode =
+        opts?.communityFeeMode ?? existing.communityFeeMode ?? matchedPlat?.communityFeeMode ?? 'none';
+      const rawFeeVal =
+        typeof opts?.communityFeeValue === 'number' && Number.isFinite(opts.communityFeeValue)
+          ? Math.max(0, Number(opts.communityFeeValue.toFixed(2)))
+          : existing.communityFeeValue ?? matchedPlat?.communityFeeValue ?? 0;
+      const feeValue = feeMode === 'none' ? 0 : feeMode === 'percentage' ? Math.min(99, rawFeeVal) : rawFeeVal;
+      const gross = Number(existing.amountKaram || 0);
+      const { feeKaram, netToMemberKaram } = computeCommunityFee(gross, feeMode, feeValue);
+      const nowIso = new Date().toISOString();
+
+      try {
+        const recRef = doc(db, 'platform_records', linkId);
+        const recSnap = await getDoc(recRef);
+        const basePayload = recSnap.exists() && recSnap.data().payload && typeof recSnap.data().payload === 'object'
+          ? { ...(recSnap.data().payload as Record<string, unknown>) }
+          : (stripUndefinedDeep(existing) as unknown as Record<string, unknown>);
+
+        const nextPayload: Record<string, unknown> = {
+          ...basePayload,
+          approvalStatus: decision,
+          communityFeeMode: feeMode,
+          communityFeeValue: feeValue,
+          communityFeeKaram: feeKaram,
+          netReceiverKaram: netToMemberKaram,
+          updatedAt: nowIso,
+        };
+        if (decision === 'Approved') {
+          nextPayload.approvedAt = nowIso;
+          nextPayload.approvedByUid = actor.uid;
+          nextPayload.approvedByUin = actor.uin;
+          nextPayload.rejectionReason = '';
+        } else if (decision === 'Rejected' || decision === 'Blocked') {
+          nextPayload.rejectionReason = (opts?.reason || '').trim().slice(0, 240);
+        } else if (opts?.reason !== undefined) {
+          nextPayload.rejectionReason = opts.reason.trim().slice(0, 240);
+        }
+
+        await updateDoc(recRef, {
+          payload: nextPayload,
+          updatedAt: nowIso,
+        });
+
+        const updatedLocal: AkrmnaPayLink = {
+          ...existing,
+          ...(nextPayload as Partial<AkrmnaPayLink>),
+        };
+        _setPayLinks((prev) => prev.map((l) => (l.id === linkId ? updatedLocal : l)));
+        showToast(
+          decision === 'Approved'
+            ? `Approved ${existing.issuerUin}'s link (${gross} K · Fee ${feeKaram} K · Net ${netToMemberKaram} K).`
+            : `Updated ${existing.issuerUin}'s link status to ${decision}.`,
+          decision === 'Approved' ? 'success' : 'info'
+        );
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not update community payment link.', 'error');
+        return false;
+      }
+    },
+    [currentUser, requireAuth, showToast]
+  );
+
+  const createCommunityPayLink = useCallback(
+    async (input: {
+      pid: string;
+      optionType: 'Option4' | 'Option5';
+      amountKaram: number;
+      reference: string;
+      allowedDomain: string;
+      parentOrigin?: string;
+    }): Promise<AkrmnaPayLink | null> => {
+      if (!requireAuth('generate a community payment link under a PID')) return null;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const cleanPid = input.pid.trim();
+      const plat = payPlatformsRef.current.find((p) => p.pid.toUpperCase() === cleanPid.toUpperCase());
+      if (!plat) {
+        showToast(`PID "${cleanPid}" was not found.`, 'error');
+        return null;
+      }
+
+      const isOwner = plat.ownerUid === fb.uid;
+      if (!isOwner && plat.communityLinksEnabled === false) {
+        showToast(`Community link generation is currently paused for PID "${plat.pid}".`, 'error');
+        return null;
+      }
+
+      const blockedList = plat.blockedCommunityUins || [];
+      const blockedEntry = blockedList.find(
+        (b) => b.uin.toUpperCase() === actor.uin.toUpperCase() || (b.uid && b.uid === actor.uid)
+      );
+      if (!isOwner && blockedEntry) {
+        showToast(
+          `Your UIN (${actor.uin}) is blocked from using PID "${plat.pid}"${blockedEntry.reason ? `: ${blockedEntry.reason}` : '.'}`,
+          'error'
+        );
+        return null;
+      }
+
+      const normPlatDomain = normalizeDomain(plat.platformDomain);
+      const normAllowedDomain = normalizeDomain(input.allowedDomain || plat.platformDomain);
+      if (!normAllowedDomain || !isValidDomainHostname(normAllowedDomain)) {
+        showToast('Enter a valid platform domain or subdomain for the invoice (e.g. shop.example.com).', 'error');
+        return null;
+      }
+      if (normPlatDomain && !isDomainAllowedForPlatform(normAllowedDomain, normPlatDomain)) {
+        showToast(
+          `Domain "${normAllowedDomain}" must match "${normPlatDomain}" or be a subdomain (*.${normPlatDomain}).`,
+          'error'
+        );
+        return null;
+      }
+
+      const originCheck = isOriginAllowedForDomain({
+        parentOrigin: input.parentOrigin,
+        referrer: typeof document !== 'undefined' ? document.referrer : '',
+        allowedDomain: normAllowedDomain,
+        platformDomain: normPlatDomain || normAllowedDomain,
+      });
+      if (!originCheck.allowed) {
+        showToast(originCheck.reason || 'External domain is not allowed for this PID.', 'error');
+        return null;
+      }
+
+      const cleanAmount = Number(Number(input.amountKaram || 0).toFixed(2));
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0 || cleanAmount > 1_000_000) {
+        showToast('Enter a valid Karam price between 0.01 and 1,000,000 K.', 'error');
+        return null;
+      }
+      const cleanRef = input.reference.trim().slice(0, 160);
+      if (!cleanRef) {
+        showToast('Describe the purpose of this payment invoice.', 'error');
+        return null;
+      }
+
+      const feeMode: CommunityFeeMode = plat.communityFeeMode || 'none';
+      const feeValue = feeMode === 'none' ? 0 : Math.max(0, Number(plat.communityFeeValue || 0));
+      const { feeKaram, netToMemberKaram } = computeCommunityFee(cleanAmount, feeMode, feeValue);
+
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const randHex = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+      const id = `PLK-COM-${nowMs}-${randHex}`;
+
+      const link: AkrmnaPayLink = {
+        id,
+        optionType: input.optionType === 'Option4' ? 'Option4' : 'Option5',
+        issuerUid: actor.uid,
+        issuerUin: actor.uin,
+        issuerName: actor.displayName,
+        receiverUin: actor.uin,
+        pid: plat.pid,
+        amountKaram: cleanAmount,
+        reference: cleanRef,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        isMock: false,
+        isCommunityLink: true,
+        pidOwnerUid: plat.ownerUid,
+        pidOwnerUin: plat.ownerUin,
+        pidOwnerName: plat.ownerName,
+        allowedDomain: normAllowedDomain,
+        platformDomain: normPlatDomain || normAllowedDomain,
+        approvalStatus: isOwner ? 'Approved' : 'Pending',
+        approvedAt: isOwner ? nowIso : undefined,
+        approvedByUid: isOwner ? actor.uid : undefined,
+        approvedByUin: isOwner ? actor.uin : undefined,
+        communityFeeMode: feeMode,
+        communityFeeValue: feeValue,
+        communityFeeKaram: feeKaram,
+        netReceiverKaram: netToMemberKaram,
+      };
+
+      const cleanedPayload = stripUndefinedDeep(link);
+      _setPayLinks((prev) => [link, ...prev.filter((l) => l.id !== link.id)]);
+      await syncRecordToFirestore(
+        'pay_link',
+        link.id,
+        `${link.id} · ${plat.pid} · ${actor.uin}`,
+        cleanedPayload,
+        false,
+        actor.uid
+      );
+      showToast(
+        isOwner
+          ? `Community link ${link.id} created & auto-approved on ${normAllowedDomain}.`
+          : `Submitted ${link.id} (${cleanAmount} K on ${normAllowedDomain}) for ${plat.ownerUin}'s approval.`,
+        'success'
+      );
+      return link;
+    },
+    [currentUser, requireAuth, showToast, syncRecordToFirestore]
+  );
+
   const registerPayPlatform = useCallback(
     async (input: {
       pid: string;
       platformName: string;
       description?: string;
       defaultOptionMode?: 'Option1' | 'Option2' | 'Option3' | 'Option5';
+      platformDomain?: string;
+      communityLinksEnabled?: boolean;
+      communityFeeMode?: CommunityFeeMode;
+      communityFeeValue?: number;
     }): Promise<AkrmnaPayPlatform | null> => {
       if (!requireAuth('register an Akrmna Pay Platform ID (PID)')) return null;
       const fb = firebaseUserRef.current!;
@@ -7691,6 +7954,19 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast(`PID "${cleanPid}" already exists under your UIN (${actor.uin}). Pick a unique PID.`, 'error');
         return null;
       }
+      const normDom = input.platformDomain ? normalizeDomain(input.platformDomain) : undefined;
+      if (normDom && !isValidDomainHostname(normDom)) {
+        showToast('Please enter a valid platform domain (e.g. myplatform.com).', 'error');
+        return null;
+      }
+      const feeMode: CommunityFeeMode = input.communityFeeMode || 'none';
+      const rawFee = Number(input.communityFeeValue || 0);
+      const feeVal =
+        feeMode === 'none' || !Number.isFinite(rawFee) || rawFee <= 0
+          ? 0
+          : feeMode === 'percentage'
+            ? Math.min(99, Number(rawFee.toFixed(2)))
+            : Number(rawFee.toFixed(2));
       const nowIso = new Date().toISOString();
       const id = `payplat-${actor.uid}-${cleanPid.toLowerCase()}`;
       const plat: AkrmnaPayPlatform = {
@@ -7705,16 +7981,174 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         authorizedReceivers: [
           { uid: actor.uid, uin: actor.uin, name: actor.displayName, authorizedAt: nowIso },
         ],
+        platformDomain: normDom,
+        communityLinksEnabled: input.communityLinksEnabled ?? Boolean(normDom),
+        communityFeeMode: feeMode,
+        communityFeeValue: feeVal,
+        blockedCommunityUins: [],
         createdAt: nowIso,
         updatedAt: nowIso,
         isMock: false,
       };
+      const cleanedPlat = stripUndefinedDeep(plat);
       _setPayPlatforms((prev) => [plat, ...prev.filter((p) => p.id !== plat.id)]);
-      await syncRecordToFirestore('pay_platform', plat.id, `${plat.pid} · ${plat.platformName}`, plat, false, actor.uid);
+      await syncRecordToFirestore('pay_platform', plat.id, `${plat.pid} · ${plat.platformName}`, cleanedPlat, false, actor.uid);
       showToast(`Registered Platform ID ${plat.pid} under ${actor.uin}.`, 'success');
       return plat;
     },
     [currentUser, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const updatePayPlatformCommunitySettings = useCallback(
+    async (
+      platformId: string,
+      settings: {
+        platformDomain?: string;
+        communityLinksEnabled?: boolean;
+        communityFeeMode?: CommunityFeeMode;
+        communityFeeValue?: number;
+      }
+    ): Promise<boolean> => {
+      if (!requireAuth('update PID community link settings')) return false;
+      const fb = firebaseUserRef.current!;
+      const plat = payPlatformsRef.current.find((p) => p.id === platformId);
+      if (!plat || (plat.ownerUid !== fb.uid && !isAdminRef.current)) {
+        showToast('Only the PID owner can modify community link settings.', 'error');
+        return false;
+      }
+      let nextDomain = plat.platformDomain;
+      if (settings.platformDomain !== undefined) {
+        const trimmed = settings.platformDomain.trim();
+        if (!trimmed) {
+          nextDomain = '';
+        } else {
+          const norm = normalizeDomain(trimmed);
+          if (!isValidDomainHostname(norm)) {
+            showToast('Enter a valid domain hostname (e.g. myplatform.com).', 'error');
+            return false;
+          }
+          nextDomain = norm;
+        }
+      }
+      const nextFeeMode: CommunityFeeMode = settings.communityFeeMode ?? plat.communityFeeMode ?? 'none';
+      const rawFee = settings.communityFeeValue !== undefined ? Number(settings.communityFeeValue) : Number(plat.communityFeeValue || 0);
+      const nextFeeValue =
+        nextFeeMode === 'none' || !Number.isFinite(rawFee) || rawFee <= 0
+          ? 0
+          : nextFeeMode === 'percentage'
+            ? Math.min(99, Number(rawFee.toFixed(2)))
+            : Number(rawFee.toFixed(2));
+      const nowIso = new Date().toISOString();
+      const updated: AkrmnaPayPlatform = {
+        ...plat,
+        platformDomain: nextDomain,
+        communityLinksEnabled: settings.communityLinksEnabled ?? plat.communityLinksEnabled ?? false,
+        communityFeeMode: nextFeeMode,
+        communityFeeValue: nextFeeValue,
+        updatedAt: nowIso,
+      };
+      const cleanedUpdated = stripUndefinedDeep(updated);
+      _setPayPlatforms((prev) => prev.map((p) => (p.id === plat.id ? updated : p)));
+      await syncRecordToFirestore('pay_platform', plat.id, `${plat.pid} · ${plat.platformName}`, cleanedUpdated, false, plat.ownerUid);
+      showToast(`Saved community link settings for PID ${plat.pid}.`, 'success');
+      return true;
+    },
+    [requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const blockCommunityUinOnPid = useCallback(
+    async (platformId: string, targetUin: string, reason?: string): Promise<boolean> => {
+      if (!requireAuth('block a UIN from your PID community links')) return false;
+      const fb = firebaseUserRef.current!;
+      const actor = usersRef.current.find((u) => u.uid === fb.uid) || currentUser;
+      const plat = payPlatformsRef.current.find((p) => p.id === platformId);
+      if (!plat || (plat.ownerUid !== fb.uid && !isAdminRef.current)) {
+        showToast('Only the PID owner can block community UINs.', 'error');
+        return false;
+      }
+      const cleanUin = targetUin.trim().toUpperCase();
+      if (!cleanUin) {
+        showToast('Provide a valid UIN to block.', 'error');
+        return false;
+      }
+      if (cleanUin === plat.ownerUin.toUpperCase()) {
+        showToast('You cannot block the PID owner UIN.', 'error');
+        return false;
+      }
+      const targetUser = usersRef.current.find((u) => u.uin.toUpperCase() === cleanUin);
+      const existingList = plat.blockedCommunityUins || [];
+      if (existingList.some((b) => b.uin.toUpperCase() === cleanUin)) {
+        showToast(`${cleanUin} is already blocked under ${plat.pid}.`, 'info');
+        return true;
+      }
+      const nowIso = new Date().toISOString();
+      const entry: BlockedCommunityUin = {
+        uin: targetUser?.uin || cleanUin,
+        ...(targetUser?.uid ? { uid: targetUser.uid } : {}),
+        ...(targetUser?.displayName ? { name: targetUser.displayName } : {}),
+        reason: (reason || 'Blocked by PID owner').trim().slice(0, 200),
+        blockedAt: nowIso,
+        blockedByUin: actor.uin,
+      };
+      const updated: AkrmnaPayPlatform = {
+        ...plat,
+        blockedCommunityUins: [entry, ...existingList],
+        updatedAt: nowIso,
+      };
+      _setPayPlatforms((prev) => prev.map((p) => (p.id === plat.id ? updated : p)));
+      await syncRecordToFirestore(
+        'pay_platform',
+        plat.id,
+        `${plat.pid} · ${plat.platformName}`,
+        stripUndefinedDeep(updated),
+        false,
+        plat.ownerUid
+      );
+      // Also block any existing community links created by this UIN under this PID
+      const matchingLinks = payLinksRef.current.filter(
+        (l) =>
+          l.isCommunityLink &&
+          l.pid?.toUpperCase() === plat.pid.toUpperCase() &&
+          l.issuerUin.toUpperCase() === cleanUin &&
+          l.approvalStatus !== 'Blocked'
+      );
+      for (const link of matchingLinks) {
+        await moderateCommunityPayLink(link.id, 'Blocked', { reason: entry.reason });
+      }
+      showToast(`Blocked ${entry.uin} from using PID ${plat.pid} (${matchingLinks.length} link(s) blocked).`, 'info');
+      return true;
+    },
+    [currentUser, moderateCommunityPayLink, requireAuth, showToast, syncRecordToFirestore]
+  );
+
+  const unblockCommunityUinOnPid = useCallback(
+    async (platformId: string, targetUin: string): Promise<boolean> => {
+      if (!requireAuth('unblock a UIN on your PID')) return false;
+      const fb = firebaseUserRef.current!;
+      const plat = payPlatformsRef.current.find((p) => p.id === platformId);
+      if (!plat || (plat.ownerUid !== fb.uid && !isAdminRef.current)) {
+        showToast('Only the PID owner can unblock community UINs.', 'error');
+        return false;
+      }
+      const cleanUin = targetUin.trim().toUpperCase();
+      const updated: AkrmnaPayPlatform = {
+        ...plat,
+        blockedCommunityUins: (plat.blockedCommunityUins || []).filter((b) => b.uin.toUpperCase() !== cleanUin),
+        updatedAt: new Date().toISOString(),
+      };
+      _setPayPlatforms((prev) => prev.map((p) => (p.id === plat.id ? updated : p)));
+      await syncRecordToFirestore(
+        'pay_platform',
+        plat.id,
+        `${plat.pid} · ${plat.platformName}`,
+        stripUndefinedDeep(updated),
+        false,
+        plat.ownerUid
+      );
+      showToast(`Unblocked ${cleanUin} on PID ${plat.pid}. You can now re-approve their links if desired.`, 'success');
+      return true;
+    },
+    [requireAuth, showToast, syncRecordToFirestore]
   );
 
   const authorizePidReceiver = useCallback(
@@ -7877,6 +8311,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       idempotencyKey?: string;
       payLinkId?: string;
       issuerUin?: string;
+      parentOrigin?: string;
     }): Promise<AkrmnaPayTransaction | null> => {
       if (!requireAuth('authorize this Akrmna Pay transaction')) return null;
       const fb = firebaseUserRef.current!;
@@ -8111,8 +8546,61 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return committedTx;
         }
 
-        // Option 4 (P2P) or Option 5 (Community Service)
-        const cleanReceiverUin = (input.directReceiverUin || '').trim();
+        // Option 4 (P2P) or Option 5 (Community Service) — supports Community PID Links with approval, domain lock & fee split
+        let canonicalLink: AkrmnaPayLink | undefined;
+        if (input.payLinkId) {
+          canonicalLink = payLinksRef.current.find((l) => l.id === input.payLinkId);
+          if (!canonicalLink) {
+            try {
+              const linkSnap = await getDoc(doc(db, 'platform_records', input.payLinkId));
+              if (linkSnap.exists() && linkSnap.data().domain === 'pay_link') {
+                canonicalLink = linkSnap.data().payload as AkrmnaPayLink;
+              }
+            } catch {
+              // fallback handled below
+            }
+          }
+        }
+
+        const isCommunityPidLink = Boolean(canonicalLink?.isCommunityLink);
+        const matchedCommunityPid = isCommunityPidLink && canonicalLink?.pid
+          ? payPlatformsRef.current.find((p) => p.pid.toUpperCase() === canonicalLink!.pid!.toUpperCase())
+          : input.pid
+            ? payPlatformsRef.current.find((p) => p.pid.toUpperCase() === input.pid!.trim().toUpperCase())
+            : undefined;
+
+        if (isCommunityPidLink && canonicalLink) {
+          if (canonicalLink.approvalStatus !== 'Approved') {
+            showToast(
+              `This community payment link is ${canonicalLink.approvalStatus || 'Pending'} and cannot accept payments yet.`,
+              'error'
+            );
+            return null;
+          }
+          const blockedEntry = (matchedCommunityPid?.blockedCommunityUins || []).find(
+            (b) =>
+              b.uin.toUpperCase() === canonicalLink!.issuerUin.toUpperCase() ||
+              (b.uid && b.uid === canonicalLink!.issuerUid)
+          );
+          if (blockedEntry) {
+            showToast(`UIN ${canonicalLink.issuerUin} is currently blocked from using PID "${canonicalLink.pid}".`, 'error');
+            return null;
+          }
+          const originCheck = isOriginAllowedForDomain({
+            parentOrigin: input.parentOrigin,
+            referrer: typeof document !== 'undefined' ? document.referrer : '',
+            allowedDomain: canonicalLink.allowedDomain,
+            platformDomain: matchedCommunityPid?.platformDomain || canonicalLink.platformDomain,
+          });
+          if (!originCheck.allowed) {
+            showToast(originCheck.reason || 'This payment link cannot be used on this external domain.', 'error');
+            return null;
+          }
+        }
+
+        const cleanReceiverUin = (
+          isCommunityPidLink && canonicalLink ? canonicalLink.receiverUin || canonicalLink.issuerUin : input.directReceiverUin || ''
+        ).trim();
         const receiverUser = usersRef.current.find(
           (u) => u.uin.toUpperCase() === cleanReceiverUin.toUpperCase() || u.uid === cleanReceiverUin
         );
@@ -8120,18 +8608,56 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           showToast('Please select a valid receiving UIN other than your own.', 'error');
           return null;
         }
-        const subtotal = Number(Number(input.amountKaram || 0).toFixed(2));
+        const subtotal = isCommunityPidLink && canonicalLink?.amountKaram
+          ? Number(Number(canonicalLink.amountKaram).toFixed(2))
+          : Number(Number(input.amountKaram || 0).toFixed(2));
         if (!Number.isFinite(subtotal) || subtotal <= 0) {
           showToast('Please enter a valid positive Karam amount.', 'error');
           return null;
         }
         const totalFee = Number((subtotal * feePct).toFixed(2));
         const totalRequired = Number((subtotal + totalFee).toFixed(2));
+
+        // Community PID fee cut from the member's gross payment -> routed directly to PID owner UIN
+        const effCommunityFeeMode: CommunityFeeMode = isCommunityPidLink
+          ? canonicalLink?.communityFeeMode ?? matchedCommunityPid?.communityFeeMode ?? 'none'
+          : 'none';
+        const effCommunityFeeValue = isCommunityPidLink
+          ? canonicalLink?.communityFeeValue ?? matchedCommunityPid?.communityFeeValue ?? 0
+          : 0;
+        const communitySplit = isCommunityPidLink
+          ? computeCommunityFee(subtotal, effCommunityFeeMode, effCommunityFeeValue)
+          : { feeKaram: 0, netToMemberKaram: subtotal, clamped: false };
+        const communityOwnerUid = isCommunityPidLink
+          ? canonicalLink?.pidOwnerUid || matchedCommunityPid?.ownerUid
+          : undefined;
+        const communityOwnerUin = isCommunityPidLink
+          ? canonicalLink?.pidOwnerUin || matchedCommunityPid?.ownerUin
+          : undefined;
+        const communityOwnerName = isCommunityPidLink
+          ? canonicalLink?.pidOwnerName || matchedCommunityPid?.ownerName
+          : undefined;
+        const shouldCreditOwnerFee = Boolean(
+          isCommunityPidLink &&
+            communitySplit.feeKaram > 0 &&
+            communityOwnerUid &&
+            communityOwnerUid !== receiverUser.uid &&
+            communityOwnerUid !== fb.uid
+        );
+        const appliedCommunityFeeKaram = shouldCreditOwnerFee ? communitySplit.feeKaram : 0;
+        const netToMemberKaram = Number((subtotal - appliedCommunityFeeKaram).toFixed(2));
+
         const isCommunity = input.optionType === 'Option5';
-        const cleanPurpose = (input.purpose || (isCommunity ? 'Community service request' : 'P2P Karam transfer')).trim().slice(0, 240);
+        const cleanPurpose = (
+          (isCommunityPidLink && canonicalLink?.reference) ||
+          input.purpose ||
+          (isCommunity ? 'Community service request' : 'P2P Karam transfer')
+        )
+          .trim()
+          .slice(0, 240);
 
         let committedDirectTx: AkrmnaPayTransaction | null = null;
-        let ledgerTxLocal: LedgerTransaction | null = null;
+        const createdDirectLedgers: LedgerTransaction[] = [];
         let nextSenderBal = actor.balanceKaram;
 
         await runTransaction(db, async (trx) => {
@@ -8155,19 +8681,19 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           );
 
           const lId = `tx-${nowMs}-${randHex.slice(0, 6)}`;
-          ledgerTxLocal = {
+          const memberLedger: LedgerTransaction = {
             id: lId,
             fromUid: fb.uid,
             fromUin: actor.uin,
             ...(receiverUser.isMock ? {} : { toUid: receiverUser.uid }),
             toUin: receiverUser.uin,
             toName: receiverUser.displayName,
-            amountKaram: subtotal,
+            amountKaram: netToMemberKaram,
             feeKaram: totalFee,
             type: isCommunity ? 'CommunityService' : 'Transfer',
             tid,
-            ...(input.pid ? { pid: input.pid } : {}),
-            description: `${isCommunity ? 'Community Service' : 'Akrmna Pay P2P'} (${tid}): ${cleanPurpose}`.slice(0, 380),
+            ...(input.pid || canonicalLink?.pid ? { pid: input.pid || canonicalLink?.pid } : {}),
+            description: `${isCommunityPidLink ? 'Community PID Direct Pay' : isCommunity ? 'Community Service' : 'Akrmna Pay P2P'} (${tid}): ${cleanPurpose}`.slice(0, 380),
             scope: 'Global',
             country: actor.country,
             city: actor.city,
@@ -8175,31 +8701,69 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             createdAt: nowIso,
             isMock: false,
           };
-          trx.set(doc(db, 'ledger', lId), ledgerTxLocal);
+          trx.set(doc(db, 'ledger', lId), memberLedger);
+          createdDirectLedgers.push(memberLedger);
+
+          let feeLedgerId: string | undefined;
+          const allocations: AkrmnaPayReceiverAllocation[] = [
+            {
+              receiverUid: receiverUser.uid,
+              receiverUin: receiverUser.uin,
+              receiverName: receiverUser.displayName,
+              subtotalKaram: netToMemberKaram,
+              feeKaram: totalFee,
+              ledgerTxId: lId,
+            },
+          ];
+
+          if (shouldCreditOwnerFee && communityOwnerUid && communityOwnerUin) {
+            feeLedgerId = `tx-${nowMs}-${randHex.slice(0, 4)}-CF`;
+            const ownerFeeLedger: LedgerTransaction = {
+              id: feeLedgerId,
+              fromUid: fb.uid,
+              fromUin: actor.uin,
+              toUid: communityOwnerUid,
+              toUin: communityOwnerUin,
+              toName: communityOwnerName || communityOwnerUin,
+              amountKaram: appliedCommunityFeeKaram,
+              feeKaram: 0,
+              type: 'Transfer',
+              tid,
+              ...(canonicalLink?.pid ? { pid: canonicalLink.pid } : {}),
+              description: `Community PID Fee (${canonicalLink?.pid || input.pid || 'PID'}) · ${tid} · from payment to ${receiverUser.uin}`.slice(0, 380),
+              scope: 'Global',
+              country: actor.country,
+              city: actor.city,
+              district: actor.district,
+              createdAt: nowIso,
+              isMock: false,
+            };
+            trx.set(doc(db, 'ledger', feeLedgerId), ownerFeeLedger);
+            createdDirectLedgers.push(ownerFeeLedger);
+            allocations.push({
+              receiverUid: communityOwnerUid,
+              receiverUin: communityOwnerUin,
+              receiverName: `${communityOwnerName || communityOwnerUin} (PID Fee)`,
+              subtotalKaram: appliedCommunityFeeKaram,
+              feeKaram: 0,
+              ledgerTxId: feeLedgerId,
+            });
+          }
 
           committedDirectTx = {
             id: tid,
             tid,
             optionType: input.optionType,
-            pid: input.pid,
-            payLinkId: input.payLinkId,
-            issuerUin: input.issuerUin,
+            pid: canonicalLink?.pid || input.pid,
+            payLinkId: canonicalLink?.id || input.payLinkId,
+            issuerUin: canonicalLink?.issuerUin || input.issuerUin,
             senderUid: fb.uid,
             senderUin: actor.uin,
             senderName: actor.displayName,
             receiverUid: receiverUser.uid,
             receiverUin: receiverUser.uin,
             receiverName: receiverUser.displayName,
-            receiverAllocations: [
-              {
-                receiverUid: receiverUser.uid,
-                receiverUin: receiverUser.uin,
-                receiverName: receiverUser.displayName,
-                subtotalKaram: subtotal,
-                feeKaram: totalFee,
-                ledgerTxId: lId,
-              },
-            ],
+            receiverAllocations: allocations,
             items: [],
             purpose: cleanPurpose,
             subtotalKaram: subtotal,
@@ -8211,6 +8775,15 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             subscriptionStatus: 'None',
             refundStatus: isCommunity ? 'NotEligibleBeforeConfirmation' : 'None',
             idempotencyKey: idemKey,
+            isCommunityPidLink: isCommunityPidLink || undefined,
+            pidOwnerUid: isCommunityPidLink ? communityOwnerUid : undefined,
+            pidOwnerUin: isCommunityPidLink ? communityOwnerUin : undefined,
+            allowedDomain: isCommunityPidLink ? canonicalLink?.allowedDomain : undefined,
+            communityFeeMode: isCommunityPidLink ? effCommunityFeeMode : undefined,
+            communityFeeValue: isCommunityPidLink ? effCommunityFeeValue : undefined,
+            communityFeeKaram: isCommunityPidLink ? appliedCommunityFeeKaram : undefined,
+            netReceiverKaram: isCommunityPidLink ? netToMemberKaram : undefined,
+            communityFeeLedgerTxId: feeLedgerId,
             createdAt: nowIso,
             updatedAt: nowIso,
             isMock: false,
@@ -8220,7 +8793,7 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             id: tid,
             domain: 'pay_tx_record',
             ownerUid: fb.uid,
-            title: `${tid} · ${isCommunity ? 'Community Service' : 'P2P Payment'}`,
+            title: `${tid} · ${isCommunityPidLink ? `Community PID (${canonicalLink?.pid || ''})` : isCommunity ? 'Community Service' : 'P2P Payment'}`,
             payload: stripUndefinedDeep(committedDirectTx),
             isMock: false,
             updatedAt: nowIso,
@@ -8230,13 +8803,15 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!committedDirectTx) return null;
         usersRef.current = usersRef.current.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextSenderBal } : u));
         _setUsers((prev) => prev.map((u) => (u.uid === fb.uid ? { ...u, balanceKaram: nextSenderBal } : u)));
-        if (ledgerTxLocal) _setLedger((prev) => [ledgerTxLocal!, ...prev]);
+        if (createdDirectLedgers.length > 0) _setLedger((prev) => [...createdDirectLedgers, ...prev]);
         _setPayTransactions((prev) => [committedDirectTx!, ...prev]);
         if (idemKey) idempotencyResultsRef.current.set(idemKey, committedDirectTx);
         showToast(
-          isCommunity
-            ? `Community payment sent (${tid}). Awaiting service delivery from ${receiverUser.uin}.`
-            : `Sent ${subtotal} K to ${receiverUser.uin}. TID: ${tid}`,
+          isCommunityPidLink
+            ? `Paid ${netToMemberKaram} K directly to ${receiverUser.uin}${appliedCommunityFeeKaram > 0 ? ` (+ ${appliedCommunityFeeKaram} K PID fee to ${communityOwnerUin})` : ''}. TID: ${tid}`
+            : isCommunity
+              ? `Community payment sent (${tid}). Awaiting service delivery from ${receiverUser.uin}.`
+              : `Sent ${subtotal} K to ${receiverUser.uin}. TID: ${tid}`,
           'success'
         );
         return committedDirectTx;
@@ -12909,7 +13484,12 @@ export const AkrmnaProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         printedKaramVouchers,
         createPayLink,
         deletePayLink,
+        createCommunityPayLink,
+        moderateCommunityPayLink,
         registerPayPlatform,
+        updatePayPlatformCommunitySettings,
+        blockCommunityUinOnPid,
+        unblockCommunityUinOnPid,
         authorizePidReceiver,
         removePidReceiver,
         upsertPayProduct,

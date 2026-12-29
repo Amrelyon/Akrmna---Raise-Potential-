@@ -4,6 +4,7 @@ import { NavigationShell } from './components/NavigationShell';
 import { ProfileModal } from './components/ProfileModal';
 import { EmergencyModal } from './components/EmergencyModal';
 import { AkrmnaPayWidgetModal } from './components/AkrmnaPayWidgetModal';
+import { CommunityPayLinkGenerator } from './components/CommunityPayLinkGenerator';
 import { LivePictureGateModal } from './components/LivePictureGateModal';
 import { QaCertificateModal } from './components/qa/QaCertificateModal';
 import { FrontMapView } from './views/FrontMapView';
@@ -127,6 +128,60 @@ const AkrmnaWorkspace: React.FC = () => {
     };
   });
   const [widgetStandaloneOpen, setWidgetStandaloneOpen] = useState(Boolean(widgetCheckoutParams));
+
+  const [communityLinkGenParams] = useState<{
+    pid?: string;
+    domain?: string;
+    parentOrigin?: string;
+  } | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('communityLinkGen') !== '1') return null;
+    const cleanToken = (v: string | null, max = 64): string | undefined => {
+      if (!v) return undefined;
+      const t = v.trim().slice(0, max);
+      return /^[a-zA-Z0-9_-]+$/.test(t) ? t : undefined;
+    };
+    return {
+      pid: cleanToken(params.get('pid'), 64),
+      domain: params.get('domain')?.trim().toLowerCase().slice(0, 180) || undefined,
+      parentOrigin: params.get('origin') || undefined,
+    };
+  });
+
+  if (communityLinkGenParams) {
+    return (
+      <>
+        <CommunityPayLinkGenerator
+          standalone
+          initialPid={communityLinkGenParams.pid}
+          initialDomain={communityLinkGenParams.domain}
+          parentOrigin={communityLinkGenParams.parentOrigin}
+          onClose={() => {
+            if (window.parent === window) {
+              window.history.replaceState({}, '', window.location.pathname);
+              window.location.reload();
+            }
+          }}
+        />
+        <LivePictureGateModal />
+        {toast && (
+          <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 sm:max-w-sm pointer-events-none">
+            <div
+              className={`pointer-events-auto px-4 py-3 rounded-xl shadow-xl border text-xs font-medium ${
+                toast.kind === 'error'
+                  ? 'bg-red-950 text-red-100 border-red-500'
+                  : toast.kind === 'success'
+                    ? 'ak-gold-container border-[#C5A059] shadow-2xl'
+                    : 'bg-[var(--ak-surface)] text-[var(--ak-text)] border-[#C5A059]'
+              }`}
+            >
+              {toast.message}
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
 
   if (widgetCheckoutParams) {
     return (

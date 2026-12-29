@@ -2243,6 +2243,49 @@ app.get('/api/widget/sdk.js', (req, res) => {
     return this.open(payload);
   };
 
+  AkrmnaPayWidget.prototype.renderCommunityLinkGenerator = function (container, options) {
+    var el = typeof container === 'string' ? document.querySelector(container) : container;
+    if (!el) return null;
+    var opts = options || {};
+    var qs = new URLSearchParams();
+    qs.set('communityLinkGen', '1');
+    if (opts.pid || this.pid) qs.set('pid', String(opts.pid || this.pid));
+    if (opts.domain) qs.set('domain', String(opts.domain));
+    qs.set('origin', global.location.origin);
+
+    var frame = document.createElement('iframe');
+    frame.src = this.appBaseUrl + '/?' + qs.toString();
+    frame.title = 'Akrmna Pay Community Link Generator';
+    frame.allow = 'clipboard-write; identity-credentials-get';
+    frame.style.cssText = 'width:100%;max-width:680px;height:' + (opts.height || '680px') + ';border:1px solid #C5A059;border-radius:16px;background:#FAF7F0;';
+    el.innerHTML = '';
+    el.appendChild(frame);
+    return frame;
+  };
+
+  AkrmnaPayWidget.prototype.openCommunityLinkGenerator = function (options) {
+    var opts = options || {};
+    var qs = new URLSearchParams();
+    qs.set('communityLinkGen', '1');
+    if (opts.pid || this.pid) qs.set('pid', String(opts.pid || this.pid));
+    if (opts.domain) qs.set('domain', String(opts.domain));
+    qs.set('origin', global.location.origin);
+
+    var overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(15,12,8,0.68);display:flex;align-items:center;justify-content:center;padding:16px;';
+    var frame = document.createElement('iframe');
+    frame.src = this.appBaseUrl + '/?' + qs.toString();
+    frame.title = 'Akrmna Pay Community Link Generator';
+    frame.allow = 'clipboard-write; identity-credentials-get';
+    frame.style.cssText = 'width:100%;max-width:680px;height:min(700px,92vh);border:1px solid #C5A059;border-radius:16px;background:#FAF7F0;box-shadow:0 24px 64px rgba(0,0,0,0.45);';
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    });
+    overlay.appendChild(frame);
+    document.body.appendChild(overlay);
+    return overlay;
+  };
+
   global.AkrmnaBankWidget = AkrmnaPayWidget;
 })(typeof window !== 'undefined' ? window : globalThis);
   `);

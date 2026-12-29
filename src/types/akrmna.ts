@@ -1686,6 +1686,19 @@ export type AkrmnaPayLinkOptionType =
   | 'Option4'
   | 'Option5';
 
+export type CommunityFeeMode = 'none' | 'percentage' | 'fixed';
+
+export type CommunityPayLinkStatus = 'Pending' | 'Approved' | 'Rejected' | 'Blocked';
+
+export interface BlockedCommunityUin {
+  uid?: string;
+  uin: string;
+  name?: string;
+  reason?: string;
+  blockedAt: string;
+  blockedByUin?: string;
+}
+
 export interface AkrmnaPayLink {
   id: string;
   optionType: AkrmnaPayLinkOptionType;
@@ -1699,6 +1712,23 @@ export interface AkrmnaPayLink {
   subscriptionPlanName?: string;
   amountKaram?: number;
   reference: string;
+  // Community Link Generator under a Main User's PID
+  isCommunityLink?: boolean;
+  pidOwnerUid?: string;
+  pidOwnerUin?: string;
+  pidOwnerName?: string;
+  allowedDomain?: string;
+  platformDomain?: string;
+  approvalStatus?: CommunityPayLinkStatus;
+  rejectionReason?: string;
+  approvedAt?: string;
+  approvedByUid?: string;
+  approvedByUin?: string;
+  communityFeeMode?: CommunityFeeMode;
+  communityFeeValue?: number;
+  communityFeeKaram?: number;
+  netReceiverKaram?: number;
+  updatedAt?: string;
   createdAt: string;
   isMock?: boolean;
 }
@@ -1734,6 +1764,11 @@ export interface AkrmnaPayPlatform {
   ownerName: string;
   platformName: string;
   description?: string;
+  platformDomain?: string;
+  communityLinksEnabled?: boolean;
+  communityFeeMode?: CommunityFeeMode;
+  communityFeeValue?: number;
+  blockedCommunityUins?: BlockedCommunityUin[];
   defaultOptionMode: 'Option1' | 'Option2' | 'Option3' | 'Option5';
   authorizedReceivers: AkrmnaPayReceiverEntry[];
   createdAt: string;
@@ -1868,6 +1903,16 @@ export interface AkrmnaPayTransaction {
   subscriptionStatus: AkrmnaPaySubscriptionStatus;
   refundStatus: AkrmnaPayRefundStatus;
   refundReason?: string;
+  // Community PID link split tracking
+  isCommunityPidLink?: boolean;
+  pidOwnerUid?: string;
+  pidOwnerUin?: string;
+  allowedDomain?: string;
+  communityFeeMode?: CommunityFeeMode;
+  communityFeeValue?: number;
+  communityFeeKaram?: number;
+  netReceiverKaram?: number;
+  communityFeeLedgerTxId?: string;
   idempotencyKey?: string;
   createdAt: string;
   updatedAt: string;

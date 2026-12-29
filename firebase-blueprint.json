@@ -164,6 +164,51 @@
       },
       "required": ["id", "domain", "ownerUid", "title"]
     },
+    "AkrmnaPayPlatform": {
+      "title": "AkrmnaPayPlatform",
+      "description": "Akrmna Pay registered Platform ID (PID) payload stored in platform_records under domain pay_platform, including community link generator domain locking, fee cut mode/value, and blocked UINs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "pid": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerUin": { "type": "string", "maxLength": 32 },
+        "platformName": { "type": "string", "maxLength": 120 },
+        "platformDomain": { "type": "string", "maxLength": 253 },
+        "communityLinksEnabled": { "type": "boolean" },
+        "communityFeeMode": { "type": "string", "enum": ["none", "percentage", "fixed"] },
+        "communityFeeValue": { "type": "number" },
+        "blockedCommunityUins": { "type": "array", "maxLength": 200 }
+      },
+      "required": ["id", "pid", "ownerUid", "ownerUin", "platformName"]
+    },
+    "AkrmnaPayLink": {
+      "title": "AkrmnaPayLink",
+      "description": "Akrmna Pay link payload stored in platform_records under domain pay_link, supporting UIN-locked personal links and community links submitted under a main user's PID with approval/rejection/block moderation and direct fee split.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "optionType": { "type": "string", "enum": ["Option1", "Option2", "Option3", "Option4", "Option5"] },
+        "issuerUid": { "type": "string", "maxLength": 128 },
+        "issuerUin": { "type": "string", "maxLength": 32 },
+        "receiverUin": { "type": "string", "maxLength": 200 },
+        "pid": { "type": "string", "maxLength": 64 },
+        "pidOwnerUid": { "type": "string", "maxLength": 128 },
+        "pidOwnerUin": { "type": "string", "maxLength": 32 },
+        "allowedDomain": { "type": "string", "maxLength": 253 },
+        "platformDomain": { "type": "string", "maxLength": 253 },
+        "amountKaram": { "type": "number" },
+        "reference": { "type": "string", "maxLength": 200 },
+        "isCommunityLink": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["Pending", "Approved", "Rejected", "Blocked"] },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "communityFeeMode": { "type": "string", "enum": ["none", "percentage", "fixed"] },
+        "communityFeeValue": { "type": "number" },
+        "communityFeeKaram": { "type": "number" },
+        "netReceiverKaram": { "type": "number" }
+      },
+      "required": ["id", "optionType", "issuerUid", "issuerUin", "receiverUin", "reference"]
+    },
     "AdminReport": {
       "title": "AdminReport",
       "description": "Moderation report submitted by verified Google users for admin review.",

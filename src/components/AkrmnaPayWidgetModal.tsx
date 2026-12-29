@@ -20,6 +20,11 @@ import { doc, getDoc } from 'firebase/firestore';
 import { useAkrmna } from '../context/AkrmnaContext';
 import { authFetch, db } from '../lib/firebase';
 import { PAY_OPTION_META_BY_ID } from '../lib/akrmnaPayLinks';
+import {
+  computeCommunityFee,
+  formatCommunityFeeLabel,
+  isOriginAllowedForDomain,
+} from '../lib/communityPayDomain';
 import { AkrmnaLogo } from './AkrmnaLogo';
 import type { AkrmnaPayLink, AkrmnaPayLinkOptionType, AkrmnaPayOptionType, AkrmnaPayProduct } from '../types/akrmna';
 
@@ -39,6 +44,11 @@ export interface WidgetConfirmationResult {
   totalKaram?: number;
   reference?: string;
   confirmedAt?: string;
+  isCommunityPidLink?: boolean;
+  pidOwnerUin?: string;
+  allowedDomain?: string;
+  communityFeeKaram?: number;
+  netReceiverKaram?: number;
   error?: string;
 }
 
@@ -404,7 +414,57 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
   const isLinkRevoked = linkVerifyState === 'revoked';
   const isLinkLoading = linkVerifyState === 'loading';
 
-  const isInvalidOrder = isLinkRevoked
+  const isCommunityPidLink = Boolean(canonicalLink?.isCommunityLink);
+  const communityBlockedEntry = useMemo(() => {
+    if (!isCommunityPidLink || !canonicalLink) return undefined;
+    return (matchedPlatform?.blockedCommunityUins || []).find(
+      (b) =>
+        b.uin.toUpperCase() === canonicalLink.issuerUin.toUpperCase() ||
+        (b.uid && b.uid === canonicalLink.issuerUid)
+    );
+  }, [isCommunityPidLink, canonicalLink, matchedPlatform]);
+
+  const communityOriginCheck = useMemo(() => {
+    if (!isCommunityPidLink || !canonicalLink) {
+      return { allowed: true, detectedHost: '', isEmbedded: false, isAkrmnaHost: true };
+    }
+    return isOriginAllowedForDomain({
+      parentOrigin,
+      referrer: typeof document !== 'undefined' ? document.referrer : '',
+      allowedDomain: canonicalLink.allowedDomain,
+      platformDomain: matchedPlatform?.platformDomain || canonicalLink.platformDomain,
+    });
+  }, [isCommunityPidLink, canonicalLink, parentOrigin, matchedPlatform?.platformDomain]);
+
+  const communityFeeMode = isCommunityPidLink
+    ? canonicalLink?.communityFeeMode ?? matchedPlatform?.communityFeeMode ?? 'none'
+    : 'none';
+  const communityFeeValue = isCommunityPidLink
+    ? canonicalLink?.communityFeeValue ?? matchedPlatform?.communityFeeValue ?? 0
+    : 0;
+  const communityFeeSplit = useMemo(
+    () =>
+      isCommunityPidLink
+        ? computeCommunityFee(cleanAmount, communityFeeMode, communityFeeValue)
+        : { feeKaram: 0, netToMemberKaram: cleanAmount, clamped: false },
+    [isCommunityPidLink, cleanAmount, communityFeeMode, communityFeeValue]
+  );
+
+  const communityBlockReason = useMemo(() => {
+    if (!isCommunityPidLink || !canonicalLink) return null;
+    if (canonicalLink.approvalStatus !== 'Approved') {
+      return `This community payment link is currently "${canonicalLink.approvalStatus || 'Pending'}" and cannot accept payments until approved by ${canonicalLink.pidOwnerUin || 'the main PID owner'}.`;
+    }
+    if (communityBlockedEntry) {
+      return `UIN ${canonicalLink.issuerUin} is blocked from using PID "${canonicalLink.pid}"${communityBlockedEntry.reason ? `: ${communityBlockedEntry.reason}` : '.'}`;
+    }
+    if (!communityOriginCheck.allowed) {
+      return communityOriginCheck.reason || 'This payment link is locked to a different platform domain.';
+    }
+    return null;
+  }, [isCommunityPidLink, canonicalLink, communityBlockedEntry, communityOriginCheck]);
+
+  const isInvalidOrder = isLinkRevoked || Boolean(communityBlockReason)
     ? true
     : isMissingCatalogProducts || isMissingSubscriptionPlan
       ? true
@@ -465,6 +525,10 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
     setErrorMsg(null);
     if (isLinkRevoked) {
       setErrorMsg('This payment link has been revoked or no longer exists.');
+      return;
+    }
+    if (communityBlockReason) {
+      setErrorMsg(communityBlockReason);
       return;
     }
     if (!isSignedIn) {
@@ -573,6 +637,7 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
           idempotencyKey: idemKey,
           payLinkId: linkMeta.payLinkId,
           issuerUin: linkMeta.issuerUin,
+          parentOrigin,
         });
         if (!tx) {
           setErrorMsg('Transaction could not be completed.');
@@ -598,6 +663,11 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
         totalKaram: Number((cleanAmount + (serverReceipt?.feeKaram ?? cleanFee)).toFixed(2)),
         reference: cleanReference,
         confirmedAt: serverReceipt?.confirmedAt || new Date().toISOString(),
+        isCommunityPidLink: isCommunityPidLink || undefined,
+        pidOwnerUin: isCommunityPidLink ? canonicalLink?.pidOwnerUin || matchedPlatform?.ownerUin : undefined,
+        allowedDomain: isCommunityPidLink ? canonicalLink?.allowedDomain : undefined,
+        communityFeeKaram: isCommunityPidLink ? communityFeeSplit.feeKaram : undefined,
+        netReceiverKaram: isCommunityPidLink ? communityFeeSplit.netToMemberKaram : undefined,
       };
       setReceipt(finalResult);
       onConfirmed?.(finalResult);
@@ -677,6 +747,46 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
             <p>
               The issuing UIN has revoked this payment link (<span className="font-mono-num">{payLinkId}</span>) or it could not be verified. No payment can be sent.
             </p>
+          </div>
+        )}
+
+        {/* Community PID Block / Unapproved / Unauthorized Domain Banner */}
+        {!isLinkRevoked && !isLinkLoading && communityBlockReason && (
+          <div className="rounded-xl bg-red-50 border-2 border-red-400 text-red-900 p-4 space-y-1.5 text-xs">
+            <p className="font-bold text-sm flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              Community Payment Link Blocked
+            </p>
+            <p>{communityBlockReason}</p>
+            {canonicalLink?.allowedDomain && (
+              <p className="opacity-80 font-mono-num">
+                Authorized invoice domain: {canonicalLink.allowedDomain} (or subdomains)
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Verified Community PID Invoice Badge & Direct Fee Split */}
+        {!isLinkRevoked && !isLinkLoading && isCommunityPidLink && canonicalLink && !communityBlockReason && !receipt && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 p-3 text-xs space-y-1">
+            <p className="font-bold flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-700" />
+              Approved Community PID Invoice · {canonicalLink.pid}
+            </p>
+            <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px] font-mono-num">
+              <span>Invoice Domain:</span>
+              <span className="font-bold text-right truncate">{canonicalLink.allowedDomain}</span>
+              <span>Main PID Owner:</span>
+              <span className="font-bold text-right">{canonicalLink.pidOwnerUin || matchedPlatform?.ownerUin}</span>
+              <span>Direct to Member ({canonicalLink.receiverUin}):</span>
+              <span className="font-bold text-emerald-800 text-right">{communityFeeSplit.netToMemberKaram.toFixed(2)} K</span>
+              {communityFeeSplit.feeKaram > 0 && (
+                <>
+                  <span>PID Fee ({formatCommunityFeeLabel(communityFeeMode, communityFeeValue)}):</span>
+                  <span className="font-bold text-amber-800 text-right">{communityFeeSplit.feeKaram.toFixed(2)} K</span>
+                </>
+              )}
+            </div>
           </div>
         )}
 
@@ -998,6 +1108,26 @@ export const AkrmnaPayWidgetModal: React.FC<AkrmnaPayWidgetModalProps> = ({
                 <span className="text-neutral-500">To UIN(s)</span>
                 <span className="font-bold text-right">{receipt.receiverUin}</span>
               </div>
+              {receipt.isCommunityPidLink && (
+                <>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-neutral-500">Direct to Member UIN</span>
+                    <span className="font-bold text-emerald-700">{(receipt.netReceiverKaram ?? 0).toFixed(2)} K</span>
+                  </div>
+                  {(receipt.communityFeeKaram ?? 0) > 0 && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-neutral-500">PID Fee → {receipt.pidOwnerUin}</span>
+                      <span className="font-bold text-amber-800">{(receipt.communityFeeKaram ?? 0).toFixed(2)} K</span>
+                    </div>
+                  )}
+                  {receipt.allowedDomain && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-neutral-500">Invoice Domain</span>
+                      <span className="font-bold">{receipt.allowedDomain}</span>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="flex justify-between gap-2">
                 <span className="text-neutral-500">Total Paid</span>
                 <span className="font-bold text-emerald-700">{receipt.totalKaram?.toFixed(2)} K</span>

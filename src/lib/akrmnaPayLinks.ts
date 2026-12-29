@@ -85,6 +85,7 @@ export interface BuildPayLinkParams {
   subscriptionPlanId?: string;
   amountKaram?: number;
   reference?: string;
+  domain?: string;
   baseUrl?: string;
 }
 
@@ -113,6 +114,9 @@ export function buildAkrmnaPayLinkUrl(params: BuildPayLinkParams): string {
   if (params.reference && params.reference.trim()) {
     qs.set('reference', params.reference.trim().slice(0, 160));
   }
+  if (params.domain && params.domain.trim()) {
+    qs.set('domain', params.domain.trim().toLowerCase().slice(0, 180));
+  }
   return `${base}?${qs.toString()}`;
 }
 
@@ -127,6 +131,7 @@ export function buildPayLinkFromRecord(link: AkrmnaPayLink, baseUrl?: string): s
     subscriptionPlanId: link.subscriptionPlanId,
     amountKaram: link.amountKaram,
     reference: link.reference,
+    domain: link.allowedDomain || link.platformDomain,
     baseUrl,
   });
 }
